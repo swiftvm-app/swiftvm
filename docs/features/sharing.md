@@ -66,6 +66,9 @@ with `swiftvm create`, often worked by scripts and AI agents, don't: turn it on 
 - Turn it off for a guest that shouldn't see what you copy: **Share
   Clipboard** in the machine's settings, or
   `swiftvm share-clipboard <machine> off`.
+- With the guest tools, turning sharing back on sends the current text from your
+  Mac. When a paused guest resumes, it gets the latest text you copied while it
+  was paused.
 - Shut down a Linux machine without graphics acceleration before changing
   **Share Clipboard**. With acceleration, and on macOS and Windows, it can be
   changed while the machine runs.
