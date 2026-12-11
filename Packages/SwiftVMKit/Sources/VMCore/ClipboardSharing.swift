@@ -1,4 +1,5 @@
 import AppKit
+import GuestChannel
 
 /// A clipboard, as far as sharing it goes: what was copied last, as text.
 @MainActor
@@ -33,19 +34,18 @@ public final class SystemClipboard: Clipboard {
 /// its machine has clipboard sharing turned on. Only text is shared, and only what fits in one of the
 /// agent's messages.
 ///
-/// macOS has no way to be told that something was copied, so while there is a guest to tell, this looks
-/// at the clipboard's counter a couple of times a second and reads the clipboard only when it has moved.
+/// macOS has no way to be told that something was copied, so while there is a guest to tell, this checks
+/// the clipboard's counter a couple of times a second. It reads the text only when a running guest
+/// hasn't seen that change yet.
 @MainActor
 public final class ClipboardSharing {
     private let clipboard: any Clipboard
     private let lookInterval: Duration
     private var guests: [UUID: VirtualMachine] = [:]
-    /// The state of the Mac's clipboard that has been dealt with: told to the guests, or put there from one.
-    private var seenChangeCount = 0
     private var watch: Task<Void, Never>?
-    /// What each guest and the Mac last had in common: a mark of the text that was last sent to it or
-    /// came from it. A mark, not the text: nothing that was copied is kept here.
-    private var lastShared: [UUID: Int] = [:]
+    /// The Mac's last clipboard change dealt with for each guest. A counter, not the copied text:
+    /// two copies of the same text are still separate changes.
+    private var seenChangeCounts: [UUID: Int] = [:]
 
     public init(clipboard: any Clipboard = SystemClipboard(), lookInterval: Duration = .milliseconds(500)) {
         self.clipboard = clipboard
@@ -58,7 +58,12 @@ public final class ClipboardSharing {
     /// Takes a machine in or out, as it is now. Call when its agent has connected or gone, and when its
     /// configuration has changed.
     public func update(_ machine: VirtualMachine) {
-        let shares = machine.agent.sharesClipboard && machine.configuration.clipboard.isShared
+        let isEnabled = machine.configuration.clipboard.isShared
+        if !isEnabled {
+            // While sharing is off, the guest may copy something without telling the Mac.
+            seenChangeCounts[machine.id] = nil
+        }
+        let shares = machine.agent.sharesClipboard && isEnabled
         guard shares != (guests[machine.id] != nil) else { return }
         guard shares else {
             guests[machine.id] = nil
@@ -69,15 +74,10 @@ public final class ClipboardSharing {
             return
         }
         guests[machine.id] = machine
-        // A guest that joins gets what was copied on the Mac while it was away. What it had from the
-        // Mac already isn't sent again: a guest that comes back from being suspended may have copied
-        // something since, a picture say, that this would wipe out. One that has started afresh, or
-        // where someone has just logged in, asks for it itself.
-        if let text = clipboard.text, !text.isEmpty, lastShared[machine.id] != text.hashValue {
-            send(text, to: machine)
-        }
+        // Keep the guest's place across reconnects: without a new copy on the Mac, the guest may
+        // have something of its own to keep. A fresh login asks for the clipboard itself.
+        look()
         if watch == nil {
-            seenChangeCount = clipboard.changeCount
             watch = Task { [weak self, lookInterval] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: lookInterval)
@@ -91,37 +91,54 @@ public final class ClipboardSharing {
     /// Text was copied in a machine's guest.
     public func guest(_ machine: VirtualMachine, didCopy text: String) {
         guard guests[machine.id] != nil, !text.isEmpty else { return }
-        lastShared[machine.id] = text.hashValue
-        if clipboard.text != text {
+        let changeCount = clipboard.changeCount
+        let current = clipboard.text
+        if seenChangeCounts[machine.id] != changeCount, current != text, let message = line(for: current) {
+            // A report on resume may come from before the pause. Give the guest the host copy it
+            // hasn't seen yet, even if the watch hasn't noticed it either.
+            send(message, at: changeCount, to: machine)
+            return
+        }
+        if current != text {
             clipboard.setText(text)
         }
         // Putting it there moved the counter. The guest it came from has it already.
-        seenChangeCount = clipboard.changeCount
+        let updatedCount = clipboard.changeCount
+        seenChangeCounts[machine.id] = updatedCount
+        let message = line(for: text)
         for (id, other) in guests where id != machine.id {
-            send(text, to: other)
+            send(message, at: updatedCount, to: other)
         }
     }
 
     /// A machine's guest asks for what is on the Mac's clipboard: someone has logged in there, with a
     /// clipboard that has nothing from the Mac on it.
     public func guestWantsClipboard(_ machine: VirtualMachine) {
-        guard guests[machine.id] != nil, let text = clipboard.text, !text.isEmpty else { return }
-        send(text, to: machine)
+        guard guests[machine.id] != nil else { return }
+        seenChangeCounts[machine.id] = nil
+        look()
     }
 
     private func look() {
         let changeCount = clipboard.changeCount
-        guard changeCount != seenChangeCount else { return }
-        seenChangeCount = changeCount
-        guard let text = clipboard.text, !text.isEmpty else { return }
-        for guest in guests.values {
-            send(text, to: guest)
+        let recipients = guests.values.filter { $0.state == .running && seenChangeCounts[$0.id] != changeCount }
+        guard !recipients.isEmpty else { return }
+        let message = line(for: clipboard.text)
+        for guest in recipients {
+            send(message, at: changeCount, to: guest)
         }
     }
 
-    private func send(_ text: String, to machine: VirtualMachine) {
-        if machine.agent.sendClipboard(text) {
-            lastShared[machine.id] = text.hashValue
-        }
+    private func line(for text: String?) -> Data? {
+        guard let text, !text.isEmpty else { return nil }
+        return GuestMessageCoding.clipboardLine(text, as: HostMessage.clipboard(text:))
+    }
+
+    private func send(_ line: Data?, at changeCount: Int, to machine: VirtualMachine) {
+        // A paused guest can't read its connection. Anything queued on it is lost if the guest is
+        // then suspended, so leave it to catch up to the current clipboard once it can read again.
+        guard machine.state == .running else { return }
+        if let line, !machine.agent.sendClipboard(line: line) { return }
+        seenChangeCounts[machine.id] = changeCount
     }
 }

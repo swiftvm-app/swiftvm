@@ -78,8 +78,8 @@ private final class FakeBackend: VMBackend {
 }
 
 @MainActor
-private final class FakeProvider: VMBackendProvider {
-    let backend = FakeBackend()
+final class FakeProvider: VMBackendProvider {
+    fileprivate let backend = FakeBackend()
 
     func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd) async throws -> any VMBackend { backend }
     func backendDidStop(for machine: VirtualMachine) {}
