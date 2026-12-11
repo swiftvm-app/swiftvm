@@ -88,10 +88,12 @@ toolbar has:
   as USB drives.
 - **USB Devices**: your Mac's [USB devices](usb-devices.md).
 - **Sound** and **Microphone**.
-- **Activity**, while the machine runs: how much of your Mac's CPU and memory
-  it uses, updated every two seconds. Click it for more detail. As in Activity Monitor, 100% CPU is one
-  of your Mac's cores. Memory is what the guest has touched so far, plus what
-  the virtual machine's own process needs.
+- **Activity** shows how much CPU and memory the machine uses on your Mac,
+  updated every two seconds. Click it in the toolbar or the menu bar panel
+  for details. As in Activity Monitor, 100% CPU is one of your Mac's cores.
+  **Guest RAM** is the memory assigned to the guest. **Memory on Mac** is the
+  memory used by the virtual machine's process, including the overhead of
+  running the guest. It can exceed the guest's assigned RAM.
 - **Settings**: the machine's [settings](../user-guide/settings.md#virtual-machine-settings).
 
 Shortcuts such as `Cmd+Tab` and `Cmd+Space` go to the guest while its window

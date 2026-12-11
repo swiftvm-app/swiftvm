@@ -20,7 +20,7 @@ struct ActivityButton: View {
 
     var body: some View {
         button
-            .help("CPU and memory use")
+            .help("CPU and memory use on this Mac")
             .accessibilityValue(machine.usage.map(Formatting.usage) ?? "Measuring")
             .popover(isPresented: $isShowingActivity, arrowEdge: .bottom) {
                 ActivityPopover(machine: machine)
@@ -78,11 +78,8 @@ private struct ActivityPopover: View {
                         // A guest can keep each of its processors busy, and no more.
                         fraction: usage.cpuPercent / Double(max(configuration.cpuCount, 1) * 100)
                     )
-                    meterRow(
-                        "Memory", value: Formatting.bytes(usage.memoryBytes),
-                        detail: "of \(Formatting.bytes(configuration.memorySize))",
-                        fraction: Double(usage.memoryBytes) / Double(max(configuration.memorySize, 1))
-                    )
+                    memoryRow("Memory on Mac", bytes: usage.memoryBytes)
+                    memoryRow("Guest RAM", bytes: configuration.memorySize)
                 }
             } else {
                 HStack(spacing: 8) {
@@ -93,7 +90,7 @@ private struct ActivityPopover: View {
                 }
             }
 
-            Text("100% CPU is one of this Mac's \(HostResources.cpuCount) cores. Memory counts what the guest has used so far, and what the virtual machine needs to run it.")
+            Text("100% CPU is one of this Mac's \(HostResources.cpuCount) cores. Memory on Mac can exceed the RAM assigned to the guest because it includes the overhead of running the virtual machine.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -103,6 +100,16 @@ private struct ActivityPopover: View {
     }
 
     private var configuration: VMConfiguration { machine.configuration }
+
+    private func memoryRow(_ title: String, bytes: UInt64) -> some View {
+        GridRow(alignment: .firstTextBaseline) {
+            Text(title)
+                .foregroundStyle(.secondary)
+            Text(Formatting.bytes(bytes))
+                .font(.body.monospacedDigit())
+        }
+        .accessibilityElement(children: .combine)
+    }
 
     private func meterRow(_ title: String, value: String, detail: String, fraction: Double) -> some View {
         GridRow(alignment: .firstTextBaseline) {
