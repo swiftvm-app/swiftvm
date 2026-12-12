@@ -4,8 +4,18 @@
 
 A shared folder is a folder of your Mac that the guest can open.
 
-Add one under **Shared Folders** in the machine's toolbar, in its settings, or
-with:
+Open **Shared Folders** in the machine's toolbar or settings. Click **Add Folder…**
+and choose one or more folders. By default, the guest can change their contents.
+
+To prevent writes from the start, select **Read Only** before clicking **Share**.
+This applies to every new folder you selected. To change an existing share,
+use **Read Only** next to that folder in the list.
+
+On an external drive, share the folders you need separately. If you also share
+an enclosing folder or the whole drive with write access, the guest can still
+change the files through that share.
+
+From the command line:
 
 ```bash
 swiftvm share web-server ~/Projects
@@ -13,7 +23,9 @@ swiftvm share web-server ~/Reference --read-only
 swiftvm unshare web-server ~/Projects
 ```
 
-Folders can be added and removed while the machine runs.
+You can change shared folders while the machine runs. On Linux with
+[graphics acceleration](linux-guests.md#graphics-acceleration), restart the
+machine for changes to take effect.
 
 | Guest | Where folders appear |
 | --- | --- |

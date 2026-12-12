@@ -387,7 +387,11 @@ struct SharedFoldersEditor: View {
                     .help("Stop sharing")
                 }
             }
-            Button("Add Folder…", systemImage: "plus") { addFolder() }
+            Button("Add Folder…", systemImage: "plus") {
+                // The checkbox can't draw until this action returns. Run the modal panel on the run
+                // loop, not in a task that would keep the main actor busy until the panel closes.
+                RunLoop.main.perform { MainActor.assumeIsolated { addFolder() } }
+            }
         }
     }
 
@@ -407,10 +411,20 @@ struct SharedFoldersEditor: View {
         panel.allowsMultipleSelection = true
         panel.prompt = "Share"
         panel.message = "Choose folders to share with “\(machine.name)”."
+        let readOnly = NSButton(checkboxWithTitle: "Read Only", target: nil, action: nil)
+        readOnly.toolTip = "The guest can read files in newly shared folders but can't add, change, or delete them."
+        let accessory = NSStackView(views: [readOnly])
+        accessory.edgeInsets = NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20)
+        panel.accessoryView = accessory
+        panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK else { return }
+        share(panel.urls, readOnly: readOnly.state == .on)
+    }
+
+    func share(_ urls: [URL], readOnly: Bool) {
         update { configuration in
-            for url in panel.urls where !configuration.sharedFolders.contains(where: { $0.path == url.path }) {
-                configuration.sharedFolders.append(SharedFolder(name: url.lastPathComponent, path: url.path))
+            for url in urls where !configuration.sharedFolders.contains(where: { $0.path == url.path }) {
+                configuration.sharedFolders.append(SharedFolder(name: url.lastPathComponent, path: url.path, readOnly: readOnly))
             }
         }
     }
