@@ -41,8 +41,11 @@ import Testing
         WindowSpaces.bringToCurrentDesktop(id: WindowID.machine, machineID: id)
         try #require(machine.collectionBehavior.contains(.moveToActiveSpace))
 
-        let deadline = ContinuousClock.now + .seconds(2)
-        while machine.collectionBehavior != behavior, ContinuousClock.now < deadline {
+        // Time out on the same queue as the fallback. Other tests can keep the main actor
+        // busy until both deadlines have passed, before the fallback has had a turn.
+        var timedOut = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { timedOut = true }
+        while machine.collectionBehavior != behavior, !timedOut {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(machine.collectionBehavior == behavior)
