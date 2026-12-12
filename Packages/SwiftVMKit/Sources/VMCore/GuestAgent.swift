@@ -154,9 +154,9 @@ public final class GuestAgent {
     }
 
     /// A negative acknowledgment differs from a request whose answer was lost.
-    public func shutDownResult(timeout: Duration) async -> GuestRequestResult? {
-        guard isConnected, let connection else { return nil }
-        return await connection.request(timeout: timeout) { .shutDown(id: $0) }
+    func shutDownResult(timeout: Duration) async -> GuestRequestResult? {
+        guard timeout > .zero, isConnected, let connection else { return nil }
+        return await connection.request(timeout: timeout, cancellable: true) { .shutDown(id: $0) }
     }
 
     /// Gives the guest a time zone, named as in the time zone database (`Europe/Berlin`).

@@ -25,6 +25,9 @@ swiftvm wait box              # until set up and ready, restarts included; run i
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky
 ```
 
+`stop` can retry or force-stop. To ask just once, use `swiftvm shutdown-once box --via agent` (needs
+automation) or `--via power-button`. On timeout (124), check `swiftvm info box` before repeating.
+
 Take a snapshot before something you can't undo. Don't touch machines you weren't asked to use.
 
 ## Commands and files

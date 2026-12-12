@@ -119,6 +119,10 @@ extension AppModel {
         }
 
         guard let identifier = request.machine else { return .failure("Missing machine name.") }
+        // An empty script variable must not select the first machine without an SSH alias.
+        if request.command == .shutdownOnce, identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .failure("Missing machine name.")
+        }
         // `wait` right after `create`, which was cut short or ran in the background, finds a machine
         // that is still being installed: it waits for that too.
         let startedWaiting = ContinuousClock.now
@@ -147,8 +151,8 @@ extension AppModel {
             guard let raw = request.shutdownMechanism, let mechanism = ShutdownMechanism(rawValue: raw) else {
                 return .failure("Choose one shutdown mechanism: agent or power-button.")
             }
-            let timeout = request.timeout ?? 30
-            guard timeout.isFinite, timeout > 0, timeout <= ControlRequest.longestWait else {
+            let timeout = request.timeout ?? ControlRequest.defaultShutdownTimeout
+            guard ControlRequest.isValidShutdownTimeout(timeout) else {
                 return .failure("Shutdown observation needs a timeout greater than zero and at most 86400 seconds.")
             }
             let result = await machine.shutDownOnce(using: mechanism, timeout: .seconds(timeout))
@@ -633,16 +637,9 @@ extension AppModel {
         let work = Task { await controller.perform(call) }
         // The tool says nothing after its request, so that what shows on the connection is that it has
         // gone. What it asked for is called off then: a wait of ten minutes has nobody to wait for.
-        let outcome: ControlOutcome
-        do {
-            let watch = try ControlHangUp.watch(connection) { work.cancel() }
-            outcome = await work.value
-            watch.cancel()
-        } catch {
-            work.cancel()
-            _ = await work.value
-            outcome = ControlOutcome(results: [.init(action: call.steps[0].action, error: error.localizedDescription)])
-        }
+        let watch = ControlHangUp.watch(connection) { work.cancel() }
+        let outcome = await work.value
+        watch.cancel()
         let data = ControlOutcomeCoding.data(for: outcome)
         // Writing waits for the tool to read, and holds a thread of its own for that.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in

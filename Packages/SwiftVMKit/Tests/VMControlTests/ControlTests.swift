@@ -1,6 +1,5 @@
 import Foundation
 import GuestChannel
-import Synchronization
 import Testing
 @testable import VMControl
 
@@ -65,72 +64,51 @@ import Testing
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0)
         defer { close(ends[0]) }
         let told = DispatchSemaphore(value: 0)
-        let watch = try ControlHangUp.watch(ends[0]) { told.signal() }
+        let watch = ControlHangUp.watch(ends[0]) { told.signal() }
         defer { watch.cancel() }
         #expect(told.wait(timeout: .now() + .milliseconds(100)) == .timedOut)
         close(ends[1])
         #expect(told.wait(timeout: .now() + 5) == .success)
     }
 
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func aDisconnectedShutdownClientCancelsItsObservation(queuedRequest: Bool) async throws {
-        var ends: [Int32] = [0, 0]
-        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0)
-        let (server, client) = (ends[0], ends[1])
-        _ = fcntl(server, F_SETNOSIGPIPE, 1)
-        let observed = Mutex((started: false, cancelled: false))
-        let serving = Task.detached {
-            await ControlServer.serve(server, handler: { _ in
-                observed.withLock { $0.started = true }
-                do {
-                    try await Task.sleep(for: .seconds(5))
-                } catch {
-                    observed.withLock { $0.cancelled = true }
-                }
-                return .failure("Observation ended.")
-            }, streamHandler: nil)
+    @Test func failedHangUpRegistrationDoesNotSubmitShutdown() async {
+        await #expect(throws: ControlSocketError.self) {
+            try await ControlServer.observeShutdown(ControlRequest(command: .shutdownOnce), on: Int32.max) { _ in
+                Issue.record("Shutdown was submitted before the watcher was ready.")
+                return ControlResponse(ok: true)
+            }
         }
-        try ControlSocket.writeLine(JSONEncoder().encode(ControlRequest(command: .shutdownOnce, machine: "fixture", timeout: 86400, shutdownMechanism: "power-button")), to: client)
-        if queuedRequest {
-            try ControlSocket.writeLine(JSONEncoder().encode(ControlRequest(command: .list)), to: client)
-        }
-        let startDeadline = ContinuousClock.now + .seconds(2)
-        while !observed.withLock({ $0.started }), ContinuousClock.now < startDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        close(client)
-        #expect(observed.withLock { $0.started })
-        let cancelDeadline = ContinuousClock.now + .seconds(2)
-        while !observed.withLock({ $0.cancelled }), ContinuousClock.now < cancelDeadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(observed.withLock { $0.cancelled })
-        // Bound cleanup even against the unfixed server, whose observer outlives the client.
-        serving.cancel()
-        await serving.value
     }
 
-    @Test(.timeLimit(.minutes(1))) func aQueuedRequestSurvivesShutdownObservation() async throws {
-        var ends: [Int32] = [0, 0]
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func disconnectCancelsShutdownEvenWithAnotherRequestQueued(queuedRequest: Bool) async throws {
+        var ends: [Int32] = [-1, -1]
         try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0)
         let (server, client) = (ends[0], ends[1])
-        _ = fcntl(server, F_SETNOSIGPIPE, 1)
-        var timeout = timeval(tv_sec: 5, tv_usec: 0)
-        try #require(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0)
-        let serving = Task.detached {
-            await ControlServer.serve(server, handler: { request in
-                if request.command == .shutdownOnce { try? await Task.sleep(for: .milliseconds(100)) }
-                return ControlResponse(ok: true, note: request.command.rawValue)
-            }, streamHandler: nil)
+        defer { close(server); close(client) }
+        if queuedRequest {
+            var byte = UInt8(ascii: "{")
+            try #require(send(client, &byte, 1, MSG_DONTWAIT) == 1)
         }
-        for request in [ControlRequest(command: .shutdownOnce, machine: "fixture", timeout: 1, shutdownMechanism: "power-button"), ControlRequest(command: .list)] {
-            try ControlSocket.writeLine(JSONEncoder().encode(request), to: client)
+        let request = ControlRequest(command: .shutdownOnce, machine: "fixture", shutdownMechanism: "power-button")
+        let response = try await ControlServer.observeShutdown(request, on: server) { _ in
+            // Queued data alone must not end the wait, nor be consumed by the watcher.
+            if queuedRequest {
+                try? await Task.sleep(for: .milliseconds(100))
+                #expect(!Task.isCancelled)
+                var byte: UInt8 = 0
+                #expect(recv(server, &byte, 1, MSG_DONTWAIT | MSG_PEEK) == 1)
+                #expect(byte == UInt8(ascii: "{"))
+            }
+            #expect(shutdown(client, SHUT_RDWR) == 0)
+            do {
+                try await Task.sleep(for: .seconds(5))
+                return .failure("The client left without cancelling the observation.")
+            } catch {
+                return ControlResponse(ok: Task.isCancelled)
+            }
         }
-        let replies = await Task.detached { [ControlSocket.readLine(from: client), ControlSocket.readLine(from: client)] }.value
-        close(client)
-        await serving.value
-        let decoded = try replies.map { try JSONDecoder().decode(ControlResponse.self, from: #require($0)) }
-        #expect(decoded.map(\.note) == ["shutdown-once", "list"])
+        #expect(response.ok)
     }
 
     @Test func aJobTravelsInItsRequest() throws {

@@ -48,11 +48,11 @@ Usage: swiftvm <command> [arguments]
       --disk <GB>                   Grow the disk beyond the template's
   scripts [<system>]                List the setup scripts for --script, or those for one Linux image
   start <machine>                   Start, or resume a suspended machine
-  stop <machine>                    Shut down and wait
-       [--once --via agent|power-button [--timeout <seconds>]]
-                                    Send one selected graceful request and observe, for 30 seconds by
-                                    default. No retry, fallback or force-stop. Reports request delivery
-                                    separately from observed state; timeout leaves the machine available
+  stop <machine>                    Shut down and wait. May retry or force-stop
+  shutdown-once <machine> --via agent|power-button [--timeout <seconds>]
+                                    Ask once, with no fallback or force-stop. The agent needs automation
+                                    enabled. Wait up to 30 seconds by default. Exit 0 if stopped, 124 on
+                                    timeout, 1 otherwise
   force-stop <machine>              Stop immediately
   suspend <machine>                 Save state to disk
   discard-state <machine>           Throw away a suspended machine's saved state, to start it up fresh
@@ -167,7 +167,8 @@ Work in a machine
 Machines
   list, info, stats             What there is, and what it takes of this Mac
   create, wait                  Make one, and wait until it is ready
-  start, stop, restart, suspend, pause, resume, force-stop, discard-state, open, delete, clone, move
+  start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
+  open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
   resize, compression, share, unshare, attach, eject, usb, install-tools, automation, share-clipboard
@@ -496,23 +497,8 @@ case "list", "ls":
     let listed = send(ControlRequest(command: .list))
     printTable(listed.machines, creations: listed.creations ?? [])
 
-case "stop":
-    let request: ControlRequest
-    do {
-        request = try Stop.parse(arguments)
-    } catch {
-        fail(error.localizedDescription)
-    }
-    let response = send(request)
-    if request.command == .shutdownOnce {
-        guard let result = response.shutdown else { fail("The app didn't return the single-request shutdown outcome.") }
-        print("Shutdown request (\(request.shutdownMechanism ?? "")): \(result.delivery)")
-        print("Observed state: \(result.observedState)")
-        print("Observation timed out: \(result.timedOut ? "yes" : "no")")
-        if let error = result.requestError { print("Request error: \(error)") }
-        exit(Stop.status(for: result))
-    }
-    printTable(response.machines)
+case "stop", "shutdown-once":
+    Stop.run(commandName, arguments)
 
 case "create":
     // What the machine is made from: a system to install, which comes first, or a template.

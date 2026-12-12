@@ -5,10 +5,10 @@ import Testing
 @testable import VMCore
 
 @MainActor
-private final class FakeBackend: VMBackend {
+final class FakeBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
     let displayView = NSView()
-    let canRequestStop = true
+    var canRequestStop = true
     var canSaveState = true
     var pauseCount = 0
     var saveCount = 0
@@ -23,9 +23,14 @@ private final class FakeBackend: VMBackend {
 
     /// How many times the guest was asked to shut down.
     var stopRequests = 0
+    var forceStops = 0
+    var requestError: (any Error)?
 
-    func requestStop() throws { stopRequests += 1 }
-    func stop() async throws {}
+    func requestStop() throws {
+        stopRequests += 1
+        if let requestError { throw requestError }
+    }
+    func stop() async throws { forceStops += 1 }
     func pause() async throws { pauseCount += 1 }
     func resume() async throws {}
     func saveState(to url: URL) async throws {
@@ -79,7 +84,7 @@ private final class FakeBackend: VMBackend {
 
 @MainActor
 final class FakeProvider: VMBackendProvider {
-    fileprivate let backend = FakeBackend()
+    let backend = FakeBackend()
 
     func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd) async throws -> any VMBackend { backend }
     func backendDidStop(for machine: VirtualMachine) {}

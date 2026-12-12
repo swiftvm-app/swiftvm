@@ -104,27 +104,40 @@ apply. `--disk` then grows the disk beyond the template's.
 | Command | What it does |
 | --- | --- |
 | `start <machine>` | Start, or resume a suspended machine |
-| `stop <machine>` | Shut down and wait |
+| `stop <machine>` | Shut down and wait. May retry, switch methods or force-stop |
+| `shutdown-once <machine> --via agent\|power-button [--timeout <seconds>]` | Ask once, without retrying, switching methods or forcing a stop |
 | `restart <machine>` | Shut down and start again |
 | `suspend <machine>` | Save the machine's state to disk |
 | `pause <machine>`, `resume <machine>` | Freeze the machine in memory, and continue |
 | `force-stop <machine>` | Stop immediately |
 | `discard-state <machine>` | Throw away a suspended machine's saved state |
 
-For automation that needs one graceful attempt with no escalation:
+### Ask once and wait
+
+Use `shutdown-once` when a script must leave a machine alone if it doesn't shut down.
+Older tools and apps reject the command rather than running `stop`.
 
 ```bash
-swiftvm stop web-server --once --via agent --timeout 30
-swiftvm stop web-server --once --via power-button --timeout 10
+swiftvm shutdown-once web-server --via agent --timeout 10
 ```
 
-`--once` requires `--via agent` or `--via power-button`. It sends at most one request through that mechanism, with no fallback, repeated button press or force-stop. An unavailable mechanism leaves the machine alone. Ordinary `stop` keeps its existing policy: it can fall back between mechanisms and to force-stop, and can repeat power-button requests while waiting. `force-stop` is an explicit immediate stop.
+Choose `--via agent` to ask the [guest tools](guest-tools.md) with automation enabled,
+or `--via power-button` to press the virtual power button once. The timeout covers
+the request and the wait: 30 seconds by default, more than zero and at most 86400.
 
-The single-request command reports request delivery separately from the app's observed lifecycle state. `accepted` means the guest agent acknowledged the request; `rejected` means it answered negatively; `unknown` means no acknowledgment established delivery. Power-button requests always have unknown guest delivery because a backend may enqueue them. `unsupported`, `already-stopped` and `busy` mean this invocation sent no request. Available request diagnostics are reported without clearing the machine's existing error.
+The command reports the request separately from the machine's state:
 
-The timeout covers requesting and observing, defaults to 30 seconds and must be greater than zero and at most 86400 seconds. Exit 0 means the app observed `stopped`, 124 means the observation deadline expired, and 1 means it ended otherwise. An acknowledgment alone is not success. Observed state describes the app's lifecycle view; it is not independent proof that every backend resource was released.
+- `accepted` or `rejected`: the agent answered. An acknowledgment doesn't mean the machine stopped.
+- `unknown`: the agent didn't answer, or you chose the power button, which has no acknowledgment.
+- `unsupported`, `busy` or `already-stopped`: SwiftVM sent no request.
 
-During observation the machine remains in its existing lifecycle state until its backend reports a change. Timeout leaves it available for inspection; a client disconnect cancels its observation. Neither triggers a retry or forced stop, nor undoes the request already sent. A later invocation is an explicit new request, even after an earlier request with unknown delivery; inspect before repeating. Older apps reject the distinct single-request command instead of treating it as ordinary stop.
+Exit status 0 means SwiftVM observed `stopped`, not that every resource has been released.
+Status 124 means the wait timed out. If the app doesn't reply within another 250 ms,
+the tool reports that delivery and state are unknown. Other failures exit with 1.
+
+A timeout or disconnect ends the wait, not a shutdown already underway. SwiftVM keeps
+existing errors. Check `swiftvm info web-server` before trying again: each invocation
+can send another request.
 
 ## Connecting
 

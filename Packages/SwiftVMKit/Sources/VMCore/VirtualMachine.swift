@@ -928,8 +928,12 @@ public final class VirtualMachine: Identifiable {
         var requestError: String?
         switch mechanism {
         case .agent:
+            guard configuration.automation.isAllowed else {
+                return SingleShutdownResult(delivery: .unsupported, state: state, requestError: GuestJobError.notAllowed(name: name).localizedDescription)
+            }
             guard agent.isConnected else { return SingleShutdownResult(delivery: .unsupported, state: state) }
-            if let answer = await agent.shutDownResult(timeout: min(timeout, agent.requestTimeout)) {
+            // An agent may still be running its shutdown utility when an ordinary request would expire.
+            if let answer = await agent.shutDownResult(timeout: deadline - .now) {
                 delivery = answer.ok ? .accepted : .rejected
                 requestError = answer.error.map { ShownText.line($0, limit: 500) }
             } else {
@@ -946,10 +950,15 @@ public final class VirtualMachine: Identifiable {
             }
             delivery = .unknown
         }
-        while state != .stopped, delivery != .rejected, ContinuousClock.now < deadline, !Task.isCancelled {
-            do {
-                try await Task.sleep(until: min(deadline, ContinuousClock.now + .milliseconds(50)))
-            } catch { break }
+        if delivery != .rejected, state != .stopped, !Task.isCancelled, ContinuousClock.now < deadline {
+            // A wait can last a day. Wake only on a state change, cancellation or the deadline.
+            let states = Observations { self.state }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { for await state in states where state == .stopped { return } }
+                group.addTask { try? await Task.sleep(until: deadline) }
+                await group.next()
+                group.cancelAll()
+            }
         }
         return SingleShutdownResult(delivery: delivery, state: state,
                                     timedOut: state != .stopped && ContinuousClock.now >= deadline, requestError: requestError)

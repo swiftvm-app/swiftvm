@@ -297,8 +297,14 @@ public struct ControlRequest: Codable, Sendable, Equatable {
 }
 
 extension ControlRequest {
-    /// The longest `wait` waits: a day.
+    /// The longest `wait` or `shutdown-once` waits: a day.
     public static let longestWait: Double = 86_400
+    public static let defaultShutdownTimeout: Double = 30
+
+    /// Never submit a shutdown when the requested observation would round down to no time at all.
+    public static func isValidShutdownTimeout(_ seconds: Double) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds <= longestWait && Duration.seconds(seconds) > .zero
+    }
 
     /// How long `wait` waits at most: what was asked for, within what can be counted to. A tool can
     /// send any number, and one that isn't a time must not be the app's undoing.
