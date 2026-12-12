@@ -19,7 +19,9 @@ running ones first, with what each is doing and where to reach it.
 | **…** at the top | Sort by date or name, show one kind of system, [templates](templates.md), check for updates |
 | **Settings…** | [App settings](../user-guide/settings.md) (`Cmd+,`) |
 
-SwiftVM is in the Dock only while one of its windows is open.
+SwiftVM is in the Dock only while one of its windows is open. If you move a
+window to another desktop in Mission Control, it stays there when you switch
+apps. Opening it from the panel brings just that window to your current desktop.
 
 ## Creating
 
