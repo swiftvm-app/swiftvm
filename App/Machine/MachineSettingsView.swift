@@ -731,6 +731,8 @@ struct DisplayResolution: Hashable, Identifiable {
         (5120, 2880),
     ].map { DisplayResolution(width: $0.0, height: $0.1) }
 
+    private static let windows = (standard + [DisplayResolution(width: 2880, height: 1800)]).sorted { $0.width < $1.width }
+
     /// A macOS guest draws at twice the size on a display as dense as its own, so its sizes are larger.
     private static let retina = [
         (2560, 1600), (2880, 1800), (3360, 2100), (3840, 2160), (3840, 2400), (5120, 2880),
@@ -739,7 +741,11 @@ struct DisplayResolution: Hashable, Identifiable {
     /// The sizes on offer for a machine, with the one it has, whatever that is.
     static func choices(for configuration: VMConfiguration) -> [DisplayResolution] {
         let current = DisplayResolution(configuration.display)
-        let offered = configuration.os.family == .macOS ? retina : standard
+        let offered = switch configuration.os.family {
+        case .macOS: retina
+        case .linux: standard
+        case .windows: windows
+        }
         return offered.contains(current) ? offered : [current] + offered
     }
 
