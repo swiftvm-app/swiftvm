@@ -42,27 +42,27 @@ final class AppWindows {
     /// - Returns: `false` if windows can't be opened yet, which is only so in the first moment of a launch.
     @discardableResult
     func showMachine(_ id: UUID, activatingApp: Bool = true) -> Bool {
-        show(activatingApp: activatingApp) { $0(id: WindowID.machine, value: id) }
+        show(WindowID.machine, machineID: id, activatingApp: activatingApp)
     }
 
     func showNewMachine() {
-        show(activatingApp: true) { $0(id: WindowID.newMachine) }
+        show(WindowID.newMachine)
     }
 
     func showSettings(of machine: VirtualMachine) {
-        show(activatingApp: true) { $0(id: WindowID.machineSettings, value: machine.id) }
+        show(WindowID.machineSettings, machineID: machine.id)
     }
 
     func showSnapshots(of machine: VirtualMachine) {
-        show(activatingApp: true) { $0(id: WindowID.snapshots, value: machine.id) }
+        show(WindowID.snapshots, machineID: machine.id)
     }
 
     func showTemplates() {
-        show(activatingApp: true) { $0(id: WindowID.templates) }
+        show(WindowID.templates)
     }
 
     func showAppSettings() {
-        show(activatingApp: true) { $0(id: WindowID.settings) }
+        show(WindowID.settings)
     }
 
     /// Brings the app in front of the others, for something that someone at this Mac has just asked of it.
@@ -76,11 +76,15 @@ final class AppWindows {
     /// - Parameter activatingApp: Bring the app forward with the window. Not for a window that nobody
     ///   at this Mac asked for just now, which shouldn't land on top of what they are doing.
     @discardableResult
-    private func show(activatingApp: Bool, _ window: (OpenWindowAction) -> Void) -> Bool {
+    private func show(_ id: String, machineID: UUID? = nil, activatingApp: Bool = true) -> Bool {
         guard let open else { return false }
         DockPresence.shared.windowWillOpen()
-        WindowSpaces.shared.bringNextWindowToCurrentDesktop()
-        window(open)
+        WindowSpaces.bringToCurrentDesktop(id: id, machineID: machineID)
+        if let machineID {
+            open(id: id, value: machineID)
+        } else {
+            open(id: id)
+        }
         if activatingApp {
             bringAppForward()
         }

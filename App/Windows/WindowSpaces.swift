@@ -1,55 +1,53 @@
-import AppKit
+import SwiftUI
 
-/// Brings the window that is opened next to the current desktop, including when it is open on another one.
-///
-/// A window that keeps `moveToActiveSpace` can't stay on a desktop the person isn't on: moving it to
-/// another one in Mission Control doesn't hold. So the app's windows have it only from when one is asked
-/// for until one becomes key, and otherwise stay on the desktop they are on.
-final class WindowSpaces: NSObject {
-    static let shared = WindowSpaces()
+/// SwiftUI opens a window by scene ID and, for a machine, its UUID. Keep the same pair on a view
+/// in the window so that opening it on this desktop never moves another machine or its settings.
+struct WindowSpaces: NSViewRepresentable {
+    let id: String
+    var machineID: UUID?
 
-    /// Until when the windows follow the person, for a window that never becomes key: one that is
-    /// already key, or one opened without bringing the app forward.
-    private var deadline: ContinuousClock.Instant?
+    private static let views = NSHashTable<WindowView>.weakObjects()
 
-    func bringNextWindowToCurrentDesktop() {
-        for window in appWindows {
-            window.collectionBehavior.insert(.moveToActiveSpace)
-        }
-        if deadline == nil {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(windowDidBecomeKey), name: NSWindow.didBecomeKeyNotification, object: nil
-            )
-        }
-        let patience = Duration.seconds(2)
-        let deadline = ContinuousClock.now + patience
-        self.deadline = deadline
-        Task {
-            try? await Task.sleep(for: patience)
-            if self.deadline == deadline {
-                stopFollowing()
-            }
-        }
-    }
+    static func bringToCurrentDesktop(id: String, machineID: UUID?) {
+        guard let window = window(id: id, machineID: machineID), !window.isOnActiveSpace,
+              window.collectionBehavior.insert(.moveToActiveSpace).inserted else { return }
 
-    @objc private func windowDidBecomeKey(_ notification: Notification) {
-        // The menu bar panel becomes key before the window it opens does. Stop after this turn, so the
-        // window is still ordered onto this desktop with the flag set.
-        guard !(notification.object is NSPanel) else { return }
-        Task { stopFollowing() }
-    }
-
-    private func stopFollowing() {
-        guard deadline != nil else { return }
-        deadline = nil
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        for window in appWindows {
+        // A window can become key before the menu closes and AppKit moves it. Stop following
+        // as soon as it appears, so switching apps leaves it on the desktop the person chose.
+        let center = NotificationCenter.default
+        var observer: NotificationCenter.ObservationToken?
+        func stopFollowing() {
+            guard let token = observer else { return }
+            observer = nil
+            center.removeObserver(token)
             window.collectionBehavior.remove(.moveToActiveSpace)
         }
+        observer = center.addObserver(of: window, for: .didChangeOcclusionState) { _ in stopFollowing() }
+        // A window opened in the background by the command-line tool can stay entirely covered.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { stopFollowing() }
     }
 
-    /// The windows to switch to. The menu bar item and its panel keep what AppKit gives them.
-    private var appWindows: [NSWindow] {
-        NSApp.windows.filter { $0.canBecomeMain && !($0 is NSPanel) }
+    private static func window(id: String, machineID: UUID?) -> NSWindow? {
+        for view in views.allObjects where view.id == id && view.machineID == machineID {
+            // SwiftUI can reuse a closed window on its previous desktop.
+            if let window = view.window { return window }
+        }
+        return nil
+    }
+
+    func makeNSView(context: Context) -> WindowView {
+        let view = WindowView()
+        Self.views.add(view)
+        return view
+    }
+
+    func updateNSView(_ view: WindowView, context: Context) {
+        view.id = id
+        view.machineID = machineID
+    }
+
+    final class WindowView: NSView {
+        var id: String?
+        var machineID: UUID?
     }
 }
