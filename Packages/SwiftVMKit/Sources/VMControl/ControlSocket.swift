@@ -32,10 +32,28 @@ public enum ControlSocket {
         return address
     }
 
+    static func removeStaleSocket(at url: URL) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else {
+            if errno == ENOENT { return }
+            throw ControlSocketError.system("inspect control socket", errno)
+        }
+        guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid(), info.st_nlink == 1 else {
+            throw LibraryOwnership.Problem.unsafeSocket
+        }
+        // A live listener with a full queue can refuse a connection just like a stale socket. Ask
+        // the kernel to remove the socket only if it is no longer in use.
+        guard unlinkat(AT_FDCWD, url.path, AT_NODELETEBUSY) == 0 else {
+            if errno == ENOENT { return }
+            if errno == EBUSY { throw LibraryOwnership.Problem.inUse }
+            throw ControlSocketError.system("remove stale control socket", errno)
+        }
+    }
+
     /// Creates a listening socket at `url`, replacing a stale one. Only the current user can connect.
     public static func listen(at url: URL) throws -> Int32 {
         var address = try address(for: url)
-        unlink(url.path)
+        try removeStaleSocket(at: url)
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw ControlSocketError.system("socket", errno) }
         let bound = withUnsafePointer(to: &address) { pointer in
@@ -48,7 +66,11 @@ public enum ControlSocket {
             close(descriptor)
             throw ControlSocketError.system("bind", code)
         }
-        chmod(url.path, 0o600)
+        guard chmod(url.path, 0o600) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw ControlSocketError.system("set control socket permissions", code)
+        }
         guard Darwin.listen(descriptor, 8) == 0 else {
             let code = errno
             close(descriptor)
@@ -175,8 +197,8 @@ public enum ControlHangUp {
     }
 }
 
-/// Accepts control connections on a background thread and hands each request to `handler`.
-public final class ControlServer: @unchecked Sendable {
+/// Accepts control connections off the main thread and hands each request to `handler`.
+public final class ControlServer: Sendable {
     public typealias Handler = @Sendable (ControlRequest) async -> ControlResponse
     /// Takes over a connection as a byte stream. The connection is closed when it returns.
     public typealias Stream = @Sendable (Int32) async -> Void
@@ -185,49 +207,61 @@ public final class ControlServer: @unchecked Sendable {
     /// a failure to do so can still be the answer.
     public typealias StreamHandler = @Sendable (ControlRequest) async -> (response: ControlResponse, stream: Stream?)
 
-    private let descriptor: Int32
-    private let socketURL: URL
-    private let handler: Handler
-    /// Which file the socket was when this server made it. A copy of the app that starts later puts its
-    /// own socket at the same path, and that one isn't this server's to remove.
+    private let listener: any DispatchSourceRead
+    private let ownership: LibraryOwnership
+    /// A replacement at the same path isn't this server's to remove.
     private let socketFile: (device: dev_t, inode: ino_t)?
 
-    public init(socketURL: URL = ControlPaths.socket, handler: @escaping Handler, streamHandler: StreamHandler? = nil) throws {
-        try FileManager.default.createDirectory(at: socketURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        self.socketURL = socketURL
-        self.handler = handler
-        self.descriptor = try ControlSocket.listen(at: socketURL)
+    public convenience init(socketURL: URL = ControlPaths.socket, handler: @escaping Handler, streamHandler: StreamHandler? = nil) throws {
+        try self.init(ownership: LibraryOwnership(socketURL: socketURL), handler: handler, streamHandler: streamHandler)
+    }
+
+    public init(ownership: LibraryOwnership, handler: @escaping Handler, streamHandler: StreamHandler? = nil) throws {
+        self.ownership = ownership
+        let descriptor = try ControlSocket.listen(at: ownership.socketURL)
+        guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 else {
+            let code = errno
+            close(descriptor)
+            throw ControlSocketError.system("configure control socket", code)
+        }
         var information = stat()
-        socketFile = stat(socketURL.path, &information) == 0 ? (information.st_dev, information.st_ino) : nil
+        socketFile = lstat(ownership.socketURL.path, &information) == 0 ? (information.st_dev, information.st_ino) : nil
         signal(SIGPIPE, SIG_IGN)
-        let thread = Thread { [descriptor, handler] in
-            while true {
-                let connection = accept(descriptor, nil, nil)
-                if connection < 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                Task.detached {
-                    await Self.serve(connection, handler: handler, streamHandler: streamHandler)
-                }
+        listener = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .global())
+        listener.setEventHandler { [weak listener] in
+            let connection = accept(descriptor, nil, nil)
+            guard connection >= 0 else {
+                // A permanent error would leave the listener readable without making progress.
+                if errno != EINTR && errno != EAGAIN && errno != ECONNABORTED { listener?.cancel() }
+                return
+            }
+            // Accepted sockets inherit the listener's flags, but requests and streams use blocking I/O.
+            guard fcntl(connection, F_SETFL, 0) == 0 else { close(connection); return }
+            Task.detached {
+                // A request can still be changing the library after the server stops accepting.
+                defer { withExtendedLifetime(ownership) {} }
+                await Self.serve(connection, handler: handler, streamHandler: streamHandler)
             }
         }
-        thread.name = "SwiftVM control server"
-        thread.start()
+        // Closing before the last accept returns can let it take a connection from another library
+        // that was given the same descriptor number.
+        listener.setCancelHandler {
+            close(descriptor)
+            withExtendedLifetime(ownership) {}
+        }
+        listener.resume()
     }
 
     deinit {
-        close(descriptor)
         invalidate()
+        listener.cancel()
     }
 
-    /// Removes the socket file so clients see that the app is gone.
-    ///
-    /// Only if it is still this server's: an app that is quit and opened again at once has its new copy
-    /// listening before the old one is done leaving, and the old one must not take the new socket with it.
+    /// Removes the socket so clients see that the app is gone, without giving up the library.
     public func invalidate() {
+        let socketURL = ownership.socketURL
         var information = stat()
-        guard let socketFile, stat(socketURL.path, &information) == 0,
+        guard let socketFile, lstat(socketURL.path, &information) == 0,
               information.st_dev == socketFile.device, information.st_ino == socketFile.inode
         else { return }
         unlink(socketURL.path)

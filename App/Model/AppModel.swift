@@ -15,6 +15,7 @@ import VZEngine
 final class AppModel {
     static let shared = AppModel()
 
+    private let libraryOwnership: LibraryOwnership
     let library: VMLibrary
     /// The machines that were saved to make new machines from.
     let templates: VMTemplateLibrary
@@ -122,8 +123,13 @@ final class AppModel {
     }
 
     private init() {
-        library = VMLibrary(rootDirectory: ControlPaths.applicationSupport)
-        templates = VMTemplateLibrary(rootDirectory: ControlPaths.applicationSupport)
+        do {
+            libraryOwnership = try LibraryOwnership()
+        } catch {
+            EntryPoint.cannotOpenLibrary(error)
+        }
+        library = VMLibrary(rootDirectory: libraryOwnership.directory)
+        templates = VMTemplateLibrary(rootDirectory: libraryOwnership.directory)
         downloader = ImageDownloader(
             cacheDirectory: UserDefaults.standard.string(forKey: Self.downloadsDirectoryKey)
                 .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? ImageDownloader.defaultCacheDirectory
@@ -268,6 +274,7 @@ final class AppModel {
     private func startControlServer() {
         do {
             controlServer = try ControlServer(
+                ownership: libraryOwnership,
                 handler: { [weak self] request in
                     await self?.handle(request) ?? .failure("\(AppIdentity.current.name) is shutting down.")
                 },
