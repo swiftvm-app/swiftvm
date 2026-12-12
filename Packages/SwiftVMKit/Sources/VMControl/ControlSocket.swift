@@ -145,7 +145,8 @@ public struct ControlClient: Sendable {
         }
     }
 
-    private func exchange(_ request: ControlRequest, over descriptor: Int32) throws -> ControlResponse {
+    /// A caller with a deadline owns the socket so it can interrupt the request as well as the stream.
+    package func exchange(_ request: ControlRequest, over descriptor: Int32) throws -> ControlResponse {
         try ControlSocket.writeLine(JSONEncoder().encode(request), to: descriptor)
         guard let line = ControlSocket.readLine(from: descriptor) else {
             throw ControlSocketError.connectionClosed

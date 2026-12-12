@@ -42,9 +42,16 @@ final class ExecCompletionWriter: Sendable {
         var errorDescription: String? { "--result-fd needs an open, writable descriptor greater than 2." }
     }
 
+    private struct State {
+        var deadline: DispatchTime?
+        var machineID: UUID?
+        var connection: Int32?
+        // Only one reporter can claim the result. Its status is what to exit with if reporting blocks.
+        var exitStatus: Int32?
+    }
+
     private let descriptor: Int32?
-    // The watchdog and the reader can finish together. Write and exit under the same lock.
-    private let finishing = Mutex(())
+    private let state = Mutex(State())
 
     init(descriptor: Int32?) throws {
         guard let descriptor else {
@@ -70,18 +77,97 @@ final class ExecCompletionWriter: Sendable {
         try ControlSocket.writeLine(JSONEncoder().encode(completion), to: descriptor)
     }
 
-    func finish(_ completion: ExecCompletion, status: Int32, diagnostic: String? = nil) -> Never {
-        finishing.withLock { _ in
-            if let diagnostic {
-                FileHandle.standardError.write(Data("swiftvm: \(diagnostic)\n".utf8))
+    /// The app can stop answering before it accepts the job, and the caller can stop reading at any time.
+    func armDeadline(_ seconds: Double, machine: String) {
+        let deadline = DispatchTime.now() + seconds
+        state.withLock { $0.deadline = deadline }
+        Self.schedule(at: deadline) {
+            let timeout = self.state.withLock { state -> ExecCompletion? in
+                guard state.exitStatus == nil else { return nil }
+                state.exitStatus = GuestJobs.timedOutStatus
+                return ExecCompletion(machine: machine, machineID: state.machineID, end: nil)
             }
-            do {
-                try write(completion)
-            } catch {
-                // Do not pass along a guest success after losing its separate completion record.
-                fail("Couldn't write the exec completion record.", status: GuestJobs.failedStatus)
+            // Two ordinary timers armed together can fire in the same wake-up, losing the record.
+            // Arm the cutoff only once we know the outcome, before doing any potentially blocking I/O.
+            Self.schedule(at: deadline + .milliseconds(50)) {
+                let status = self.state.withLock { $0.exitStatus! }
+                // Flushing stdio can itself wait for a reader.
+                _exit(status)
             }
-            exit(status)
+            if let timeout {
+                self.publish(timeout, status: GuestJobs.timedOutStatus,
+                             diagnostic: "The command didn't finish in \(seconds.formatted()) seconds; guest completion is unknown.")
+            }
         }
+    }
+
+    private static func schedule(at deadline: DispatchTime, action: @escaping @Sendable () -> Void) {
+        let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .global())
+        timer.setEventHandler {
+            timer.cancel()
+            action()
+        }
+        timer.schedule(deadline: deadline)
+        timer.activate()
+    }
+
+    func connected(to connection: Int32) {
+        // If connecting took the whole allowance, don't send a command while the timeout is reported.
+        guard updateIfRunning({ $0.connection = connection }) else {
+            close(connection)
+            waitForTimeout()
+        }
+    }
+
+    func accepted(by machineID: UUID?) {
+        guard updateIfRunning({ $0.machineID = machineID }) else { waitForTimeout() }
+    }
+
+    func finish(_ completion: ExecCompletion, status: Int32, diagnostic: String? = nil) -> Never {
+        let won = updateIfRunning { state in
+            // A guest success is not a successful invocation until its requested record is complete.
+            state.exitStatus = descriptor == nil ? status : GuestJobs.failedStatus
+        }
+        guard won else { waitForTimeout() }
+        publish(completion, status: status, diagnostic: diagnostic)
+    }
+
+    private func updateIfRunning(_ update: (inout State) -> Void) -> Bool {
+        state.withLock { state in
+            guard state.exitStatus == nil else { return false }
+            if let deadline = state.deadline, DispatchTime.now() >= deadline { return false }
+            update(&state)
+            return true
+        }
+    }
+
+    private func waitForTimeout() -> Never {
+        // The deadline owns the report and will exit the process.
+        while true { pause() }
+    }
+
+    private func publish(_ completion: ExecCompletion, status: Int32, diagnostic: @autoclosure () -> String?) -> Never {
+        func diagnose() {
+            if let message = diagnostic() {
+                FileHandle.standardError.write(Data("swiftvm: \(message)\n".utf8))
+            }
+        }
+        // Even a refused job leaves the app listening until the caller hangs up. Don't make it wait
+        // for the caller to read the record or the diagnostic.
+        let (connection, timed) = state.withLock { ($0.connection, $0.deadline != nil) }
+        if let connection { shutdown(connection, SHUT_RDWR) }
+        // Keep the usual diagnostic first unless a blocked stderr could cost us the completion record.
+        if !timed { diagnose() }
+        let failure: String?
+        do {
+            try write(completion)
+            failure = nil
+        } catch {
+            failure = "Couldn't write the exec completion record."
+        }
+        state.withLock { $0.exitStatus = failure == nil ? status : GuestJobs.failedStatus }
+        if timed { diagnose() }
+        if let failure { fail(failure, status: GuestJobs.failedStatus) }
+        exit(status)
     }
 }

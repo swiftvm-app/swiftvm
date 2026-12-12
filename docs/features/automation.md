@@ -183,7 +183,7 @@ swiftvm exec desk -- sh -s < setup.sh
 | `--user <name>` | Run as this account; on Windows, it must be the account logged in at the guest's screen |
 | `--cwd <folder>` | Where to run it. Otherwise the account's home folder |
 | `--env <name>=<value>` | Add a variable to its environment. Give it again for more |
-| `--timeout <seconds>` | Stop the command if it takes longer |
+| `--timeout <seconds>` | Limit the whole operation, from connecting to the app through reading the result |
 | `--result-fd <descriptor>` | Write one separate JSON completion line to an inherited writable descriptor greater than 2 |
 
 - Without `--root` or `--user`, the command runs as the machine's own account:
@@ -193,8 +193,9 @@ swiftvm exec desk -- sh -s < setup.sh
 - What you pipe into `swiftvm exec` is the command's input. It has no
   terminal: for something you type into, use [`swiftvm ssh`](ssh.md).
 - Output arrives as the command prints it, byte for byte.
-- A command stops when `swiftvm` does: at Control-C, or when the time is up.
-  A program it started that keeps running doesn't hold it up.
+- Control-C or a timeout asks the guest tools to cancel. That doesn't undo
+  changes or guarantee that the command or its children stopped.
+  A program it started that keeps running doesn't hold up `swiftvm`.
 - A command that runs as the user who is logged in at the guest's screen can
   open windows there.
 
@@ -207,7 +208,7 @@ For shell commands, use `powershell.exe -Command '…'`.
 | Status | Meaning |
 | --- | --- |
 | 124 | The time given with `--timeout` was up |
-| 125 | Setup or connection failed; guest completion may be unknown |
+| 125 | Setup, the connection or writing the completion record failed |
 | 126, 127 | The command couldn't be run, or isn't there |
 
 A guest can itself exit with 124, 125, or any other status. To distinguish its completion from a CLI failure, give a separate descriptor for a completion record:
@@ -222,9 +223,14 @@ The record is one newline-terminated JSON object with `schemaVersion: 1`, `machi
 - `completion: "signaled"` includes `signal`, the signal number reported by the guest, separately from an exit status.
 - `completion: "unknown"` includes neither. A timeout, lost connection, agent error, or malformed completion cannot establish whether a guest mutation happened.
 
-The record contains no command, environment, guest output, or diagnostic text. Guest stdout and stderr remain separate byte streams. The CLI keeps its exit-status conventions; if writing the record fails, it reports that failure on stderr and exits 125, even after guest success. Closed, read-only, or standard input/output/error descriptors are rejected before dispatch. Use a separate file or a pipe whose reader drains it: writing to a full pipe can wait for its reader.
+The record contains no command, environment, guest output, or diagnostic text. Guest stdout and stderr remain separate byte streams. Closed, read-only, or standard input/output/error descriptors are rejected before dispatch. Use a separate file or drain the pipe: without a timeout, a full pipe can hold up `swiftvm` indefinitely.
 
-Only a complete line from this invocation is evidence. Missing or partial records, including after client cancellation or termination, mean completion is unknown. Closing the connection asks the guest tools to cancel; it does not prove that the command or its children stopped. Inspect before retrying a command with side effects. The existing `--timeout` starts after the app accepts the job; it does not bound setup or writing the record.
+The timeout doesn't restart when the app accepts the job. At the deadline, `swiftvm` closes the stream and allows 50 milliseconds to finish reporting, even if a pipe or stderr is blocked. A result confirmed before the deadline stays confirmed.
+
+- If the command timed out, `swiftvm` exits 124 even if the cutoff interrupts the timeout record.
+- If writing the record fails, or the cutoff interrupts a known result's record, `swiftvm` exits 125 even after guest success. It reports write errors on stderr.
+
+Only trust a complete line from this invocation. A missing or partial record means completion is unknown. Even if the app didn't answer in time to give a machine UUID, the command may have run. `swiftvm` doesn't retry it. Check what changed before trying again.
 
 ## Files
 
