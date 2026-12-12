@@ -26,4 +26,13 @@ import VMCore
         let withRule = configuration(linux, engine: .virtualization, usb: USBConfiguration(autoConnect: [rule]))
         #expect(MachineSettingsPane.panes(for: withRule, usb: .notSigned).contains(.usb))
     }
+
+    @Test func aSavedBridgeCanBeRemovedWithoutBridgingPermission() {
+        let shared = NetworkInterfaceConfiguration()
+        let bridged = NetworkInterfaceConfiguration(bridgedInterfaceIdentifier: "en7")
+        #expect(MachineNetworkOptions(for: shared, canBridge: false) == .sharedOnly)
+        #expect(MachineNetworkOptions(for: bridged, canBridge: false) == .switchToShared(from: "en7"))
+        #expect(MachineNetworkOptions(for: shared, canBridge: true) == .sharedAndBridged)
+        #expect(MachineNetworkOptions(for: bridged, canBridge: true) == .sharedAndBridged)
+    }
 }
