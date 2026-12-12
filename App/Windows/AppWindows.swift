@@ -79,6 +79,7 @@ final class AppWindows {
     private func show(activatingApp: Bool, _ window: (OpenWindowAction) -> Void) -> Bool {
         guard let open else { return false }
         DockPresence.shared.windowWillOpen()
+        WindowSpaces.shared.bringNextWindowToCurrentDesktop()
         window(open)
         if activatingApp {
             bringAppForward()
@@ -93,21 +94,5 @@ extension AppModel {
     func startShowingWindow(_ machine: VirtualMachine, activatingApp: Bool = true) {
         windows.showMachine(machine.id, activatingApp: activatingApp)
         Task { await machine.start() }
-    }
-}
-
-/// Configure the window as soon as SwiftUI attaches its content, before it is brought forward.
-/// Opening it from the menu bar should bring it to the current desktop, including when it already
-/// exists on another one. It stays on one desktop at a time.
-struct WindowSpaceBehavior: NSViewRepresentable {
-    func makeNSView(context: Context) -> WindowView { WindowView() }
-
-    func updateNSView(_ view: WindowView, context: Context) {}
-
-    final class WindowView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            window?.collectionBehavior.insert(.moveToActiveSpace)
-        }
     }
 }
