@@ -20,7 +20,7 @@ reach the guest over the hypervisor: no network or SSH key is needed. This file 
 
 ```bash
 swiftvm list
-swiftvm create ubuntu-24.04 --name box --user username --password password --script gnome   # or macos, windows
+swiftvm create ubuntu-24.04 --name box --user username --script gnome --password-stdin < /secure/guest-password   # or macos, windows
 swiftvm wait box              # until set up and ready, restarts included; run it again if it times out
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky
 ```

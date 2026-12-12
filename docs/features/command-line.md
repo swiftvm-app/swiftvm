@@ -46,13 +46,20 @@ Stopping `create` with Ctrl-C doesn't stop the creation: the app goes on with it
 and `create` says so as it stops. `swiftvm list` shows the machines still being created,
 and `swiftvm delete <machine>` cancels one, which frees its name.
 
-For a creation password, prefer stdin so the password does not enter the tool's process arguments or shell history:
+To keep the password out of the command line and shell history, pipe it to
+`create` or redirect a file. `--password-stdin` refuses to read from a terminal
+because it can show what you type.
 
 ```bash
-swiftvm create debian-13 --name web-server --user username --password-stdin < /secure/path/guest-password
+swiftvm create debian-13 --name web-server --user username --password-stdin < /secure/guest-password
 ```
 
-`--password-stdin` reads one UTF-8 line through EOF. It accepts up to 4096 password bytes, excluding one optional final LF or CRLF, and preserves spaces, tabs and other Unicode characters. Empty input, invalid UTF-8, NUL, additional line breaks (including Unicode separators) and oversized input fail before provisioning starts. Close the pipe after writing the password. The password is passed as creation data and is not printed by the tool. `--password <password>` remains supported; give either password option once, with no duplicates or combination of both.
+`--password-stdin` reads until EOF, so close the pipe after writing. Give it
+one nonempty UTF-8 line of up to 4096 bytes. It removes one optional final LF
+or CRLF, which doesn't count toward the limit, and keeps spaces and tabs.
+NUL and other line breaks, including Unicode separators, are rejected before
+creation starts. Use either `--password-stdin` or `--password <password>` once,
+not both.
 
 `swiftvm scripts` lists the [setup scripts](setup-scripts.md) for `--script`:
 SwiftVM's [built-in scripts](setup-scripts.md#built-in-scripts), and
@@ -66,8 +73,8 @@ SwiftVM's [built-in scripts](setup-scripts.md#built-in-scripts), and
 | `--memory <GB>` | Memory |
 | `--disk <GB>` | Disk size |
 | `--user <name>` | The account's name |
-| `--password <password>` | The account's password. Required for automatic macOS setup, Windows, and Linux desktop scripts |
-| `--password-stdin` | Read the account's password as one UTF-8 line through EOF; use instead of `--password` |
+| `--password <password>` | Give the account's password on the command line. Automatic macOS setup, Windows, and Linux desktop scripts need a password |
+| `--password-stdin` | Read the account's password from a file or pipe instead |
 | `--location <folder>` | Keep the machine in this folder instead of the one for new machines |
 | `--no-ssh-key` | Don't install your SSH key in the account. Linux then needs a password; macOS leaves Remote Login off |
 | `--rosetta` | Linux: run x86-64 programs with [Rosetta](linux-guests.md#rosetta), using Apple's backend without GPU acceleration; can't be combined with `--gpu` |
@@ -77,7 +84,7 @@ SwiftVM's [built-in scripts](setup-scripts.md#built-in-scripts), and
 | `--compressed` | Linux and Windows: keep the disk [compressed](disks.md#keeping-the-disk-compressed) from the start |
 | `--ipsw <file>` | macOS: install this restore image instead of downloading the latest |
 | `--iso <file>` | Windows: install this Windows 11 Arm64 ISO instead of downloading |
-| `--script <name>` | Linux: run a [setup script](setup-scripts.md) on the first start, by its name in `swiftvm scripts`. A desktop needs `--password` |
+| `--script <name>` | Linux: run a [setup script](setup-scripts.md) on the first start, by its name in `swiftvm scripts`. A desktop needs a password |
 | `--script <file>` | The same with a file, by its path: `./mine.sh` |
 | `--script … --script …` | Several, which run in that order |
 | `--no-start` | Don't start the machine when it is ready |

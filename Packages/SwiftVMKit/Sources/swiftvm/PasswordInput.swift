@@ -4,10 +4,11 @@ enum PasswordInput {
     static let maximumLength = 4096
 
     enum Problem: Error, LocalizedError, Equatable {
-        case empty, tooLong, invalidEncoding, invalidCharacters, unreadable
+        case terminal, empty, tooLong, invalidEncoding, invalidCharacters, unreadable
 
         var errorDescription: String? {
             switch self {
+            case .terminal: "Pipe the password to --password-stdin or redirect a file. A terminal can show what you type."
             case .empty: "Password stdin is empty."
             case .tooLong: "Password stdin exceeds 4096 password bytes."
             case .invalidEncoding: "Password stdin must be valid UTF-8."
@@ -19,6 +20,7 @@ enum PasswordInput {
 
     /// Reading through EOF rejects trailing data instead of accepting only the first line.
     static func read(from descriptor: Int32 = STDIN_FILENO) throws -> String {
+        guard isatty(descriptor) == 0 else { throw Problem.terminal }
         var bytes: [UInt8] = []
         var buffer = [UInt8](repeating: 0, count: 1024)
         while true {

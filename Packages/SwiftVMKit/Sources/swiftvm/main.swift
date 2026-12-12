@@ -12,9 +12,10 @@ Usage: swiftvm <command> [arguments]
       <system> is macos, windows, or a Linux image such as ubuntu-26.04
       --name <name>  --cpus <n>  --memory <GB>  --disk <GB>
       --user <name>  --password <password> | --password-stdin  --no-start
-      --password-stdin             Read one UTF-8 line through EOF, up to 4096 password bytes. Removes
-                                    one final LF or CRLF, preserving other whitespace. No NUL or other
-                                    line breaks. Give one password option, once; prefer stdin in scripts
+      --password-stdin              Read one UTF-8 line from a file or pipe through EOF, not a terminal.
+                                    Up to 4096 bytes excluding one final LF or CRLF. No NUL or other
+                                    line breaks. Use only one password option, once. For example:
+                                    swiftvm create debian-13 --password-stdin < /secure/guest-password
       --location <folder>           Keep the machine in this folder, on an external disk for one, instead
                                     of the folder for new machines
       --no-ssh-key                  Don't let this Mac's SSH key into the account. Linux then needs a password
