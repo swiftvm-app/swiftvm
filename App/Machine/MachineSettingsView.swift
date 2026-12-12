@@ -86,6 +86,23 @@ nonisolated enum MachineSettingsPane: String, SettingsPane {
     }
 }
 
+/// A machine can keep a bridge chosen in another copy of SwiftVM, even when this one can't use it.
+nonisolated enum MachineNetworkOptions: Equatable {
+    case sharedOnly
+    case switchToShared(from: String)
+    case sharedAndBridged
+
+    init(for interface: NetworkInterfaceConfiguration, canBridge: Bool) {
+        if canBridge {
+            self = .sharedAndBridged
+        } else if let identifier = interface.bridgedInterfaceIdentifier {
+            self = .switchToShared(from: identifier)
+        } else {
+            self = .sharedOnly
+        }
+    }
+}
+
 /// Per-machine settings. Hardware changes apply the next time the machine starts; sharing and the network
 /// cable apply immediately.
 struct MachineSettingsView: View {
@@ -436,21 +453,31 @@ struct MachineSettingsView: View {
     // MARK: Network
 
     private var networkSection: some View {
-        Section {
+        let canBridge = BridgedNetworking.isEntitled
+        return Section {
             if let interface = configuration.networkInterfaces.first {
-                Picker("Network", selection: networkBinding) {
-                    Text("Shared (NAT)").tag("")
-                    ForEach(bridgeInterfaces) { host in
-                        Text("Bridged: \(host.name) (\(host.id))").tag(host.id)
-                            .disabled(!BridgedNetworking.isEntitled)
+                switch MachineNetworkOptions(for: interface, canBridge: canBridge) {
+                case .sharedOnly:
+                    LabeledContent("Network", value: "Shared (NAT)")
+                case .switchToShared(let identifier):
+                    LabeledContent("Network", value: "Bridged: \(identifier) (unavailable)")
+                    Button("Switch to Shared (NAT)") { networkBinding.wrappedValue = "" }
+                        .disabled(isActive || machine.activity != nil)
+                case .sharedAndBridged:
+                    Picker("Network", selection: networkBinding) {
+                        Text("Shared (NAT)").tag("")
+                        ForEach(bridgeInterfaces) { host in
+                            Text("Bridged: \(host.name) (\(host.id))").tag(host.id)
+                        }
+                        if let selected = interface.bridgedInterfaceIdentifier,
+                           !bridgeInterfaces.contains(where: { $0.id == selected }) {
+                            Text("Bridged: \(selected) (unavailable)").tag(selected)
+                        }
                     }
-                    if let selected = interface.bridgedInterfaceIdentifier,
-                       !bridgeInterfaces.contains(where: { $0.id == selected }) {
-                        Text("Bridged: \(selected) (unavailable)").tag(selected)
-                    }
+                    .disabled(isActive || machine.activity != nil)
+                    Button("Refresh Interfaces") { bridgeInterfaces = BridgedNetworking.interfaces }
+                        .onAppear { bridgeInterfaces = BridgedNetworking.interfaces }
                 }
-                .disabled(isActive || machine.activity != nil)
-                Button("Refresh Interfaces") { bridgeInterfaces = BridgedNetworking.interfaces }
                 Toggle("Connected", isOn: binding(\.networkInterfaces[0].isConnected))
                 LabeledContent("IP Address", value: model.address(for: machine)
                     ?? (interface.usesSharedNetwork ? "Assigned when the machine starts" : "Assigned by your LAN"))
@@ -468,15 +495,16 @@ struct MachineSettingsView: View {
         } header: {
             Text("Connection")
         } footer: {
-            if !BridgedNetworking.isEntitled {
-                Text("Bridged networking isn't available in this copy of SwiftVM.")
-            }
             if let macAddressProblem {
                 Text(macAddressProblem).foregroundStyle(.red)
             }
-            Text("Bridged networking gives the guest its own address on your LAN. Choose Ethernet for local device discovery. Shut down the machine before changing networks or its MAC address. Changing the MAC address may also require updating network settings inside the guest.")
+            if canBridge {
+                Text("Bridged networking gives the guest its own address on your LAN. Choose Ethernet for local device discovery.")
+            } else {
+                Text("This copy of SwiftVM was signed without permission to use bridged networking.")
+            }
+            Text("Shut down the machine before changing networks or its MAC address. Changing the MAC address may also require updating network settings inside the guest.")
         }
-        .onAppear { bridgeInterfaces = BridgedNetworking.interfaces }
     }
 
     private var networkBinding: Binding<String> {
