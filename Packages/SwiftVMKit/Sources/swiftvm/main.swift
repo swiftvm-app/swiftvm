@@ -121,7 +121,8 @@ Usage: swiftvm <command> [arguments]
                                     Run a command in the machine, as its own account or another. No
                                     shell reads it: for pipes and the like, run sh -c '...'. What is
                                     piped in goes to the command. Ends with the command's own status,
-                                    124 when the time was up, 125 on setup/connection failure.
+                                    124 on timeout, 125 if setup, the connection or writing the record fails.
+                                    --timeout covers connecting to the app through reading the result.
                                     --result-fd writes a separate JSON completion record to an inherited
                                     writable descriptor greater than 2; missing completion stays unknown
   cp [--root | --user <name>] <from> <to>
