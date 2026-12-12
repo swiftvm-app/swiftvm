@@ -27,6 +27,17 @@ import VMCore
         #expect(MachineSettingsPane.panes(for: withRule, usb: .notSigned).contains(.usb))
     }
 
+    @MainActor
+    @Test func windowsOffersAFixed2880By1800DisplayAlongsideItsCurrentSize() {
+        var windows = configuration(GuestOS(family: .windows))
+        windows.display = DisplayConfiguration(widthInPixels: 2268, heightInPixels: 1418, automaticallyResizes: false)
+        let fixed = DisplayResolution(width: 2880, height: 1800)
+        let choices = DisplayResolution.choices(for: windows)
+        #expect(choices.contains(fixed))
+        #expect(choices.contains(DisplayResolution(windows.display)))
+        #expect(!DisplayResolution.choices(for: configuration(linux)).contains(fixed))
+    }
+
     @Test func aSavedBridgeCanBeRemovedWithoutBridgingPermission() {
         let shared = NetworkInterfaceConfiguration()
         let bridged = NetworkInterfaceConfiguration(bridgedInterfaceIdentifier: "en7")
