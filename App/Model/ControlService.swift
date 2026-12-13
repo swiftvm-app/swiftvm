@@ -851,16 +851,20 @@ extension AppModel {
 
     // MARK: Creating
 
-    private func selectedSSHKey(for parameters: ControlRequest.CreateParameters) throws -> SSHKeyManager.KeyPair? {
-        if let problem = parameters.sshIdentityProblem { throw VMError.invalidConfiguration(problem) }
-        if let path = parameters.sshIdentityPath {
-            guard path.hasPrefix("/") else { throw VMError.invalidConfiguration("The SSH identity needs an absolute host path.") }
-            return try SSHKeyManager.selectedKeyPair(at: URL(fileURLWithPath: path))
+    private func selectedSSHKey(for parameters: ControlRequest.CreateParameters) async throws -> SSHKeyManager.KeyPair? {
+        guard parameters.hasExplicitSSHIdentity else { return nil }
+        let root = library.rootDirectory
+        // Both paths wait for ssh-keygen, even when reusing an existing key.
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [path = parameters.sshIdentityPath] in
+                continuation.resume(with: Result {
+                    if let path {
+                        return try SSHKeyManager.selectedKeyPair(at: URL(fileURLWithPath: path, isDirectory: false))
+                    }
+                    return try SSHKeyManager.managedKeyPair(in: root.appending(path: "SSH Identity", directoryHint: .isDirectory))
+                })
+            }
         }
-        if parameters.usesManagedSSHKey == true {
-            return try SSHKeyManager.managedKeyPair(in: library.rootDirectory.appending(path: "SSH Identity", directoryHint: .isDirectory))
-        }
-        return nil
     }
 
     private func createMachine(_ parameters: ControlRequest.CreateParameters) async -> ControlResponse {
@@ -972,7 +976,7 @@ extension AppModel {
                 return .failure("Without your SSH key the account needs a password, otherwise nobody can sign in. Add --password <password>.")
             }
             let selectedKey: SSHKeyManager.KeyPair?
-            do { selectedKey = try selectedSSHKey(for: parameters) }
+            do { selectedKey = try await selectedSSHKey(for: parameters) }
             catch { return .failure(error.localizedDescription) }
             let request = LinuxQuickCreateRequest(
                 name: name,
@@ -1028,7 +1032,7 @@ extension AppModel {
                 return .failure("An explicit SSH identity needs a macOS image that provisions an account with Remote Login.")
             }
             let selectedKey: SSHKeyManager.KeyPair?
-            do { selectedKey = try selectedSSHKey(for: parameters) }
+            do { selectedKey = try await selectedSSHKey(for: parameters) }
             catch { return .failure(error.localizedDescription) }
             let request = MacInstallRequest(
                 name: name,
@@ -1098,7 +1102,7 @@ extension AppModel {
             return .failure(error.localizedDescription)
         }
         let selectedKey: SSHKeyManager.KeyPair?
-        do { selectedKey = try selectedSSHKey(for: parameters) }
+        do { selectedKey = try await selectedSSHKey(for: parameters) }
         catch { return .failure(error.localizedDescription) }
         let request = WindowsInstallRequest(
             name: name,
@@ -1184,8 +1188,9 @@ extension AppModel {
     /// Has `start` create the machine called `name`, waits until it is in the library, starts it if
     /// that was asked for, and answers for all of it.
     private func finishCreating(named name: String, starting startsMachine: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
-        // A quit may have been agreed to while the restore image was being read.
-        guard !isQuittingUnattended else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        // The app could quit or another request could claim the name while checking an image or key.
+        guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        guard !isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
         let result: Result<VirtualMachine, any Error> = await withCheckedContinuation { continuation in
             let creation = start()
             creation.onFinish = { continuation.resume(returning: $0) }

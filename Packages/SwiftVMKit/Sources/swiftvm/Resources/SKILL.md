@@ -25,6 +25,8 @@ swiftvm wait box              # until set up and ready, restarts included; run i
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky
 ```
 
+For `create`, use `--managed-ssh-key` to avoid personal keys or `--ssh-identity <private-key>` for an unencrypted pair with a matching `.pub` file. Neither works with templates or `--no-ssh-key`.
+
 `stop` can retry or force-stop. To ask just once, use `swiftvm shutdown-once box --via agent` (needs
 automation) or `--via power-button`. On timeout (124), check `swiftvm info box` before repeating.
 

@@ -229,9 +229,12 @@ public struct ControlRequest: Codable, Sendable, Equatable {
             if installsSSHKey == false { return "An explicit SSH identity cannot be combined with --no-ssh-key." }
             if template != nil { return "An SSH identity is for a new account, not a machine made from a template." }
             if let path = sshIdentityPath {
-                guard !path.isEmpty, path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
-                      !path.contains(where: { "\"'\\%$#".contains($0) }) else {
-                    return "SSH identity paths must be nonempty and cannot contain control characters, quotes, backslashes, #, $, or %."
+                guard path.hasPrefix("/"), !path.hasSuffix("/") else {
+                    return "The SSH identity needs an absolute path to a private key file."
+                }
+                let unsafe = CharacterSet.controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "\"'\\%$#"))
+                if path.rangeOfCharacter(from: unsafe) != nil {
+                    return "SSH identity paths cannot contain control characters, quotes, backslashes, #, $, or %."
                 }
             }
             return nil

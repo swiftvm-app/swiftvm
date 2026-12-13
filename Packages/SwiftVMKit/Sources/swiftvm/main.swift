@@ -467,6 +467,11 @@ guard let commandName = arguments.first else {
 }
 arguments.removeFirst()
 
+func sshIdentityPath(_ path: String, relativeTo directory: URL = .currentDirectory()) -> String {
+    // Let the file system walk `..`. Collapsing it across a link or a missing folder can select another key.
+    path.hasPrefix("/") ? path : directory.path + "/" + path
+}
+
 @MainActor func requireMachine() -> String {
     guard let machine = arguments.first else { fail("Missing machine name.\n\n\(usage)") }
     return machine
@@ -541,9 +546,7 @@ case "create":
             guard parameters.sshIdentityPath == nil else { fail("Give --ssh-identity once.") }
             let path = value(for: option)
             guard !path.isEmpty, !path.hasPrefix("--") else { fail("--ssh-identity needs a private key path.") }
-            parameters.sshIdentityPath = path
-            if let problem = parameters.sshIdentityProblem { fail(problem) }
-            parameters.sshIdentityPath = URL(fileURLWithPath: path).standardizedFileURL.path
+            parameters.sshIdentityPath = sshIdentityPath(path)
         case "--managed-ssh-key":
             guard parameters.usesManagedSSHKey != true else { fail("Give --managed-ssh-key once.") }
             parameters.usesManagedSSHKey = true
@@ -981,7 +984,7 @@ case "ssh":
 default:
     // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
     let others: [ControlRequest.Command] = [
-        .create, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
+        .create, .createWithSSHIdentity, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
         .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce,
     ]
     guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {

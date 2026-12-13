@@ -1,4 +1,4 @@
-import Darwin
+import Darwin.membership
 import Foundation
 import VMCore
 
@@ -33,10 +33,9 @@ extension SSHKeyManager {
             // Tool diagnostics and malformed input are not allowed to echo private key material.
             throw IdentityProblem.unusableKey
         }
-        let saved = try String(contentsOf: publicKey, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !saved.contains(where: \.isNewline),
-              let savedKey = canonicalPublicKey(saved), let actualKey = canonicalPublicKey(derived),
-              savedKey == actualKey else { throw IdentityProblem.mismatchedPair }
+        let saved = try String(contentsOf: publicKey, encoding: .utf8)
+        guard let savedKey = canonicalPublicKey(saved), let actualKey = canonicalPublicKey(derived),
+              savedKey.utf8.elementsEqual(actualKey.utf8) else { throw IdentityProblem.mismatchedPair }
         return KeyPair(publicKey: actualKey, privateKeyPath: privateKey.path)
     }
 
@@ -58,6 +57,8 @@ extension SSHKeyManager {
         var published = false
         defer { if !published { try? FileManager.default.removeItem(at: staging) } }
         do {
+            // Inherited access must not expose a new key even briefly, before the pair is validated.
+            try requireSafeAccess(to: staging, isPrivate: true)
             try generate(at: staging.appending(path: generatedKeyName))
             _ = try selectedKeyPair(at: staging.appending(path: generatedKeyName))
         } catch { throw IdentityProblem.creationFailed }
@@ -73,17 +74,22 @@ extension SSHKeyManager {
 
     private static func requireSafePath(_ url: URL) throws {
         let path = url.path
-        guard url.isFileURL, path.hasPrefix("/"),
-              path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil,
-              !path.contains(where: { "\"'\\%$#".contains($0) }) else { throw IdentityProblem.unsafePath }
+        let unsafe = CharacterSet.controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "\"'\\%$#"))
+        guard url.isFileURL, path.hasPrefix("/"), path.rangeOfCharacter(from: unsafe) == nil else {
+            throw IdentityProblem.unsafePath
+        }
     }
 
     private static func requireSafeDirectory(_ url: URL) throws {
+        // lstat follows a link in `link/.`. Remove trailing dots but leave `..` for the file system.
+        var directory = url
+        while directory.lastPathComponent == "." { directory.deleteLastPathComponent() }
         var file = stat()
-        guard lstat(url.path, &file) == 0 else { throw IdentityProblem.missingPair }
+        guard lstat(directory.path, &file) == 0 else { throw IdentityProblem.missingPair }
         guard file.st_mode & S_IFMT == S_IFDIR, file.st_uid == getuid(), file.st_mode & 0o022 == 0 else {
             throw IdentityProblem.unsafeFile
         }
+        try requireSafeAccess(to: directory, isPrivate: false)
     }
 
     private static func requireSafeFile(_ url: URL, isPrivate: Bool) throws {
@@ -91,11 +97,45 @@ extension SSHKeyManager {
         guard lstat(url.path, &file) == 0 else { throw IdentityProblem.missingPair }
         guard file.st_mode & S_IFMT == S_IFREG, file.st_uid == getuid(), file.st_nlink == 1,
               file.st_mode & (isPrivate ? 0o077 : 0o022) == 0 else { throw IdentityProblem.unsafeFile }
+        try requireSafeAccess(to: url, isPrivate: isPrivate)
+    }
+
+    // An access list can grant another user access even when the mode is 0600.
+    private static func requireSafeAccess(to url: URL, isPrivate: Bool) throws {
+        guard let acl = acl_get_file(url.path, ACL_TYPE_EXTENDED) else {
+            if errno == ENOENT { return } // Darwin reports ENOENT for a file with no access list.
+            throw IdentityProblem.unsafeFile
+        }
+        defer { acl_free(UnsafeMutableRawPointer(acl)) }
+        var restricted = ACL_WRITE_DATA.rawValue | ACL_APPEND_DATA.rawValue | ACL_DELETE.rawValue | ACL_DELETE_CHILD.rawValue
+            | ACL_WRITE_ATTRIBUTES.rawValue | ACL_WRITE_EXTATTRIBUTES.rawValue | ACL_WRITE_SECURITY.rawValue | ACL_CHANGE_OWNER.rawValue
+        if isPrivate { restricted |= ACL_READ_DATA.rawValue | ACL_EXECUTE.rawValue }
+        var entry: acl_entry_t?
+        var index: Int32 = 0
+        while acl_get_entry(acl, index, &entry) == 0 {
+            index += 1
+            var tag = ACL_UNDEFINED_TAG
+            var mask: acl_permset_mask_t = 0
+            guard acl_get_tag_type(entry, &tag) == 0, acl_get_permset_mask_np(entry, &mask) == 0 else {
+                throw IdentityProblem.unsafeFile
+            }
+            guard tag == ACL_EXTENDED_ALLOW, mask & UInt64(restricted) != 0 else { continue }
+            guard let id = acl_get_qualifier(entry) else { throw IdentityProblem.unsafeFile }
+            defer { acl_free(id) }
+            var user: id_t = 0
+            var kind: Int32 = 0
+            guard mbr_uuid_to_id(id.assumingMemoryBound(to: UInt8.self), &user, &kind) == 0,
+                  kind == ID_TYPE_UID, user == getuid() else { throw IdentityProblem.unsafeFile }
+        }
     }
 
     private static func canonicalPublicKey(_ text: String) -> String? {
-        let parts = text.split(whereSeparator: \.isWhitespace)
-        guard parts.count >= 2, isPublicKeyLine(text) else { return nil }
+        var line = text
+        if line.last == "\n" || line.last == "\r\n" { line.removeLast() }
+        guard !line.contains(where: \.isNewline) else { return nil }
+        // OpenSSH separates the type, key and optional comment with spaces or tabs.
+        let parts = line.split(maxSplits: 2, whereSeparator: { $0 == " " || $0 == "\t" })
+        guard parts.count >= 2 else { return nil }
         return "\(parts[0]) \(parts[1])"
     }
 }

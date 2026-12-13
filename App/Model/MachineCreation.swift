@@ -99,6 +99,16 @@ struct MacInstallRequest {
     var selectedSSHKey: SSHKeyManager.KeyPair? = nil
     /// The folder to keep the machine in. `nil` is the folder for new machines.
     var location: URL?
+
+    func account(for image: MacRestoreImage) throws -> GuestProvisioning? {
+        // The downloaded image can differ from the one requested. Never drop a selected key silently.
+        let provisioned = image.supportsProvisioning ? account : nil
+        if selectedSSHKey != nil, !installsSSHKey || provisioned?.enablesRemoteLogin != true {
+            throw VMError.invalidConfiguration("An explicit SSH identity needs a macOS image that provisions an account with Remote Login.")
+        }
+        try provisioned?.validateForMacOS()
+        return provisioned
+    }
 }
 
 /// Everything needed to install Windows, from Microsoft's download or a disc of the user's, without
@@ -385,8 +395,7 @@ extension AppModel {
 
         let alias = reserveAlias(for: request.name)
         defer { reservedAliases.remove(alias) }
-        let account = image.supportsProvisioning ? request.account : nil
-        try account?.validateForMacOS()
+        let account = try request.account(for: image)
         let keyPair = request.installsSSHKey && account?.enablesRemoteLogin == true ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         let disk = DiskConfiguration(fileName: "disk.asif", capacity: request.diskCapacity, bus: .virtio, format: .asif)
         let configuration = VMConfiguration(
