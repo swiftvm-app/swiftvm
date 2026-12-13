@@ -64,8 +64,11 @@ swiftvm network home-assistant shared      # switch back after shutting down
 - Shut down a running or suspended guest before changing its network.
 
 Bridging requires a copy of SwiftVM signed with Apple's `com.apple.vm.networking`
-entitlement. Builds without it still support shared networking; bridged choices
-are unavailable. See [building with bridged networking](../tech/building.md#bridged-networking).
+entitlement. Without it, **Settings → Network** hides the host interfaces and
+**Refresh Interfaces**. If the machine already uses a bridge, SwiftVM shows the
+saved interface as unavailable and keeps it until you choose **Switch to Shared
+(NAT)** while the machine is shut down. See
+[building with bridged networking](../tech/building.md#bridged-networking).
 
 ## MAC addresses
 

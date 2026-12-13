@@ -20,10 +20,13 @@ reach the guest over the hypervisor: no network or SSH key is needed. This file 
 
 ```bash
 swiftvm list
-swiftvm create ubuntu-24.04 --name box --user username --password password --script gnome   # or macos, windows
+swiftvm create ubuntu-24.04 --name box --user username --script gnome --password-stdin < /secure/guest-password   # or macos, windows
 swiftvm wait box              # until set up and ready, restarts included; run it again if it times out
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky
 ```
+
+`stop` can retry or force-stop. To ask just once, use `swiftvm shutdown-once box --via agent` (needs
+automation) or `--via power-button`. On timeout (124), check `swiftvm info box` before repeating.
 
 Take a snapshot before something you can't undo. Don't touch machines you weren't asked to use.
 
@@ -37,7 +40,7 @@ swiftvm cp ./notes.txt box:Documents/           # as cp -R does, either way
 swiftvm cp box:/var/log/syslog ./syslog.txt
 ```
 
-Exit status: the command's own, 124 for `--timeout`, 125 when it never ran.
+Exit status: the command's own, 124 on timeout, 125 if setup, the connection or writing the record fails. `--timeout` covers connecting through reading the result, plus 50 ms for reporting. A timeout doesn't prove the command stopped. For automation, `--result-fd 3` with `3>completion.json` writes a separate versioned JSON completion record: `exited` with `status`, `signaled` with `signal`, or `unknown`. Missing/partial records also mean unknown; inspect before retrying a mutation. Guest output stays on stdout/stderr.
 
 ## The desktop
 

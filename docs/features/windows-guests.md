@@ -132,14 +132,17 @@ window shows it scaled. **Sharpen Display** then appears in the title bar:
   new size. Open apps close, as in any restart.
 - **Return to Sharp Size** gives the window back the size Windows is sharp at.
 
-For a fixed 5K desktop, turn off **Resize to Fit Window** in the machine's
-Hardware settings and choose **5120 × 2880** under **Resolution**, then restart
-Windows. SwiftVM requests that resolution and its configured scale with either
-driver. A fixed desktop is only shown pixel for pixel when the window's backing
-size matches it; shrinking the window still scales the picture.
+To use a fixed resolution, even if Windows doesn't list it:
 
-After updating SwiftVM, shut Windows down and start it again before switching
-to 5K. Resuming a suspended machine keeps its previous display-device settings.
+1. Shut Windows down. Resuming a suspended machine keeps its display settings.
+2. In the machine's **Hardware** settings in SwiftVM, turn off **Resize Display
+   with Window**.
+3. Under **Resolution**, choose **2560 × 1600** or **2880 × 1800** for a 16:10
+   desktop, or **5120 × 2880** for 5K. Start Windows again.
+
+SwiftVM requests that resolution and its configured scale with either driver.
+A fixed desktop is shown pixel for pixel only when the window's size in Mac
+pixels matches it. Resizing the window scales the picture instead.
 
 ### Refresh rate
 

@@ -15,6 +15,7 @@ import VZEngine
 final class AppModel {
     static let shared = AppModel()
 
+    private let libraryOwnership: LibraryOwnership
     let library: VMLibrary
     /// The machines that were saved to make new machines from.
     let templates: VMTemplateLibrary
@@ -122,8 +123,13 @@ final class AppModel {
     }
 
     private init() {
-        library = VMLibrary(rootDirectory: ControlPaths.applicationSupport)
-        templates = VMTemplateLibrary(rootDirectory: ControlPaths.applicationSupport)
+        do {
+            libraryOwnership = try LibraryOwnership()
+        } catch {
+            EntryPoint.cannotOpenLibrary(error)
+        }
+        library = VMLibrary(rootDirectory: libraryOwnership.directory)
+        templates = VMTemplateLibrary(rootDirectory: libraryOwnership.directory)
         downloader = ImageDownloader(
             cacheDirectory: UserDefaults.standard.string(forKey: Self.downloadsDirectoryKey)
                 .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? ImageDownloader.defaultCacheDirectory
@@ -203,6 +209,7 @@ final class AppModel {
         networkManager?.relocateDefaultSubnetIfNeeded()
         startControlServer()
         startAddressMonitor()
+        startUsageMonitor()
         startUSBDevices()
     }
 
@@ -267,6 +274,7 @@ final class AppModel {
     private func startControlServer() {
         do {
             controlServer = try ControlServer(
+                ownership: libraryOwnership,
                 handler: { [weak self] request in
                     await self?.handle(request) ?? .failure("\(AppIdentity.current.name) is shutting down.")
                 },
@@ -544,6 +552,22 @@ final class AppModel {
             }
         }
     }
+
+    /// Reads what each machine that holds a guest takes of this Mac, every couple of seconds, for the
+    /// windows, the menu bar panel and `swiftvm stats` to show. It costs a look at one process per machine.
+    private func startUsageMonitor() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                guard let machines = self?.library.machines else { return }
+                for machine in machines where machine.state.isActive || machine.usage != nil {
+                    await machine.sampleUsage()
+                }
+                try? await Task.sleep(for: Self.usageInterval)
+            }
+        }
+    }
+
+    private static let usageInterval: Duration = .seconds(2)
 
     /// Has the address monitor look again now rather than at its next turn.
     private func refreshAddressesSoon() {

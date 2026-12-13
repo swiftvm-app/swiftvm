@@ -153,6 +153,12 @@ public final class GuestAgent {
         await request { .shutDown(id: $0) }
     }
 
+    /// A negative acknowledgment differs from a request whose answer was lost.
+    func shutDownResult(timeout: Duration) async -> GuestRequestResult? {
+        guard timeout > .zero, isConnected, let connection else { return nil }
+        return await connection.request(timeout: timeout, cancellable: true) { .shutDown(id: $0) }
+    }
+
     /// Gives the guest a time zone, named as in the time zone database (`Europe/Berlin`).
     public func setTimeZone(_ identifier: String) async -> Bool {
         guard setsTimeZone, let connection else { return false }
@@ -163,9 +169,13 @@ public final class GuestAgent {
     /// shares the clipboard, or the text is longer than a message may be.
     @discardableResult
     public func sendClipboard(_ text: String) -> Bool {
-        guard sharesClipboard, let connection,
-              let line = GuestMessageCoding.clipboardLine(text, as: HostMessage.clipboard(text:))
-        else { return false }
+        guard sharesClipboard, let line = GuestMessageCoding.clipboardLine(text, as: HostMessage.clipboard(text:)) else { return false }
+        return sendClipboard(line: line)
+    }
+
+    /// Sends an already encoded clipboard message, which can be shared with several guests.
+    func sendClipboard(line: Data) -> Bool {
+        guard sharesClipboard, let connection else { return false }
         return connection.send(line: line)
     }
 

@@ -8,6 +8,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         case start
         /// Ask the guest to shut down and wait until it has.
         case stop
+        /// One selected graceful request, without fallback or repetition. Older apps must reject it.
+        case shutdownOnce = "shutdown-once"
         case forceStop = "force-stop"
         case suspend
         case pause
@@ -272,8 +274,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var job: GuestJob?
     /// For `control`: what to do on the machine's desktop.
     public var control: ControlCall?
-    /// For `wait`: how many seconds to wait at most.
+    /// For `wait` and `shutdown-once`: how many seconds to wait at most.
     public var timeout: Double?
+    /// For `shutdown-once`: `agent` or `power-button`, with no fallback to another mechanism.
+    public var shutdownMechanism: String?
     /// For `move`: absolute path of the folder the machine is to be kept in.
     public var location: String?
 
@@ -288,7 +292,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         forward: ForwardParameters? = nil, cancelsCreations: Bool? = nil, port: UInt32? = nil, usesDisc: Bool? = nil,
         password: String? = nil, isOn: Bool? = nil, usbDevice: String? = nil, system: String? = nil, job: GuestJob? = nil,
         control: ControlCall? = nil, timeout: Double? = nil, location: String? = nil, template: String? = nil,
-        networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil
+        networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
+        shutdownMechanism: String? = nil
     ) {
         self.command = command
         self.machine = machine
@@ -314,12 +319,19 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         self.networkMode = networkMode
         self.bridgedInterfaceIdentifier = bridgedInterfaceIdentifier
         self.macAddress = macAddress
+        self.shutdownMechanism = shutdownMechanism
     }
 }
 
 extension ControlRequest {
-    /// The longest `wait` waits: a day.
+    /// The longest `wait` or `shutdown-once` waits: a day.
     public static let longestWait: Double = 86_400
+    public static let defaultShutdownTimeout: Double = 30
+
+    /// Never submit a shutdown when the requested observation would round down to no time at all.
+    public static func isValidShutdownTimeout(_ seconds: Double) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds <= longestWait && Duration.seconds(seconds) > .zero
+    }
 
     /// How long `wait` waits at most: what was asked for, within what can be counted to. A tool can
     /// send any number, and one that isn't a time must not be the app's undoing.
@@ -352,10 +364,14 @@ public struct MachineSummary: Codable, Sendable, Equatable {
     public var diskCapacity: UInt64
     /// Only filled in for `info`.
     public var details: MachineDetails?
+    /// What it takes of this Mac right now. `nil` while it isn't running, for a moment after it has
+    /// started, and from an app older than this.
+    public var usage: MachineUsage?
 
     public init(
         id: UUID, name: String, state: String, system: String, family: String? = nil, address: String?, sshAlias: String?,
-        cpuCount: Int, memorySize: UInt64, diskAllocated: UInt64, diskCapacity: UInt64, details: MachineDetails? = nil
+        cpuCount: Int, memorySize: UInt64, diskAllocated: UInt64, diskCapacity: UInt64, details: MachineDetails? = nil,
+        usage: MachineUsage? = nil
     ) {
         self.id = id
         self.name = name
@@ -369,6 +385,27 @@ public struct MachineSummary: Codable, Sendable, Equatable {
         self.diskAllocated = diskAllocated
         self.diskCapacity = diskCapacity
         self.details = details
+        self.usage = usage
+    }
+}
+
+/// What a running machine takes of this Mac: of the process the app runs it in.
+public struct MachineUsage: Codable, Sendable, Equatable {
+    /// Processor time, in percent of one of this Mac's cores, as Activity Monitor counts it: a guest
+    /// that keeps two cores busy is at 200.
+    public var cpuPercent: Double
+    /// This Mac's memory that the process holds, in bytes.
+    public var memoryBytes: UInt64
+
+    public init(cpuPercent: Double, memoryBytes: UInt64) {
+        self.cpuPercent = cpuPercent
+        self.memoryBytes = memoryBytes
+    }
+
+    /// `23.4%`: one decimal, as Activity Monitor shows it.
+    public static func percent(_ value: Double) -> String {
+        guard value.isFinite else { return "-" }
+        return String(format: "%.1f%%", max(value, 0))
     }
 }
 
@@ -616,6 +653,20 @@ public struct TemplateSummary: Codable, Sendable, Equatable {
 }
 
 public struct ControlResponse: Codable, Sendable, Equatable {
+    public struct Shutdown: Codable, Sendable, Equatable {
+        public var delivery: String
+        public var observedState: String
+        public var timedOut: Bool
+        public var requestError: String?
+
+        public init(delivery: String, observedState: String, timedOut: Bool, requestError: String? = nil) {
+            self.delivery = delivery
+            self.observedState = observedState
+            self.timedOut = timedOut
+            self.requestError = requestError
+        }
+    }
+
     public struct NetworkInterface: Codable, Sendable, Equatable {
         public var identifier: String
         public var name: String
@@ -645,11 +696,13 @@ public struct ControlResponse: Codable, Sendable, Equatable {
     /// than this.
     public var creations: [CreationSummary]?
     public var networkInterfaces: [NetworkInterface]?
+    /// The selected request's delivery, separately from what the app observed afterwards.
+    public var shutdown: Shutdown?
 
     public init(
         ok: Bool, error: String? = nil, machines: [MachineSummary] = [], snapshots: [SnapshotSummary]? = nil, note: String? = nil,
         usbDevices: [USBDeviceSummary]? = nil, setupScripts: [SetupScriptSummary]? = nil, templates: [TemplateSummary]? = nil,
-        creations: [CreationSummary]? = nil, networkInterfaces: [NetworkInterface]? = nil
+        creations: [CreationSummary]? = nil, networkInterfaces: [NetworkInterface]? = nil, shutdown: Shutdown? = nil
     ) {
         self.ok = ok
         self.error = error
@@ -661,6 +714,7 @@ public struct ControlResponse: Codable, Sendable, Equatable {
         self.templates = templates
         self.creations = creations
         self.networkInterfaces = networkInterfaces
+        self.shutdown = shutdown
     }
 
     public static func failure(_ message: String) -> ControlResponse {
