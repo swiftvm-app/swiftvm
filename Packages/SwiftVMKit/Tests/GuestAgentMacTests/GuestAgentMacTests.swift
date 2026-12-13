@@ -774,12 +774,19 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         let script = """
             if [ "$2" = stderr ]; then exec 1>&2; fi
             dd if=/dev/zero bs=512 count=1 2>/dev/null
-            sleep 0.2
+            cat >/dev/null
             dd if=/dev/zero bs=512 count=1 2>/dev/null
             : > "$1"
             """
         mac.send(GuestJob.exec(.init(arguments: ["sh", "-c", script, "output", finished.path, standardError ? "stderr" : "stdout"])))
-        #expect(await mac.receive(GuestJobAnswer.self) == GuestJobAnswer(ok: true))
+        try #require(await mac.receive(GuestJobAnswer.self) == GuestJobAnswer(ok: true))
+        // Let cat see EOF only once the first frame is on the socket. Otherwise a late reader can
+        // pick up both writes at once, leaving nothing in the pipe while the send is blocked.
+        let kind: JobFrame.Kind = standardError ? .errorOutput : .output
+        try #require(await eventually {
+            var byte: UInt8 = 0
+            return recv(mac.descriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 1 && byte == kind.rawValue
+        })
         mac.send(JobFrame(.input).encoded)
         // The command has printed everything and can exit, but the first frame is still blocked on
         // this reader. Time spent sending must not cost it the bytes still waiting in the pipe.
@@ -789,7 +796,7 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         var printed = Data()
         var end: JobEnd?
         while end == nil, let frame = await mac.frame() {
-            if frame.kind == (standardError ? .errorOutput : .output) {
+            if frame.kind == kind {
                 printed.append(frame.payload)
             }
             end = frame.end
