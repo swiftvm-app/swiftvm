@@ -23,6 +23,7 @@ swiftvm list
 swiftvm create ubuntu-24.04 --name box --user username --script gnome --password-stdin < /secure/guest-password   # or macos, windows
 swiftvm wait box              # until set up and ready, restarts included; run it again if it times out
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky
+swiftvm clone box trial --require-cow  # stopped machines only; fail rather than make a full copy
 ```
 
 For `create`, use `--managed-ssh-key` to avoid personal keys or `--ssh-identity <private-key>` for an unencrypted pair with a matching `.pub` file. Neither works with templates or `--no-ssh-key`.

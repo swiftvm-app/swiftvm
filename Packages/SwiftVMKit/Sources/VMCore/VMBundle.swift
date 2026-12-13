@@ -1,4 +1,5 @@
 import Foundation
+import GuestChannel
 
 /// A virtual machine on disk: a package directory holding the configuration, disks and firmware state.
 public struct VMBundle: Sendable, Hashable {
@@ -98,8 +99,7 @@ public struct VMBundle: Sendable, Hashable {
     /// copy needs an identifier of its own before it starts.
     ///
     /// - Parameters:
-    ///   - requiresCopyOnWrite: Refuse instead of writing full copies of the disks and firmware when
-    ///     the filesystem cannot clone them. New configuration and machine identity remain independent.
+    ///   - requiresCopyOnWrite: Fail if a configured disk is missing or a file would need a full copy.
     ///   - progress: Called on the copying thread with how far the copy has come, from 0 to 1, where
     ///     the files have to be written out.
     ///   - isCancelled: Asked while copying. Once it says yes the copy stops with a `CancellationError`.
@@ -108,14 +108,36 @@ public struct VMBundle: Sendable, Hashable {
         to destination: URL, configuration: VMConfiguration, requiresCopyOnWrite: Bool = false, progress: (@Sendable (Double) -> Void)? = nil,
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> VMBundle {
+        if requiresCopyOnWrite {
+            // Only the package moves out of staging. A path through its parent could point both
+            // machines at the original disk after the move.
+            for disk in configuration.disks {
+                let name = disk.fileName
+                guard !name.isEmpty, name != ".", name != "..", !name.unicodeScalars.contains("/"), !name.contains("\0") else {
+                    throw Self.cloneError(name, "the disk must be a file in the machine's package.")
+                }
+            }
+        }
+        let files = portableFiles(for: configuration)
+        if requiresCopyOnWrite {
+            // Missing firmware can be normal, but a copy must not silently lose a configured disk.
+            let names = Set(files.map(\.name))
+            if let missing = configuration.disks.first(where: { !names.contains($0.fileName) }) {
+                throw Self.cloneError(missing.fileName, "the disk is missing or inaccessible.")
+            }
+        }
         let copy = try VMBundle.create(at: destination, configuration: configuration)
         do {
-            try Self.copy(portableFiles(for: configuration), into: copy.url, requiresCopyOnWrite: requiresCopyOnWrite, progress: progress, isCancelled: isCancelled)
+            try Self.copy(files, into: copy.url, requiresCopyOnWrite: requiresCopyOnWrite, progress: progress, isCancelled: isCancelled)
         } catch {
             try? FileManager.default.removeItem(at: copy.url)
             throw error
         }
         return copy
+    }
+
+    private static func cloneError(_ name: String, _ reason: String) -> VMError {
+        .invalidConfiguration("Can't clone “\(ShownText.line(name, limit: 255))”: \(reason)")
     }
 
     /// Copies `files` into `folder`, which has none of them yet. On a disk that can, a copy shares its
@@ -141,7 +163,7 @@ public struct VMBundle: Sendable, Hashable {
                 if code == ECANCELED { throw CancellationError() }
                 let error = POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
                 if requiresCopyOnWrite {
-                    throw VMError.invalidConfiguration("Copy-on-write cloning “\(file.name)” failed: \(error.localizedDescription) A full copy was not attempted.")
+                    throw cloneError(file.name, "copy-on-write failed. No full copy was attempted. \(error.localizedDescription)")
                 }
                 throw error
             }
@@ -152,7 +174,7 @@ public struct VMBundle: Sendable, Hashable {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
                 guard copied.st_mode & S_IFMT == S_IFREG else {
-                    throw VMError.invalidConfiguration("Copy-on-write cloning “\(file.name)” requires a regular file. Symbolic links are not independent disk or firmware storage.")
+                    throw cloneError(file.name, "copy-on-write requires a regular file, not a symbolic link or another kind of file.")
                 }
             }
             tracker.finishFile()

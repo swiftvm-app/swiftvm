@@ -56,6 +56,53 @@ import Testing
         #expect(try Data(contentsOf: source.configurationURL) == originalConfiguration)
     }
 
+    @Test(arguments: [false, true])
+    func requiredCloneCannotSkipAConfiguredDisk(danglingLink: Bool) throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-cow-missing-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let boot = DiskConfiguration(fileName: "boot.img", capacity: 1 << 20, format: .raw)
+        // A disk name from the package must not add a line or terminal controls to the error.
+        let data = DiskConfiguration(fileName: danglingLink ? "data.img" : "data\n\u{1B}.img", capacity: 1 << 20, format: .raw)
+        let configuration = VMConfiguration(name: "Source", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 1 << 30, disks: [boot, data])
+        let source = try VMBundle.create(at: directory.appending(path: "source.swiftvm"), configuration: configuration)
+        let contents = Data("boot disk".utf8)
+        try contents.write(to: source.diskURL(for: boot))
+        if danglingLink {
+            try FileManager.default.createSymbolicLink(at: source.diskURL(for: data), withDestinationURL: directory.appending(path: "missing.img"))
+        }
+
+        let destination = directory.appending(path: "copy.swiftvm")
+        let error = #expect(throws: VMError.self) {
+            try source.duplicate(to: destination, configuration: configuration.duplicated(name: "Copy", sshAlias: "copy"), requiresCopyOnWrite: true)
+        }
+        #expect(error?.localizedDescription.contains("data.img") == true)
+        #expect(!FileManager.default.fileExists(atPath: destination.path))
+        #expect(try Data(contentsOf: source.diskURL(for: boot)) == contents)
+    }
+
+    @Test @MainActor func requiredCloneCannotLeaveADiskInStaging() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-cow-staging-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let disk = DiskConfiguration(fileName: "../shared.img", capacity: 1 << 20, format: .raw)
+        let configuration = VMConfiguration(name: "Source", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 1 << 30, disks: [disk])
+        let source = try VMBundle.create(at: directory.appending(path: "source.swiftvm"), configuration: configuration)
+        let contents = Data("original".utf8)
+        let external = directory.appending(path: "shared.img")
+        try contents.write(to: external)
+
+        // Only the package moves out of staging. A sibling disk would stay behind, and both
+        // machines would use the original once the copy is next to it.
+        let staging = VMLibrary.stagingDirectory(in: directory)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        let destination = staging.appending(path: "copy.swiftvm")
+        let error = #expect(throws: VMError.self) {
+            try source.duplicate(to: destination, configuration: configuration.duplicated(name: "Copy", sshAlias: "copy"), requiresCopyOnWrite: true)
+        }
+        #expect(error?.localizedDescription.contains(disk.fileName) == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty)
+        #expect(try Data(contentsOf: external) == contents)
+    }
+
     @Test func requiredClonesCannotShareADiskThroughASymbolicLink() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-cow-link-\(UUID())")
         defer { try? FileManager.default.removeItem(at: directory) }

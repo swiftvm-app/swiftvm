@@ -63,7 +63,8 @@ Usage: swiftvm <command> [arguments]
   open <machine>                    Show the machine's window
   delete <machine>                  Move a stopped machine to the Trash, or delete it for good if set so
                                     in Settings. Cancels a machine still being created
-  clone <machine> [name] [--require-cow] Copy a stopped machine; optionally require copy-on-write
+  clone <machine> [name]            Copy a machine that is shut down
+      --require-cow                 Fail rather than make a full copy if copy-on-write isn't available
   move <machine> <folder>           Move a machine that is shut down into another folder, which may be on
                                     another disk. Waits until it is there
   share <machine> <folder> [--read-only]   Share a folder with the machine
@@ -843,8 +844,10 @@ case "clone", "duplicate":
     // The name can be given the way `create` takes it or the way `snapshot` does.
     var name: String?
     var rest = Array(arguments.dropFirst())
+    guard machine != "--require-cow" else { fail("Give the machine name before --require-cow.") }
     guard rest.filter({ $0 == "--require-cow" }).count <= 1 else { fail("Give --require-cow once.") }
     let requiresCopyOnWrite = rest.contains("--require-cow")
+    if requiresCopyOnWrite, machine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fail("Missing machine name.") }
     rest.removeAll { $0 == "--require-cow" }
     if let index = rest.firstIndex(of: "--name") {
         guard index + 1 < rest.count else { fail("--name needs a value.") }
@@ -988,7 +991,7 @@ default:
     // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
     let others: [ControlRequest.Command] = [
         .create, .createWithSSHIdentity, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
-        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce,
+        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce, .cloneCopyOnWrite,
     ]
     guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {
         fail("Unknown command “\(commandName)”.\n\n\(overview)")
