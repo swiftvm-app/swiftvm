@@ -78,6 +78,22 @@ import VMCore
         try await theCommandLineSeesAndFreesTheNamesThatCreationsHold(model: model, template: template)
         try await bridgedMachinesKeepLANAddressesSeparateFromSharedReservations(model: model)
         try await changingMACAddressesKeepsTheBundleAndFirstBootNetworkTogether(model: model)
+        try await singleShutdownNeverSelectsAMachineByAnUnsetAlias(model: model)
+    }
+
+    private func singleShutdownNeverSelectsAMachineByAnUnsetAlias(model: AppModel) async throws {
+        let configuration = VMConfiguration(name: "No alias", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 1 << 30, disks: [])
+        let staged = try VMBundle.create(at: model.library.makeStagingBundleURL(), configuration: configuration)
+        let machine = try model.library.add(staged: staged)
+        defer { try? model.library.remove(machine, movingToTrash: false) }
+        try #require(machine.configuration.ssh.alias.isEmpty)
+        machine.lastError = VMErrorInfo(title: "Keep", message: "Existing evidence")
+        let empty = await model.handle(ControlRequest(command: .shutdownOnce, machine: "", shutdownMechanism: "power-button"))
+        #expect(!empty.ok)
+        #expect(empty.shutdown == nil)
+        let named = await model.handle(ControlRequest(command: .shutdownOnce, machine: machine.name, shutdownMechanism: "power-button"))
+        #expect(named.shutdown?.delivery == "already-stopped")
+        #expect(machine.lastError?.message == "Existing evidence")
     }
 
     private func bridgedMachinesKeepLANAddressesSeparateFromSharedReservations(model: AppModel) async throws {

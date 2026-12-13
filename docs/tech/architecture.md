@@ -75,6 +75,15 @@ See [Storage](../user-guide/settings.md#storage) for choosing folders and
 
 ## The control socket
 
+Before reading the machine and template indexes or removing unfinished work,
+SwiftVM locks `library.lock` in its data folder. A second copy using the same
+folder stops there. The folder and lock file must belong to the current user.
+Neither their permissions nor their access lists may grant others write access.
+
+The lock lasts through shutdown. The server and any requests still in progress
+also hold it. Exiting releases the lock even after a crash. The next copy
+reuses the file and removes `control.sock` only if it is no longer in use.
+
 The app listens on `control.sock` in its data folder. Only the current user
 can connect. `swiftvm` sends JSON requests and waits for their results.
 Console sessions and guest jobs switch to streaming data after the app
@@ -82,7 +91,9 @@ accepts the request.
 
 The bundled command-line tool locates its app from its executable path.
 `SWIFTVM_HOME` can select a different data folder; see
-[Building](building.md#the-development-copy).
+[Building](building.md#the-development-copy). The lock protects the library,
+not a machine opened from two different libraries. An older copy that doesn't
+check the lock can still take over if started second.
 
 ## The guest channel
 

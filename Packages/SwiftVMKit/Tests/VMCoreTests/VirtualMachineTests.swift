@@ -5,10 +5,10 @@ import Testing
 @testable import VMCore
 
 @MainActor
-private final class FakeBackend: VMBackend {
+final class FakeBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
     let displayView = NSView()
-    let canRequestStop = true
+    var canRequestStop = true
     var canSaveState = true
     var pauseCount = 0
     var saveCount = 0
@@ -23,9 +23,14 @@ private final class FakeBackend: VMBackend {
 
     /// How many times the guest was asked to shut down.
     var stopRequests = 0
+    var forceStops = 0
+    var requestError: (any Error)?
 
-    func requestStop() throws { stopRequests += 1 }
-    func stop() async throws {}
+    func requestStop() throws {
+        stopRequests += 1
+        if let requestError { throw requestError }
+    }
+    func stop() async throws { forceStops += 1 }
     func pause() async throws { pauseCount += 1 }
     func resume() async throws {}
     func saveState(to url: URL) async throws {
@@ -71,10 +76,14 @@ private final class FakeBackend: VMBackend {
     func connectToGuest(port: UInt32) async throws -> FileHandle {
         throw POSIXError(.ECONNRESET)
     }
+
+    /// The process that runs the guest: this one, for the tests to read.
+    var hostProcess: pid_t?
+    func hostProcessID() async -> pid_t? { hostProcess }
 }
 
 @MainActor
-private final class FakeProvider: VMBackendProvider {
+final class FakeProvider: VMBackendProvider {
     let backend = FakeBackend()
 
     func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd) async throws -> any VMBackend { backend }
@@ -113,6 +122,33 @@ private final class FakeProvider: VMBackendProvider {
         machine.pendingProvisioning = account
         await machine.start()
         #expect(provider.backend.starts.last == VMStartOptions())
+    }
+
+    /// The window, the menu bar and `swiftvm stats` show what the guest's process takes, from its
+    /// second reading on, and nothing once the guest has stopped.
+    @Test func readsTheUsageOfTheGuestsProcessWhileItRuns() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try makeMachine()
+        provider.backend.hostProcess = getpid()
+
+        await machine.sampleUsage()
+        #expect(machine.usage == nil)
+
+        await machine.start()
+        await machine.sampleUsage()
+        #expect(machine.usage == nil)
+        try await Task.sleep(for: .milliseconds(50))
+        await machine.sampleUsage()
+        let usage = try #require(machine.usage)
+        #expect(usage.memoryBytes > 0)
+        #expect(usage.cpuPercent >= 0)
+
+        await machine.forceStop()
+        #expect(machine.usage == nil)
+        // A stopped machine's last reading isn't taken for the start of the next run's.
+        await machine.start()
+        await machine.sampleUsage()
+        #expect(machine.usage == nil)
     }
 
     @Test func nothingStartsOnceTheLibraryIsClosedForStarts() async throws {
@@ -543,7 +579,8 @@ private final class FakeProvider: VMBackendProvider {
     @Test func keepsAskingAGuestThatWasNotListeningYet() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try await makeRunningMachine(family: .linux)
-        machine.shutdownRequestTimeout = .milliseconds(400)
+        // Other main-actor tests can delay the timer beyond a subsecond deadline.
+        machine.shutdownRequestTimeout = .seconds(5)
         machine.shutdownRequestRepeatInterval = .milliseconds(30)
 
         await machine.shutDown()
