@@ -46,6 +46,7 @@ struct LinuxQuickCreateRequest {
     /// Empty means key-only login.
     var password: String
     var installsSSHKey: Bool
+    var selectedSSHKey: SSHKeyManager.KeyPair? = nil
     var rosetta: Bool
     /// Let the guest run virtual machines of its own. See ``BootConfiguration/nestedVirtualization``.
     var nestedVirtualization = false
@@ -95,8 +96,19 @@ struct MacInstallRequest {
     var account: GuestProvisioning?
     /// Add the host's SSH key to the account once the guest is up.
     var installsSSHKey: Bool
+    var selectedSSHKey: SSHKeyManager.KeyPair? = nil
     /// The folder to keep the machine in. `nil` is the folder for new machines.
     var location: URL?
+
+    func account(for image: MacRestoreImage) throws -> GuestProvisioning? {
+        // The downloaded image can differ from the one requested. Never drop a selected key silently.
+        let provisioned = image.supportsProvisioning ? account : nil
+        if selectedSSHKey != nil, !installsSSHKey || provisioned?.enablesRemoteLogin != true {
+            throw VMError.invalidConfiguration("An explicit SSH identity needs a macOS image that provisions an account with Remote Login.")
+        }
+        try provisioned?.validateForMacOS()
+        return provisioned
+    }
 }
 
 /// Everything needed to install Windows, from Microsoft's download or a disc of the user's, without
@@ -119,6 +131,7 @@ struct WindowsInstallRequest {
     var password: String
     /// Let this Mac's key sign in over SSH, once Windows has set SSH up.
     var installsSSHKey: Bool
+    var selectedSSHKey: SSHKeyManager.KeyPair? = nil
     /// Keep the machine's disk compressed from the start.
     var compressesDisk = false
     /// Draw with this Mac's GPU, through the 3D display driver. Without it, Windows has a driver for a
@@ -236,7 +249,7 @@ extension AppModel {
 
         let alias = reserveAlias(for: request.name)
         defer { reservedAliases.remove(alias) }
-        let keyPair = request.installsSSHKey ? try keyManager.preferredKeyPair() : nil
+        let keyPair = request.installsSSHKey ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         let disk = request.compressesDisk
             ? DiskConfiguration(fileName: "disk.\(CompressedDisk.fileExtension)", capacity: request.diskCapacity, bus: .virtio, format: .compressed)
             : DiskConfiguration(fileName: "disk.img", capacity: request.diskCapacity, bus: .virtio, format: .raw)
@@ -382,9 +395,8 @@ extension AppModel {
 
         let alias = reserveAlias(for: request.name)
         defer { reservedAliases.remove(alias) }
-        let account = image.supportsProvisioning ? request.account : nil
-        try account?.validateForMacOS()
-        let keyPair = request.installsSSHKey && account?.enablesRemoteLogin == true ? try keyManager.preferredKeyPair() : nil
+        let account = try request.account(for: image)
+        let keyPair = request.installsSSHKey && account?.enablesRemoteLogin == true ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         let disk = DiskConfiguration(fileName: "disk.asif", capacity: request.diskCapacity, bus: .virtio, format: .asif)
         let configuration = VMConfiguration(
             name: request.name,
@@ -443,7 +455,7 @@ extension AppModel {
 
         let alias = reserveAlias(for: request.name)
         defer { reservedAliases.remove(alias) }
-        let keyPair = request.installsSSHKey ? try keyManager.preferredKeyPair() : nil
+        let keyPair = request.installsSSHKey ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         // NVMe, which Windows Setup has a driver for. Windows doesn't read Apple's sparse format.
         let disk = request.compressesDisk
             ? DiskConfiguration(fileName: "disk.\(CompressedDisk.fileExtension)", capacity: request.diskCapacity, bus: .nvme, format: .compressed)

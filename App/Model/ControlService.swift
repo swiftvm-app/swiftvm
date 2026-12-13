@@ -34,8 +34,12 @@ extension AppModel {
                 note: BridgedNetworking.isEntitled ? nil : BridgedNetworking.Failure.notEntitled.localizedDescription,
                 networkInterfaces: BridgedNetworking.interfaces.map { .init(identifier: $0.id, name: $0.name) }
             )
-        case .create:
+        case .create, .createWithSSHIdentity:
             guard let parameters = request.create else { return .failure("Missing creation parameters.") }
+            if let problem = parameters.sshIdentityProblem { return .failure(problem) }
+            guard (request.command == .createWithSSHIdentity) == parameters.hasExplicitSSHIdentity else {
+                return .failure("Explicit SSH selection requires an identity and the create-with-ssh-identity command.")
+            }
             return await createMachine(parameters)
         case .usbList:
             guard usb.availability == .available else {
@@ -119,6 +123,10 @@ extension AppModel {
         }
 
         guard let identifier = request.machine else { return .failure("Missing machine name.") }
+        // An empty script variable must not select the first machine without an SSH alias.
+        if request.command == .shutdownOnce, identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .failure("Missing machine name.")
+        }
         // `wait` right after `create`, which was cut short or ran in the background, finds a machine
         // that is still being installed: it waits for that too.
         let startedWaiting = ContinuousClock.now
@@ -138,11 +146,24 @@ extension AppModel {
             return ControlResponse(ok: true, note: note)
         }
         guard let machine = findMachine(identifier) else { return notFound(identifier) }
-        machine.lastError = nil
+        if request.command != .shutdownOnce { machine.lastError = nil }
 
         switch request.command {
         case .start:
             await machine.start()
+        case .shutdownOnce:
+            guard let raw = request.shutdownMechanism, let mechanism = ShutdownMechanism(rawValue: raw) else {
+                return .failure("Choose one shutdown mechanism: agent or power-button.")
+            }
+            let timeout = request.timeout ?? ControlRequest.defaultShutdownTimeout
+            guard ControlRequest.isValidShutdownTimeout(timeout) else {
+                return .failure("Shutdown observation needs a timeout greater than zero and at most 86400 seconds.")
+            }
+            let result = await machine.shutDownOnce(using: mechanism, timeout: .seconds(timeout))
+            return ControlResponse(ok: true, machines: [summary(of: machine)], shutdown: .init(
+                delivery: result.delivery.rawValue, observedState: result.state.rawValue, timedOut: result.timedOut,
+                requestError: result.requestError
+            ))
         case .stop:
             let request = await shutDown(machine)
             // The machine goes back to running when the guest doesn't act on the request.
@@ -538,7 +559,7 @@ extension AppModel {
                 return .failure(error.localizedDescription)
             }
             return templatesResponse()
-        case .list, .info, .console, .vsock, .job, .control, .create, .quit, .usbList, .networkInterfaces, .scripts, .templates, .deleteTemplate, .renameTemplate:
+        case .list, .info, .console, .vsock, .job, .control, .create, .createWithSSHIdentity, .quit, .usbList, .networkInterfaces, .scripts, .templates, .deleteTemplate, .renameTemplate:
             break
         }
 
@@ -830,6 +851,22 @@ extension AppModel {
 
     // MARK: Creating
 
+    private func selectedSSHKey(for parameters: ControlRequest.CreateParameters) async throws -> SSHKeyManager.KeyPair? {
+        guard parameters.hasExplicitSSHIdentity else { return nil }
+        let root = library.rootDirectory
+        // Both paths wait for ssh-keygen, even when reusing an existing key.
+        return try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { [path = parameters.sshIdentityPath] in
+                continuation.resume(with: Result {
+                    if let path {
+                        return try SSHKeyManager.selectedKeyPair(at: URL(fileURLWithPath: path, isDirectory: false))
+                    }
+                    return try SSHKeyManager.managedKeyPair(in: root.appending(path: "SSH Identity", directoryHint: .isDirectory))
+                })
+            }
+        }
+    }
+
     private func createMachine(_ parameters: ControlRequest.CreateParameters) async -> ControlResponse {
         if let template = parameters.template {
             return await createMachine(fromTemplate: template, parameters)
@@ -938,6 +975,9 @@ extension AppModel {
             if !installsSSHKey, (parameters.password ?? "").isEmpty {
                 return .failure("Without your SSH key the account needs a password, otherwise nobody can sign in. Add --password <password>.")
             }
+            let selectedKey: SSHKeyManager.KeyPair?
+            do { selectedKey = try await selectedSSHKey(for: parameters) }
+            catch { return .failure(error.localizedDescription) }
             let request = LinuxQuickCreateRequest(
                 name: name,
                 distribution: distribution,
@@ -948,6 +988,7 @@ extension AppModel {
                 fullName: NSFullUserName(),
                 password: parameters.password ?? "",
                 installsSSHKey: installsSSHKey,
+                selectedSSHKey: selectedKey,
                 rosetta: usesRosetta,
                 nestedVirtualization: usesNestedVirtualization,
                 compressesDisk: compressesDisk,
@@ -987,6 +1028,12 @@ extension AppModel {
                 }
                 account = provisioning
             }
+            guard !parameters.hasExplicitSSHIdentity || account?.enablesRemoteLogin == true else {
+                return .failure("An explicit SSH identity needs a macOS image that provisions an account with Remote Login.")
+            }
+            let selectedKey: SSHKeyManager.KeyPair?
+            do { selectedKey = try await selectedSSHKey(for: parameters) }
+            catch { return .failure(error.localizedDescription) }
             let request = MacInstallRequest(
                 name: name,
                 image: image,
@@ -995,6 +1042,7 @@ extension AppModel {
                 diskCapacity: diskCapacity,
                 account: account,
                 installsSSHKey: installsSSHKey,
+                selectedSSHKey: selectedKey,
                 location: location
             )
             start = { self.create(request) }
@@ -1053,6 +1101,9 @@ extension AppModel {
         } catch {
             return .failure(error.localizedDescription)
         }
+        let selectedKey: SSHKeyManager.KeyPair?
+        do { selectedKey = try await selectedSSHKey(for: parameters) }
+        catch { return .failure(error.localizedDescription) }
         let request = WindowsInstallRequest(
             name: name,
             media: media,
@@ -1063,6 +1114,7 @@ extension AppModel {
             fullName: NSFullUserName(),
             password: password,
             installsSSHKey: parameters.installsSSHKey ?? true,
+            selectedSSHKey: selectedKey,
             compressesDisk: parameters.compressed ?? false,
             acceleratesGraphics: parameters.acceleratesGraphics ?? false,
             location: location
@@ -1136,8 +1188,9 @@ extension AppModel {
     /// Has `start` create the machine called `name`, waits until it is in the library, starts it if
     /// that was asked for, and answers for all of it.
     private func finishCreating(named name: String, starting startsMachine: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
-        // A quit may have been agreed to while the restore image was being read.
-        guard !isQuittingUnattended else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        // The app could quit or another request could claim the name while checking an image or key.
+        guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        guard !isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
         let result: Result<VirtualMachine, any Error> = await withCheckedContinuation { continuation in
             let creation = start()
             creation.onFinish = { continuation.resume(returning: $0) }
@@ -1417,7 +1470,8 @@ extension AppModel {
             cpuCount: configuration.cpuCount,
             memorySize: configuration.memorySize,
             diskAllocated: machine.allocatedDiskSize,
-            diskCapacity: configuration.totalDiskCapacity
+            diskCapacity: configuration.totalDiskCapacity,
+            usage: machine.usage.map { MachineUsage(cpuPercent: $0.cpuPercent, memoryBytes: $0.memoryBytes) }
         )
     }
 

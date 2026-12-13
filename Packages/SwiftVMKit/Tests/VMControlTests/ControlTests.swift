@@ -71,6 +71,46 @@ import Testing
         #expect(told.wait(timeout: .now() + 5) == .success)
     }
 
+    @Test func failedHangUpRegistrationDoesNotSubmitShutdown() async {
+        await #expect(throws: ControlSocketError.self) {
+            try await ControlServer.observeShutdown(ControlRequest(command: .shutdownOnce), on: Int32.max) { _ in
+                Issue.record("Shutdown was submitted before the watcher was ready.")
+                return ControlResponse(ok: true)
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func disconnectCancelsShutdownEvenWithAnotherRequestQueued(queuedRequest: Bool) async throws {
+        var ends: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends) == 0)
+        let (server, client) = (ends[0], ends[1])
+        defer { close(server); close(client) }
+        if queuedRequest {
+            var byte = UInt8(ascii: "{")
+            try #require(send(client, &byte, 1, MSG_DONTWAIT) == 1)
+        }
+        let request = ControlRequest(command: .shutdownOnce, machine: "fixture", shutdownMechanism: "power-button")
+        let response = try await ControlServer.observeShutdown(request, on: server) { _ in
+            // Queued data alone must not end the wait, nor be consumed by the watcher.
+            if queuedRequest {
+                try? await Task.sleep(for: .milliseconds(100))
+                #expect(!Task.isCancelled)
+                var byte: UInt8 = 0
+                #expect(recv(server, &byte, 1, MSG_DONTWAIT | MSG_PEEK) == 1)
+                #expect(byte == UInt8(ascii: "{"))
+            }
+            #expect(shutdown(client, SHUT_RDWR) == 0)
+            do {
+                try await Task.sleep(for: .seconds(5))
+                return .failure("The client left without cancelling the observation.")
+            } catch {
+                return ControlResponse(ok: Task.isCancelled)
+            }
+        }
+        #expect(response.ok)
+    }
+
     @Test func aJobTravelsInItsRequest() throws {
         let job = GuestJob.exec(.init(arguments: ["make", "test"], user: "root", directory: "/src", environment: ["CI": "1"]))
         let request = ControlRequest(command: .job, machine: "web", job: job)

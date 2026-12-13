@@ -12,13 +12,16 @@ running ones first, with what each is doing and where to reach it.
 | In the panel | What it does |
 | --- | --- |
 | The button on a machine | Start, resume, or suspend it |
+| **Activity** on a running machine | How much of your Mac's CPU and memory it uses |
 | **Open Window** | Show the machine's display |
 | **…** on a machine, or right-click | Everything else: power, settings, snapshots, SSH, delete |
 | **+** | New virtual machine (`Cmd+N`) |
 | **…** at the top | Sort by date or name, show one kind of system, [templates](templates.md), check for updates |
 | **Settings…** | [App settings](../user-guide/settings.md) (`Cmd+,`) |
 
-SwiftVM is in the Dock only while one of its windows is open.
+SwiftVM is in the Dock only while one of its windows is open. If you move a
+window to another desktop in Mission Control, it stays there when you switch
+apps. Opening it from the panel brings just that window to your current desktop.
 
 ## Creating
 
@@ -87,6 +90,12 @@ toolbar has:
   as USB drives.
 - **USB Devices**: your Mac's [USB devices](usb-devices.md).
 - **Sound** and **Microphone**.
+- **Activity** shows how much CPU and memory the machine uses on your Mac,
+  updated every two seconds. Click it in the toolbar or the menu bar panel
+  for details. As in Activity Monitor, 100% CPU is one of your Mac's cores.
+  **Guest RAM** is the memory assigned to the guest. **Memory on Mac** is the
+  memory used by the virtual machine's process, including the overhead of
+  running the guest. It can exceed the guest's assigned RAM.
 - **Settings**: the machine's [settings](../user-guide/settings.md#virtual-machine-settings).
 
 Shortcuts such as `Cmd+Tab` and `Cmd+Space` go to the guest while its window
