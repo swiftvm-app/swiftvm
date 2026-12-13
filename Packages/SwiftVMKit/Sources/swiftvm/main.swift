@@ -48,7 +48,11 @@ Usage: swiftvm <command> [arguments]
       --disk <GB>                   Grow the disk beyond the template's
   scripts [<system>]                List the setup scripts for --script, or those for one Linux image
   start <machine>                   Start, or resume a suspended machine
-  stop <machine>                    Shut down and wait
+  stop <machine>                    Shut down and wait. May retry or force-stop
+  shutdown-once <machine> --via agent|power-button [--timeout <seconds>]
+                                    Ask once, with no fallback or force-stop. The agent needs automation
+                                    enabled. Wait up to 30 seconds by default. Exit 0 if stopped, 124 on
+                                    timeout, 1 otherwise
   force-stop <machine>              Stop immediately
   suspend <machine>                 Save state to disk
   discard-state <machine>           Throw away a suspended machine's saved state, to start it up fresh
@@ -163,7 +167,8 @@ Work in a machine
 Machines
   list, info, stats             What there is, and what it takes of this Mac
   create, wait                  Make one, and wait until it is ready
-  start, stop, restart, suspend, pause, resume, force-stop, discard-state, open, delete, clone, move
+  start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
+  open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
   resize, compression, share, unshare, attach, eject, usb, install-tools, automation, share-clipboard
@@ -491,6 +496,9 @@ case "help", "--help", "-h":
 case "list", "ls":
     let listed = send(ControlRequest(command: .list))
     printTable(listed.machines, creations: listed.creations ?? [])
+
+case "stop", "shutdown-once":
+    Stop.run(commandName, arguments)
 
 case "create":
     // What the machine is made from: a system to install, which comes first, or a template.
@@ -961,7 +969,7 @@ default:
     // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
     let others: [ControlRequest.Command] = [
         .create, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
-        .templates, .saveTemplate, .deleteTemplate, .renameTemplate,
+        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce,
     ]
     guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {
         fail("Unknown command “\(commandName)”.\n\n\(overview)")

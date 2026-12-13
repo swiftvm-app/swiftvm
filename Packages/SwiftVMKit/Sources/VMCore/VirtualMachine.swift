@@ -916,6 +916,54 @@ public final class VirtualMachine: Identifiable {
         return .forced
     }
 
+    /// Sends at most one request and observes for `timeout`, without arming the ordinary shutdown's
+    /// retry/expiry task or changing its UI state. Another invocation is an explicit new request.
+    public func shutDownOnce(using mechanism: ShutdownMechanism, timeout: Duration = .seconds(30)) async -> SingleShutdownResult {
+        guard state != .stopped else { return SingleShutdownResult(delivery: .alreadyStopped, state: state) }
+        guard activity == nil else { return SingleShutdownResult(delivery: .busy, state: state) }
+        guard state == .running, let backend else { return SingleShutdownResult(delivery: .unsupported, state: state) }
+        guard timeout > .zero, !Task.isCancelled else { return SingleShutdownResult(delivery: .unknown, state: state) }
+        let deadline = ContinuousClock.now + timeout
+        let delivery: SingleShutdownResult.Delivery
+        var requestError: String?
+        switch mechanism {
+        case .agent:
+            guard configuration.automation.isAllowed else {
+                return SingleShutdownResult(delivery: .unsupported, state: state, requestError: GuestJobError.notAllowed(name: name).localizedDescription)
+            }
+            guard agent.isConnected else { return SingleShutdownResult(delivery: .unsupported, state: state) }
+            // An agent may still be running its shutdown utility when an ordinary request would expire.
+            if let answer = await agent.shutDownResult(timeout: deadline - .now) {
+                delivery = answer.ok ? .accepted : .rejected
+                requestError = answer.error.map { ShownText.line($0, limit: 500) }
+            } else {
+                delivery = .unknown
+            }
+        case .powerButton:
+            guard backend.canRequestStop else { return SingleShutdownResult(delivery: .unsupported, state: state) }
+            // Some backends enqueue the button press and return before its delivery is known.
+            // Even a throw cannot establish that a backend sent nothing.
+            do {
+                try backend.requestStop()
+            } catch {
+                requestError = error.localizedDescription
+            }
+            delivery = .unknown
+        }
+        if delivery != .rejected, state != .stopped, !Task.isCancelled, ContinuousClock.now < deadline {
+            // A wait can last a day. Wake only on a state change, cancellation or the deadline.
+            let states = Observations { self.state }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { for await state in states where state == .stopped { return } }
+                group.addTask { try? await Task.sleep(until: deadline) }
+                await group.next()
+                group.cancelAll()
+            }
+        }
+        return SingleShutdownResult(delivery: delivery, state: state,
+                                    timedOut: state != .stopped && ContinuousClock.now >= deadline, requestError: requestError)
+    }
+
     private func expireShutdownRequest(after timeout: Duration) {
         shutdownRequestExpiry?.cancel()
         let repeatInterval = configuration.asksBeforeShuttingDown ? nil : shutdownRequestRepeatInterval

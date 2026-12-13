@@ -267,7 +267,35 @@ public final class ControlServer: Sendable {
         unlink(socketURL.path)
     }
 
-    private static func serve(_ connection: Int32, handler: Handler, streamHandler: StreamHandler?) async {
+    /// Unlike a desktop stream, a control connection may already have the next request queued.
+    /// EV_CLEAR reports each change once, so unread bytes neither hide EOF nor keep waking the app.
+    static func observeShutdown(_ request: ControlRequest, on connection: Int32, handler: @escaping Handler) async throws -> ControlResponse {
+        let queue = kqueue()
+        guard queue >= 0 else { throw ControlSocketError.system("kqueue", errno) }
+        var change = kevent(ident: UInt(connection), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD | EV_CLEAR),
+                            fflags: 0, data: 0, udata: nil)
+        guard fcntl(queue, F_SETFD, FD_CLOEXEC) == 0, kevent(queue, &change, 1, nil, 0, nil) == 0 else {
+            let error = ControlSocketError.system("watch hangup", errno)
+            close(queue)
+            throw error
+        }
+        // Only submit the request once registration succeeds. A setup error must mean nothing was sent.
+        let source = DispatchSource.makeReadSource(fileDescriptor: queue, queue: .global())
+        let work = Task { await handler(request) }
+        source.setEventHandler {
+            var event = kevent()
+            var immediate = timespec(tv_sec: 0, tv_nsec: 0)
+            let count = kevent(queue, nil, 0, &event, 1, &immediate)
+            if count < 0, errno == EINTR { return }
+            if count < 0 || (count > 0 && Int32(event.flags) & (EV_EOF | EV_ERROR) != 0) { work.cancel() }
+        }
+        source.setCancelHandler { close(queue) }
+        source.resume()
+        defer { source.cancel() }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
+    private static func serve(_ connection: Int32, handler: @escaping Handler, streamHandler: StreamHandler?) async {
         defer { close(connection) }
         while let line = ControlSocket.readLine(from: connection) {
             let request = try? JSONDecoder().decode(ControlRequest.self, from: line)
@@ -278,6 +306,12 @@ public final class ControlServer: Sendable {
                     (response, stream) = await streamHandler(request)
                 } else {
                     response = .failure("This command isn't available.")
+                }
+            } else if let request, request.command == .shutdownOnce {
+                do {
+                    response = try await observeShutdown(request, on: connection, handler: handler)
+                } catch {
+                    response = .failure(error.localizedDescription)
                 }
             } else if let request {
                 response = await handler(request)

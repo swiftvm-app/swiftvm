@@ -104,12 +104,40 @@ apply. `--disk` then grows the disk beyond the template's.
 | Command | What it does |
 | --- | --- |
 | `start <machine>` | Start, or resume a suspended machine |
-| `stop <machine>` | Shut down and wait |
+| `stop <machine>` | Shut down and wait. May retry, switch methods or force-stop |
+| `shutdown-once <machine> --via agent\|power-button [--timeout <seconds>]` | Ask once, without retrying, switching methods or forcing a stop |
 | `restart <machine>` | Shut down and start again |
 | `suspend <machine>` | Save the machine's state to disk |
 | `pause <machine>`, `resume <machine>` | Freeze the machine in memory, and continue |
 | `force-stop <machine>` | Stop immediately |
 | `discard-state <machine>` | Throw away a suspended machine's saved state |
+
+### Ask once and wait
+
+Use `shutdown-once` when a script must leave a machine alone if it doesn't shut down.
+Older tools and apps reject the command rather than running `stop`.
+
+```bash
+swiftvm shutdown-once web-server --via agent --timeout 10
+```
+
+Choose `--via agent` to ask the [guest tools](guest-tools.md) with automation enabled,
+or `--via power-button` to press the virtual power button once. The timeout covers
+the request and the wait: 30 seconds by default, more than zero and at most 86400.
+
+The command reports the request separately from the machine's state:
+
+- `accepted` or `rejected`: the agent answered. An acknowledgment doesn't mean the machine stopped.
+- `unknown`: the agent didn't answer, or you chose the power button, which has no acknowledgment.
+- `unsupported`, `busy` or `already-stopped`: SwiftVM sent no request.
+
+Exit status 0 means SwiftVM observed `stopped`, not that every resource has been released.
+Status 124 means the wait timed out. If the app doesn't reply within another 250 ms,
+the tool reports that delivery and state are unknown. Other failures exit with 1.
+
+A timeout or disconnect ends the wait, not a shutdown already underway. SwiftVM keeps
+existing errors. Check `swiftvm info web-server` before trying again: each invocation
+can send another request.
 
 ## Connecting
 
