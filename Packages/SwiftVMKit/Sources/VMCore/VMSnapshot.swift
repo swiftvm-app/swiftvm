@@ -202,11 +202,14 @@ extension VMBundle {
         }
     }
 
+    var restoreLeftovers: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0.hasPrefix(Self.restorePrefix) }
+    }
+
     /// Removes copies left behind by a restore that didn't finish.
     public func removeRestoreLeftovers() {
-        let fileManager = FileManager.default
-        for name in (try? fileManager.contentsOfDirectory(atPath: url.path)) ?? [] where name.hasPrefix(Self.restorePrefix) {
-            try? fileManager.removeItem(at: url.appending(path: name))
+        for name in restoreLeftovers {
+            try? FileManager.default.removeItem(at: url.appending(path: name))
         }
     }
 

@@ -73,6 +73,27 @@ private final class OwnedProvider: VMBackendProvider {
         #expect(machine.configuration.cpuCount == 4)
     }
 
+    @Test func aRestartWaitsForItsOwnBackendToReleaseThePackage() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let provider = OwnedProvider()
+        let machine = try machine(provider: provider)
+        await machine.start()
+        try #require(machine.state == .running)
+        provider.backend.eventHandler?(.guestDidRestart)
+        try #require(machine.isRestartPending)
+        // QEMU can still be waiting for its TPM after reporting that the guest restarted.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(machine.startCount == 1)
+        #expect(machine.lastError == nil)
+        provider.backend.ownership = nil
+        let deadline = ContinuousClock.now + .seconds(3)
+        while machine.startCount == 1, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(machine.state == .running && machine.startCount == 2)
+        await machine.forceStop()
+    }
+
     @Test(.timeLimit(.minutes(1))) func cancellationCannotReleaseOwnershipBeforeTheFactoryReturns() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let provider = OwnedProvider()

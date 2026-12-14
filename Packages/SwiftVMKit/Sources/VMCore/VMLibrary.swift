@@ -377,13 +377,13 @@ public final class VMLibrary {
             throw VMError.busy(name: machine.name, activity)
         }
         if Self.presence(of: machine.bundle.url) != .missing {
-            let ownership = try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
-            defer { withExtendedLifetime(ownership) {} }
             do {
-                if movingToTrash {
-                    try FileManager.default.trashItem(at: machine.bundle.url, resultingItemURL: nil)
-                } else {
-                    try FileManager.default.removeItem(at: machine.bundle.url)
+                try machine.withPackageOwnership {
+                    if movingToTrash {
+                        try FileManager.default.trashItem(at: machine.bundle.url, resultingItemURL: nil)
+                    } else {
+                        try FileManager.default.removeItem(at: machine.bundle.url)
+                    }
                 }
             } catch where Self.presence(of: machine.bundle.url) == .missing {
                 // Deleted outside the app before its folder's notification reached us.

@@ -52,13 +52,14 @@ final class QEMUProcess: @unchecked Sendable {
         environment: [String: String] = [:]
     ) throws -> QEMUProcess {
         try? FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
-        // Keep sources out of the target range, and clear close-on-fork on an explicit handoff copy.
-        // The caller's lease stays close-on-fork so incidental resource probes cannot inherit it.
+        // Keep sources out of the target range. A close-on-fork descriptor also needs a handoff
+        // copy that survives until the spawn file actions run.
         let highest = firstDescriptor + Int32(descriptors.count)
         var moved: [Int32] = []
         defer { moved.forEach { close($0) } }
         let sources = try descriptors.map { descriptor -> Int32 in
-            let copy = fcntl(descriptor, F_DUPFD_CLOEXEC, highest + 64)
+            guard descriptor < highest || fcntl(descriptor, F_GETFD) & FD_CLOFORK != 0 else { return descriptor }
+            let copy = fcntl(descriptor, F_DUPFD_CLOEXEC, highest)
             guard copy >= 0 else { throw QEMUError.didNotStart(String(cString: strerror(errno))) }
             moved.append(copy)
             return copy

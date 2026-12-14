@@ -1,19 +1,19 @@
 import Darwin
 import Foundation
-import ResourceLocks
 import Synchronization
 
 /// Exclusive use of a package by a controller and its backends. The ownership file is never removed.
 public final class PackageOwnership: Sendable {
     public enum Problem: Error, LocalizedError, Equatable {
-        case inUse, unsafePackage, unsafeFile, changedConfiguration, resourcesInUse
+        case inUse, unsafePackage, unsafeFile, changedConfiguration, changedSavedState, resourcesInUse
 
         public var errorDescription: String? {
             switch self {
             case .inUse: "The virtual machine package is already in use by another controller or backend."
             case .unsafePackage: "The virtual machine package must be owned by this user and not writable by other users."
             case .unsafeFile: "The virtual machine's ownership or resource file is unsafe; exclusive use could not be established."
-            case .changedConfiguration: "The virtual machine's files changed in another controller. Reload the machine before trying again."
+            case .changedConfiguration: "The virtual machine's settings changed in another copy of SwiftVM. Quit and reopen this copy before trying again."
+            case .changedSavedState: "The virtual machine's saved memory changed in another copy of SwiftVM. Quit and reopen this copy before trying again."
             case .resourcesInUse: "A backend still holds the virtual machine's files. Wait for it to finish stopping before trying again."
             }
         }
@@ -28,19 +28,49 @@ public final class PackageOwnership: Sendable {
     /// Checks the saved configuration and native resources only after acquiring the package lock.
     public convenience init(in bundle: VMBundle, configuration: VMConfiguration) throws {
         try self.init(at: bundle.url)
+        try requireConfiguration(configuration, in: bundle)
+        try requireReleasedResources(for: configuration)
+        try requireMatches(bundle)
+    }
+
+    func requireConfiguration(_ configuration: VMConfiguration, in bundle: VMBundle) throws {
         let data = try Data(contentsOf: bundle.configurationURL)
         var saved = try VMBundle.decoder.decode(VMConfiguration.self, from: data)
+        if saved == configuration { return }
+        // Old packages generate a date and port forwarding IDs each time they are read. Only a
+        // value that was actually saved can have changed since this controller opened the machine.
         let fields = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        // Legacy documents synthesize a new date on each load. Only a persisted date can change.
         if fields?["createdAt"] == nil || fields?["createdAt"] is NSNull {
             saved.createdAt = configuration.createdAt
+        }
+        let interfaces = fields?["networkInterfaces"] as? [[String: Any]] ?? []
+        for (index, interface) in interfaces.enumerated() {
+            guard saved.networkInterfaces.indices.contains(index), configuration.networkInterfaces.indices.contains(index),
+                  let rules = interface["portForwards"] as? [[String: Any]] else { throw Problem.changedConfiguration }
+            let known = configuration.networkInterfaces[index].portForwards
+            for (rule, fields) in rules.enumerated() where fields["id"] == nil || fields["id"] is NSNull {
+                guard known.indices.contains(rule), saved.networkInterfaces[index].portForwards.indices.contains(rule) else {
+                    throw Problem.changedConfiguration
+                }
+                saved.networkInterfaces[index].portForwards[rule].id = known[rule].id
+            }
         }
         // ISO-8601 storage drops subsecond creation dates.
         guard try VMBundle.encoder.encode(saved) == VMBundle.encoder.encode(configuration) else {
             throw Problem.changedConfiguration
         }
-        try requireReleasedResources(for: configuration)
-        try requireMatches(bundle)
+    }
+
+    /// Another copy can suspend or resume without changing a single setting.
+    func requireSavedState(_ expected: Bool, in bundle: VMBundle) throws {
+        var file = stat()
+        if fstatat(directory, bundle.savedStateURL.lastPathComponent, &file, AT_SYMLINK_NOFOLLOW) == 0 {
+            guard expected else { throw Problem.changedSavedState }
+            guard Self.isSafe(file) else { throw Problem.unsafeFile }
+        } else {
+            guard errno == ENOENT else { throw Self.systemError() }
+            guard !expected else { throw Problem.changedSavedState }
+        }
     }
 
     /// Native objects can release their files after the backend object itself has gone away.
@@ -58,8 +88,9 @@ public final class PackageOwnership: Sendable {
         try requireReleasedResource("tpm-state.bin", required: false)
     }
 
-    /// Used after this owner has ended its own installer, while keeping other controllers excluded.
-    public func waitForReleasedResources(for configuration: VMConfiguration) async throws {
+    /// Native teardown has no file-release event. Only while it is still busy, retry the nonblocking
+    /// opens every 100 ms off the main actor, keeping other controllers excluded throughout.
+    @concurrent public func waitForReleasedResources(for configuration: VMConfiguration) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while true {
             do {
@@ -74,7 +105,7 @@ public final class PackageOwnership: Sendable {
     /// A provider that creates first-boot firmware or a TPM must require that evidence thereafter,
     /// including on teardown: a vanished runtime file is not an uninitialized package.
     public func expectRuntimeResource(_ name: String) throws {
-        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.utf8.contains(0) else { throw Problem.unsafeFile }
+        try Self.checkFileName(name)
         _ = runtimeResources.withLock { $0.insert(name) }
     }
 
@@ -97,8 +128,7 @@ public final class PackageOwnership: Sendable {
             close(directory)
             throw Problem.unsafePackage
         }
-        // An incidental resource-probe fork must not keep another machine's owner alive. An explicit
-        // child handoff duplicates the descriptor with posix_spawn file actions instead.
+        // Only a child explicitly handed the lock by its backend should keep this machine busy.
         let descriptor = openat(directory, "package.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_CLOFORK | O_NONBLOCK, 0o600)
         guard descriptor >= 0 else {
             let error = Self.systemError()
@@ -108,8 +138,7 @@ public final class PackageOwnership: Sendable {
         do {
             var file = stat()
             guard fstat(descriptor, &file) == 0 else { throw Self.systemError() }
-            guard file.st_mode & S_IFMT == S_IFREG, file.st_uid == getuid(), file.st_nlink == 1,
-                  file.st_mode & 0o022 == 0 else { throw Problem.unsafeFile }
+            guard Self.isSafe(file) else { throw Problem.unsafeFile }
             guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
                 if errno == EWOULDBLOCK { throw Problem.inUse }
                 throw Self.systemError()
@@ -159,24 +188,39 @@ public final class PackageOwnership: Sendable {
     private func requireUnchangedLock() throws {
         var file = stat(), named = stat()
         guard fstat(descriptor, &file) == 0, fstatat(directory, "package.lock", &named, AT_SYMLINK_NOFOLLOW) == 0,
-              file.st_mode & S_IFMT == S_IFREG, file.st_uid == getuid(), file.st_nlink == 1, file.st_mode & 0o022 == 0,
-              file.st_dev == named.st_dev, file.st_ino == named.st_ino else { throw Problem.unsafeFile }
+              Self.isSafe(file), file.st_dev == named.st_dev, file.st_ino == named.st_ino else { throw Problem.unsafeFile }
+    }
+
+    private static func isSafe(_ file: stat) -> Bool {
+        file.st_mode & S_IFMT == S_IFREG && file.st_uid == getuid() && file.st_nlink == 1 && file.st_mode & 0o022 == 0
+    }
+
+    private static func checkFileName(_ name: String) throws {
+        guard !name.isEmpty, name != ".", name != "..", !name.unicodeScalars.contains("/"), !name.utf8.contains(0),
+              name.caseInsensitiveCompare("package.lock") != .orderedSame else { throw Problem.unsafeFile }
     }
 
     private func requireReleasedResource(_ name: String, required: Bool) throws {
-        guard !name.utf8.contains(0) else { throw Problem.unsafeFile }
-        let required = required || runtimeResources.withLock { $0.contains(name) }
-        let result = name.withCString { swiftvm_probe_resource(directory, $0, required ? 1 : 0) }
-        switch result.state {
-        case SWIFTVM_RESOURCE_FREE:
-            _ = runtimeResources.withLock { $0.insert(name) }
-        case SWIFTVM_RESOURCE_ABSENT: return
-        case SWIFTVM_RESOURCE_BUSY:
-            _ = runtimeResources.withLock { $0.insert(name) }
-            throw Problem.resourcesInUse
-        case SWIFTVM_RESOURCE_UNSAFE: throw Problem.unsafeFile
-        default: throw POSIXError(POSIXErrorCode(rawValue: result.errorNumber) ?? .EIO)
+        try Self.checkFileName(name)
+        var named = stat()
+        guard fstatat(directory, name, &named, AT_SYMLINK_NOFOLLOW) == 0 else {
+            let error = Self.systemError()
+            if error.code == .ENOENT, !required, !runtimeResources.withLock({ $0.contains(name) }) { return }
+            throw error
         }
+        guard Self.isSafe(named) else { throw Problem.unsafeFile }
+        _ = runtimeResources.withLock { $0.insert(name) }
+        // Darwin's atomic open conflicts with flock, POSIX and open-file-description locks. Opening
+        // first and then testing the lock would release our own POSIX locks when we closed the probe.
+        let file = openat(directory, name, O_RDONLY | O_EXLOCK | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard file >= 0 else {
+            if errno == EWOULDBLOCK { throw Problem.resourcesInUse }
+            throw Self.systemError()
+        }
+        defer { close(file) }
+        var opened = stat()
+        guard fstat(file, &opened) == 0 else { throw Self.systemError() }
+        guard Self.isSafe(opened), opened.st_dev == named.st_dev, opened.st_ino == named.st_ino else { throw Problem.unsafeFile }
     }
 
     private static func systemError() -> POSIXError {

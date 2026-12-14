@@ -15,22 +15,43 @@ import Testing
         return (bundle, configuration)
     }
 
+    @Test @MainActor func loadingAnOlderPackageDoesNotClaimIt() throws {
+        let (bundle, _) = try bundle()
+        defer { try? FileManager.default.removeItem(at: bundle.url) }
+        let lock = bundle.url.appending(path: "package.lock")
+        try FileManager.default.removeItem(at: lock)
+        let machine = try VirtualMachine(bundle: bundle)
+        #expect(!FileManager.default.fileExists(atPath: lock.path))
+        try machine.updateConfiguration { $0.cpuCount += 1 }
+        #expect(FileManager.default.fileExists(atPath: lock.path))
+    }
+
     @Test(arguments: ["missing", "null"])
-    func aLegacyCreationDateDoesNotLookLikeAnExternalConfigurationChange(_ spelling: String) async throws {
+    func legacyDefaultsDoNotLookLikeExternalConfigurationChanges(_ spelling: String) throws {
         let (bundle, _) = try bundle()
         defer { try? FileManager.default.removeItem(at: bundle.url) }
         var document = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: bundle.configurationURL)) as? [String: Any])
         if spelling == "missing" { document.removeValue(forKey: "createdAt") }
         else { document["createdAt"] = NSNull() }
+        let interface = NetworkInterfaceConfiguration(portForwards: [PortForward(hostPort: 8080, guestPort: 80)])
+        var network = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(interface)) as? [String: Any])
+        var forward: [String: Any] = ["hostPort": 8080, "guestPort": 80]
+        if spelling == "null" { forward["id"] = NSNull() }
+        network["portForwards"] = [forward]
+        document["networkInterfaces"] = [network]
         try JSONSerialization.data(withJSONObject: document).write(to: bundle.configurationURL)
-        let loaded = try bundle.loadConfiguration()
-        // ISO-8601 drops fractions, so cross a whole second between loading and claiming.
-        try await Task.sleep(for: .milliseconds(1100))
+        var loaded = try bundle.loadConfiguration()
+        // Make the generated timestamp different without depending on the wall clock.
+        loaded.createdAt -= 3600
         do {
             let owner = try PackageOwnership(in: bundle, configuration: loaded)
             withExtendedLifetime(owner) {}
         }
         var changed = loaded
+        changed.networkInterfaces[0].portForwards[0].id = UUID()
+        try bundle.save(changed)
+        #expect(throws: PackageOwnership.Problem.changedConfiguration) { try PackageOwnership(in: bundle, configuration: loaded) }
+        changed = loaded
         changed.cpuCount += 1
         try bundle.save(changed)
         #expect(throws: PackageOwnership.Problem.changedConfiguration) { try PackageOwnership(in: bundle, configuration: loaded) }
@@ -85,20 +106,21 @@ import Testing
         withExtendedLifetime(next) {}
     }
 
-    @Test func nativeLocksInTheSameProcessAreNotMistakenForRelease() throws {
+    @Test(arguments: [F_SETLK, F_OFD_SETLK], [F_RDLCK, F_WRLCK])
+    func nativeLocksInTheSameProcessAreNotMistakenForRelease(command: Int32, type: Int32) throws {
         let (bundle, configuration) = try bundle()
         defer { try? FileManager.default.removeItem(at: bundle.url) }
         let file = open(bundle.url.appending(path: "disk.img").path, O_RDWR | O_CLOEXEC)
         try #require(file >= 0)
         defer { close(file) }
-        var lock = Darwin.flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
-        try #require(fcntl(file, F_SETLK, &lock) == 0)
+        var lock = Darwin.flock(l_start: 1024, l_len: 1, l_pid: 0, l_type: Int16(type), l_whence: Int16(SEEK_SET))
+        try #require(fcntl(file, command, &lock) == 0)
         #expect(throws: PackageOwnership.Problem.resourcesInUse) { try PackageOwnership(in: bundle, configuration: configuration) }
         var query = Darwin.flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
-        try #require(fcntl(file, F_OFD_GETLK, &query) == 0)
-        #expect(query.l_type == F_WRLCK && query.l_pid == getpid())
+        try #require(fcntl(file, command == F_SETLK ? F_OFD_GETLK : F_GETLK, &query) == 0)
+        #expect(query.l_type == type)
         lock.l_type = Int16(F_UNLCK)
-        try #require(fcntl(file, F_SETLK, &lock) == 0)
+        try #require(fcntl(file, command, &lock) == 0)
         try #require(flock(file, LOCK_EX | LOCK_NB) == 0)
         #expect(throws: PackageOwnership.Problem.resourcesInUse) { try PackageOwnership(in: bundle, configuration: configuration) }
         try #require(flock(file, LOCK_UN) == 0)
@@ -140,12 +162,10 @@ import Testing
         defer { close(holder) }
         try #require(flock(holder, LOCK_EX | LOCK_NB) == 0)
         #expect(throws: PackageOwnership.Problem.resourcesInUse) { try owner.requireReleasedResources(for: configuration) }
-        let release = Task.detached {
-            try await Task.sleep(for: .milliseconds(200))
-            try #require(flock(holder, LOCK_UN) == 0)
-        }
-        try await owner.waitForReleasedResources(for: configuration)
-        try await release.value
+        let wait = Task { try await owner.waitForReleasedResources(for: configuration) }
+        #expect(throws: PackageOwnership.Problem.inUse) { try PackageOwnership(in: bundle, configuration: configuration) }
+        try #require(flock(holder, LOCK_UN) == 0)
+        try await wait.value
         #expect(throws: PackageOwnership.Problem.inUse) { try PackageOwnership(in: bundle, configuration: configuration) }
     }
 

@@ -364,19 +364,42 @@ private struct Scratch {
         #expect(leftovers.isEmpty)
     }
 
-    @Test func aBootThrowsAwayMemoryItIsNotResuming() async throws {
+    @Test func anotherControllersSuspensionCannotBeMistakenForAColdBoot() async throws {
         defer { scratch.cleanUp() }
         let machine = try scratch.makeMachine()
-        // Saved memory that the machine doesn't know of, as a revert that was cut short could leave it.
-        try Data("stale".utf8).write(to: machine.bundle.savedStateURL)
-        #expect(machine.state == .stopped)
+        let other = try VirtualMachine(bundle: machine.bundle)
+        other.backendProvider = scratch.provider
+        await machine.start()
+        await machine.suspend()
+        try #require(machine.state == .suspended && other.state == .stopped)
+
+        // The configuration hasn't changed. The disk still belongs to the saved memory.
+        await #expect(throws: PackageOwnership.Problem.self) {
+            try await other.whileStopped(.resizingDisk) { Issue.record("Resized a suspended disk") }
+        }
+        #expect(throws: PackageOwnership.Problem.self) { try other.updateConfiguration { $0.cpuCount += 1 } }
+        await other.start()
+        #expect(other.lastError != nil)
+        #expect(scratch.provider.backend.starts.count == 1)
+        #expect(try String(contentsOf: machine.bundle.savedStateURL, encoding: .utf8) == "memory")
+        #expect(try scratch.diskContents(of: machine) == "first")
 
         await machine.start()
-        #expect(scratch.provider.backend.starts.last?.savedState == nil)
-        #expect(!machine.bundle.hasSavedState)
-        // Had it stayed, the next launch would have offered to resume it over a disk that has moved on.
+        #expect(scratch.provider.backend.starts.last?.savedState == machine.bundle.savedStateURL)
         await machine.forceStop()
-        #expect(try VirtualMachine(bundle: machine.bundle).state == .stopped)
+    }
+
+    @Test func aStaleResumeCannotBootAfterAnotherControllerDiscardsMemory() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        let other = try VirtualMachine(bundle: machine.bundle)
+        other.backendProvider = scratch.provider
+        machine.discardSavedState()
+        await other.start()
+        #expect(other.lastError != nil)
+        #expect(scratch.provider.backend.starts.count == 1)
     }
 
     @Test func copiesOfAnUnfinishedRevertAreClearedWhenTheMachineIsOpened() throws {

@@ -26,7 +26,6 @@ in `Packages/SwiftVMKit`.
 | Module | Role |
 | --- | --- |
 | `VMCore` | Machine configuration, state, library, snapshots, templates, and backend interfaces |
-| `ResourceLocks` | Native resource-lock probes isolated from the controller's POSIX record locks |
 | `VZEngine` | macOS and Linux guests using Apple's Virtualization framework |
 | `QEMUEngine` | Windows guests, and Linux guests with graphics acceleration, using QEMU, including display and input |
 | `VMNetworking` | Shared NAT network, address reservations, and port forwarding |
@@ -49,7 +48,7 @@ A `.swiftvm` package contains the machine's files:
 | File | Contents |
 | --- | --- |
 | `config.json` | Machine configuration |
-| `package.lock` | Persistent cross-controller ownership inode; retained after a run ends |
+| `package.lock` | Exclusive access to this machine, including across libraries |
 | `disk.img`, `disk.asif`, or `disk.swiftvmdisk` | Raw, ASIF, or compressed disk |
 | `efi-vars.fd` | Linux and Windows firmware variables |
 | `tpm-state.bin` | Windows TPM state, from swtpm |
@@ -68,7 +67,8 @@ See [Storage](../user-guide/settings.md#storage) for choosing folders and
 
 ## Starting a machine
 
-1. The app loads the configuration, claims the package and checks its native resource files before constructing the backend.
+1. The app claims the package and checks the configuration, saved state and
+   file locks before constructing the backend.
 2. The machine joins SwiftVM's shared network, creating it if needed.
 3. The backend boots the guest or restores its saved state.
 4. SwiftVM connects to the guest tools, which report the guest's system,
@@ -77,13 +77,22 @@ See [Storage](../user-guide/settings.md#storage) for choosing folders and
 
 ## Package ownership
 
-`PackageOwnership` takes a nonblocking exclusive lock on `package.lock`. The directory and ownership file must be safe, owned by the current user, and not writable by other users. Symbolic or multiply linked ownership files refuse. The file is not truncated or unlinked during reuse. Existing packages acquire it on their first safe claim; new and copied packages have independent ownership inodes. The persisted configuration must still match the controller's view before an idle claim can change it.
+`PackageOwnership` locks `package.lock` without waiting. Existing packages get
+this file on first use. Each clone has its own. The backend holds the lock
+through teardown. QEMU and `swtpm` inherit copies of the descriptor, so neither
+a crash nor a stale process ID lets another copy of SwiftVM take over a live
+machine.
 
-Ownership precedes the backend factory and is retained by the backend, including asynchronous work and references that outlive the local running state. QEMU and swtpm inherit explicit duplicates so a surviving package-writing child still excludes another controller. Startup's existing QEMU cleanup also requires a package claim. A stopped UI state or a process ID alone does not establish that a package can be changed.
+Editing settings, discarding memory, working with snapshots, cloning, moving
+and deleting also require ownership. A fresh claim checks the saved settings
+and file locks. A machine that another copy has suspended can't be started as
+if it were shut down.
 
-Idle configuration, saved-state, snapshot, clone, move and delete operations use the same guard. Snapshot and revert retain ownership continuously through staging, stopping and copying. After stopping their own backend, they explicitly wait for native file release before touching guest state; holding the controller's lease is not that proof. Apple's installer uses the same resource check. Required disks and macOS auxiliary storage must be accessible regular files. First-boot EFI and TPM files may be absent before use; a backend records when it uses them, after which disappearance refuses teardown proof. Missing, unsafe or unreadable required evidence and unsupported lock queries fail closed.
-
-Native resources can remain locked after a backend object is released, so a new claim checks record and whole-file locks as well as the ownership inode. The check runs in a C child with no Swift or Foundation work after fork: closing a probe descriptor in the controller itself could release that process's POSIX record locks. Controller leases close on incidental forks; explicit child launch uses separate handoff copies. This coordinates participating controllers and checks the named native resources; it does not adopt orphan backends or establish that every host, display or external-tool resource is gone.
+Snapshots and reverts keep the package locked while stopping the guest and
+copying its files. The engine can still hold a disk, firmware or TPM file
+after it reports a stop. SwiftVM checks these with `O_EXLOCK | O_NONBLOCK`:
+a busy file never opens, so closing the probe can't release this process's
+own record locks. EFI and TPM files may be absent before first use.
 
 ## The control socket
 
@@ -103,9 +112,9 @@ accepts the request.
 
 The bundled command-line tool locates its app from its executable path.
 `SWIFTVM_HOME` can select a different data folder; see
-[Building](building.md#the-development-copy). The lock protects the library,
-not a machine opened from two different libraries. An older copy that doesn't
-check the lock can still take over if started second.
+[Building](building.md#the-development-copy). `library.lock` protects the data
+folder and `package.lock` protects each machine. An older copy that doesn't
+check these locks can still take over if started second.
 
 ## The guest channel
 

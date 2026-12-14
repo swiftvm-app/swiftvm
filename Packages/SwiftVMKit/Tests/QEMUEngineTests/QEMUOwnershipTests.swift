@@ -31,8 +31,8 @@ import VMCore
         try #require(pipe(&ends) == 0)
         defer { for end in ends where end >= 0 { close(end) } }
         for end in ends { try #require(fcntl(end, F_SETFD, FD_CLOEXEC | FD_CLOFORK) == 0) }
-        // The real launcher maps the pipe to3 and lease to4. This child waits for pipe EOF, with
-        // no VM or guest involved, while the controller drops every copy of the lease it held.
+        // The child holds the lock on descriptor 4 until the pipe on 3 reaches EOF. This lets
+        // us close every copy in the controller before the child exits.
         let process = try QEMUProcess.launch(
             program: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "read value <&3"], descriptors: [ends[0], descriptor],
             log: bundle.logsDirectory.appending(path: "handoff.log"), pidFile: directory.appending(path: "handoff.pid")

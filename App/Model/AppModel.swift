@@ -348,18 +348,20 @@ final class AppModel {
                 throw VMError.invalidConfiguration("That MAC address is already used by “\(other.name)”.")
             }
         }
-        let seedURL = machine.bundle.seedImageURL
-        let seed = machine.configuration.os.family == .linux && machine.configuration.installation.attachesSeedImage
-            && FileManager.default.fileExists(atPath: seedURL.path) ? try Data(contentsOf: seedURL) : nil
-        do {
-            if seed != nil {
-                try CloudInitSeed.updateNetwork(at: seedURL, macAddress: address.description)
+        try machine.withPackageOwnership {
+            let seedURL = machine.bundle.seedImageURL
+            let seed = machine.configuration.os.family == .linux && machine.configuration.installation.attachesSeedImage
+                && FileManager.default.fileExists(atPath: seedURL.path) ? try Data(contentsOf: seedURL) : nil
+            do {
+                if seed != nil {
+                    try CloudInitSeed.updateNetwork(at: seedURL, macAddress: address.description)
+                }
+                try machine.updateConfiguration { $0.networkInterfaces[0].macAddress = address.description }
+            } catch {
+                // A failed settings write must not leave the setup disc looking for another network card.
+                if let seed { try seed.write(to: seedURL, options: .atomic) }
+                throw error
             }
-            try machine.updateConfiguration { $0.networkInterfaces[0].macAddress = address.description }
-        } catch {
-            // A failed settings write must not leave the setup disc looking for another network card.
-            if let seed { try seed.write(to: seedURL, options: .atomic) }
-            throw error
         }
         observedAddresses[machine.id] = nil
         lastSeenAddresses[machine.id] = nil

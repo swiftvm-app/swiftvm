@@ -158,6 +158,16 @@ import VMCore
         #expect(!network.contains(before.macAddress))
 
         let savedSeed = try Data(contentsOf: machine.bundle.seedImageURL)
+        // Even a write followed by a rollback would replace the running guest's setup disc.
+        do {
+            let owner = try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
+            let seed = machine.bundle.seedImageURL
+            let before = try seed.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            #expect(throws: PackageOwnership.Problem.inUse) { try model.setMACAddress("02:11:22:33:44:77", for: machine) }
+            let after = try seed.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            #expect(try #require(before).isEqual(after))
+            withExtendedLifetime(owner) {}
+        }
         for invalid in ["", "02:11:22:33:44", "02:11:22:33:44:gg", "2:11:22:33:44:55", "+2:11:22:33:44:55", "00:00:00:00:00:00", "01:11:22:33:44:55", "ff:ff:ff:ff:ff:ff"] {
             #expect(throws: VMError.self) { try model.setMACAddress(invalid, for: machine) }
         }

@@ -95,7 +95,7 @@ A machine's package holds everything about it:
 | File | What it holds |
 | --- | --- |
 | `config.json` | The machine's settings |
-| `package.lock` | Cross-controller ownership; this file stays after the machine stops |
+| `package.lock` | Keeps two copies of SwiftVM from using the machine at once. Leave it in place, even after a crash |
 | `disk.img`, `disk.asif`, or `disk.swiftvmdisk` | Its disk |
 | `snapshots/` | Its [snapshots](../features/snapshots.md) |
 | `state.vzvmsave` | Saved memory, while the machine is suspended |
@@ -105,6 +105,10 @@ To back up a machine, shut it down and copy its package. To move one, use
 **Move…** in its settings. Open a package from the Finder, or drop it on the
 **New Virtual Machine** window, to add it to SwiftVM.
 
-Only one controller or backend can own a machine package at a time, even when the apps keep their libraries in different data folders. A collision refuses startup and operations on a stopped machine. Stop the guest in its owning controller and wait for that backend to finish releasing its files before trying again. Saved memory remains suspended; it is not discarded to obtain ownership. A stopped view in another app does not prove the backend has released the package.
+A machine can appear in two libraries. If SwiftVM says it's in use, shut it
+down in the copy that started it and wait for the engine to finish stopping.
+If the other copy changed its settings or suspended it, quit and reopen this
+copy to see the current state. SwiftVM won't discard saved memory to start it.
 
-Leave `package.lock` in place, including after a crash. The operating system releases ownership when its last owning descriptor closes; the persistent file itself is not a stale process marker. Deleting it could let two controllers lock different files for the same machine. If a QEMU child survives its controller, it retains ownership until it ends; SwiftVM refuses to replace a backend it cannot safely claim.
+The lock releases automatically when the last process using the machine exits.
+The file stays. Deleting it could let two copies write to the same disk.
