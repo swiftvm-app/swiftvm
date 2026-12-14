@@ -141,8 +141,8 @@ final class AppModel {
         do {
             let networkManager = try NetworkManager(rootDirectory: library.rootDirectory)
             networkManager.planProvider = { [weak self] in self?.networkPlan() ?? NetworkPlan() }
-            networkManager.onDefaultSubnetChange = { [weak self] previous, current in
-                self?.remapReservedAddresses(from: previous, to: current)
+            networkManager.onDefaultSubnetChange = { [weak self] previous, _ in
+                self?.remapReservedAddresses(from: previous)
             }
             let graphics = windowsGraphics
             let qemu = QEMUBackendProvider(
@@ -153,7 +153,8 @@ final class AppModel {
                 .virtualization: VZBackendProvider(networkManager: networkManager, usbAccessories: usbAccessories),
                 .qemu: qemu,
             ])
-            router.prepareMachine = { machine in
+            router.prepareMachine = { [weak self] machine in
+                try self?.updateReservation(of: machine)
                 let configuration = machine.configuration
                 guard configuration.os.family == .linux, configuration.installation.attachesSeedImage,
                       let address = configuration.networkInterfaces.first?.macAddress else { return }
@@ -199,7 +200,11 @@ final class AppModel {
         let leftovers = library.machines.filter { $0.configuration.engine == .qemu }
         Task {
             for machine in leftovers where !machine.state.isActive {
-                await QEMUBackend.endLeftover(of: machine.configuration, in: machine.bundle)
+                do {
+                    try await QEMUBackend.endLeftover(of: machine.configuration, in: machine.bundle)
+                } catch {
+                    machine.lastError = VMErrorInfo(title: "Couldn't claim “\(machine.name)”", message: error.localizedDescription)
+                }
             }
         }
         templates.removeUnfinished()
@@ -297,7 +302,7 @@ final class AppModel {
 
     /// The address reserved for every machine, applied when the default network is created.
     private func networkPlan() -> NetworkPlan {
-        NetworkPlan(interfaces: library.machines.flatMap(\.configuration.networkInterfaces))
+        NetworkPlan(interfaces: library.machines.flatMap { reservedInterfaces(of: $0) })
     }
 
     func setNetwork(of machine: VirtualMachine, bridgedTo identifier: String?) throws {
@@ -344,18 +349,20 @@ final class AppModel {
                 throw VMError.invalidConfiguration("That MAC address is already used by “\(other.name)”.")
             }
         }
-        let seedURL = machine.bundle.seedImageURL
-        let seed = machine.configuration.os.family == .linux && machine.configuration.installation.attachesSeedImage
-            && FileManager.default.fileExists(atPath: seedURL.path) ? try Data(contentsOf: seedURL) : nil
-        do {
-            if seed != nil {
-                try CloudInitSeed.updateNetwork(at: seedURL, macAddress: address.description)
+        try machine.withPackageOwnership {
+            let seedURL = machine.bundle.seedImageURL
+            let seed = machine.configuration.os.family == .linux && machine.configuration.installation.attachesSeedImage
+                && FileManager.default.fileExists(atPath: seedURL.path) ? try Data(contentsOf: seedURL) : nil
+            do {
+                if seed != nil {
+                    try CloudInitSeed.updateNetwork(at: seedURL, macAddress: address.description)
+                }
+                try machine.updateConfiguration { $0.networkInterfaces[0].macAddress = address.description }
+            } catch {
+                // A failed settings write must not leave the setup disc looking for another network card.
+                if let seed { try seed.write(to: seedURL, options: .atomic) }
+                throw error
             }
-            try machine.updateConfiguration { $0.networkInterfaces[0].macAddress = address.description }
-        } catch {
-            // A failed settings write must not leave the setup disc looking for another network card.
-            if let seed { try seed.write(to: seedURL, options: .atomic) }
-            throw error
         }
         observedAddresses[machine.id] = nil
         lastSeenAddresses[machine.id] = nil
@@ -417,27 +424,39 @@ final class AppModel {
     }
 
     /// Moves every machine's reserved address along when the default network changes subnet.
-    private func remapReservedAddresses(from previous: IPv4Subnet, to current: IPv4Subnet) {
+    private func remapReservedAddresses(from previous: IPv4Subnet) {
         for machine in library.machines {
-            try? machine.updateConfiguration { configuration in
-                for index in configuration.networkInterfaces.indices {
-                    guard configuration.networkInterfaces[index].usesSharedNetwork,
-                          let address = configuration.networkInterfaces[index].ipv4Address.flatMap(IPv4Address.init),
-                          previous.contains(address)
-                    else { continue }
-                    configuration.networkInterfaces[index].ipv4Address =
-                        NetworkManager.remap(address, from: previous, to: current).description
-                }
+            do {
+                try updateReservation(of: machine, movingFrom: previous)
+            } catch {
+                machine.lastError = VMErrorInfo(title: "Couldn't update the address of “\(machine.name)”", message: error.localizedDescription)
             }
         }
         syncSSHConfiguration()
+    }
+
+    private func updateReservation(of machine: VirtualMachine, movingFrom previous: IPv4Subnet? = nil) throws {
+        let interfaces = reservedInterfaces(of: machine, movingFrom: previous)
+        try machine.updateConfiguration { $0.networkInterfaces = interfaces }
+    }
+
+    /// The network takes all its reservations when it starts, including those not yet saved to disk.
+    private func reservedInterfaces(of machine: VirtualMachine, movingFrom previous: IPv4Subnet? = nil) -> [NetworkInterfaceConfiguration] {
+        var interfaces = machine.configuration.networkInterfaces
+        guard let networkManager else { return interfaces }
+        for index in interfaces.indices {
+            guard interfaces[index].usesSharedNetwork, let address = interfaces[index].ipv4Address.flatMap(IPv4Address.init),
+                  !networkManager.defaultSubnet.contains(address) else { continue }
+            interfaces[index].ipv4Address = networkManager.reservation(for: address, movingFrom: previous).description
+        }
+        return interfaces
     }
 
     /// An unused address on the default network for a new machine.
     func allocateAddress() -> IPv4Address? {
         guard let networkManager else { return nil }
         let used = Set(library.machines.flatMap { machine in
-            machine.configuration.networkInterfaces.filter(\.usesSharedNetwork).compactMap { $0.ipv4Address.flatMap(IPv4Address.init) }
+            reservedInterfaces(of: machine).filter(\.usesSharedNetwork).compactMap { $0.ipv4Address.flatMap(IPv4Address.init) }
         })
         // A machine whose disk isn't connected comes back with the address it had.
         let away = library.unavailableMachines.flatMap { $0.ipv4Addresses.compactMap(IPv4Address.init) }

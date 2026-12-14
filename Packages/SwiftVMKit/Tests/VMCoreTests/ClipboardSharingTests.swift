@@ -220,6 +220,7 @@ import Testing
             clipboard: ClipboardConfiguration(isShared: sharesClipboard)
         )
         let bundle = try VMBundle.create(at: directory.appending(path: "\(UUID()).swiftvm"), configuration: configuration)
+        if family == .macOS { try Data("aux".utf8).write(to: bundle.auxiliaryStorageURL) }
         let machine = try VirtualMachine(bundle: bundle)
         machine.backendProvider = provider ?? self.provider
         machine.isHostLocked = { false }

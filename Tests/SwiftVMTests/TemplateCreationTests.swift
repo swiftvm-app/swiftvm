@@ -125,6 +125,30 @@ import VMCore
         #expect(machine.configuration.networkInterfaces[0].usesSharedNetwork)
         #expect(model.address(for: machine) != nil)
         #expect(model.address(for: machine) != "10.23.0.99")
+
+        let network = try #require(model.networkManager)
+        let current = network.defaultSubnet
+        let old = current.description == "192.168.230.0/24" ? "192.168.231" : "192.168.230"
+        try machine.updateConfiguration { $0.networkInterfaces[0].ipv4Address = "\(old).42" }
+        // On relaunch there is no subnet-change callback to tell us which move the package missed.
+        let reloaded = try VirtualMachine(bundle: machine.bundle)
+        try await model.backendProvider?.prepareMachine?(reloaded)
+        #expect(current.contains(try #require(reloaded.configuration.networkInterfaces[0].ipv4Address.flatMap { .init($0) })))
+        try reloaded.updateConfiguration { $0.networkInterfaces[0].ipv4Address = "\(old).42" }
+        do {
+            let owner = try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
+            network.onDefaultSubnetChange?(.init("\(old).0/24")!, current)
+            #expect(machine.lastError != nil)
+            #expect(try machine.bundle.loadConfiguration().networkInterfaces[0].ipv4Address == "\(old).42")
+            // A live network only accepts reservations at creation, not when this machine joins it.
+            let pending = try #require(network.planProvider?().reservations.first { $0.address.description.hasSuffix(".42") })
+            #expect(current.contains(pending.address))
+            withExtendedLifetime(owner) {}
+        }
+        try await model.backendProvider?.prepareMachine?(machine)
+        let reserved = try #require(network.planProvider?().reservations.first { $0.address.description.hasSuffix(".42") })
+        #expect(current.contains(reserved.address))
+        #expect(try machine.bundle.loadConfiguration().networkInterfaces[0].ipv4Address == reserved.address.description)
     }
 
     private func changingMACAddressesKeepsTheBundleAndFirstBootNetworkTogether(model: AppModel) async throws {
@@ -158,6 +182,16 @@ import VMCore
         #expect(!network.contains(before.macAddress))
 
         let savedSeed = try Data(contentsOf: machine.bundle.seedImageURL)
+        // Even a write followed by a rollback would replace the running guest's setup disc.
+        do {
+            let owner = try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
+            let seed = machine.bundle.seedImageURL
+            let before = try seed.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            #expect(throws: PackageOwnership.Problem.inUse) { try model.setMACAddress("02:11:22:33:44:77", for: machine) }
+            let after = try seed.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+            #expect(try #require(before).isEqual(after))
+            withExtendedLifetime(owner) {}
+        }
         for invalid in ["", "02:11:22:33:44", "02:11:22:33:44:gg", "2:11:22:33:44:55", "+2:11:22:33:44:55", "00:00:00:00:00:00", "01:11:22:33:44:55", "ff:ff:ff:ff:ff:ff"] {
             #expect(throws: VMError.self) { try model.setMACAddress(invalid, for: machine) }
         }

@@ -30,7 +30,7 @@ public final class VZBackendProvider: VMBackendProvider {
         self.usbAccessories = usbAccessories
     }
 
-    public func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd) async throws -> any VMBackend {
+    public func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend {
         let configuration = machine.configuration
         guard configuration.engine == .virtualization else {
             throw VMError.unsupportedEngine(configuration.engine)
@@ -55,10 +55,12 @@ public final class VZBackendProvider: VMBackendProvider {
                 networkAttachments: attachments,
                 console: console
             ).build(diskExports: &diskExports)
+            try ownership.expectRuntimeResource(configuration.os.family == .macOS ? "aux.img" : "efi-vars.fd")
             return VZBackend(
                 vzConfiguration: vzConfiguration,
                 machineConfiguration: configuration,
                 bundleURL: machine.bundle.url,
+                ownership: ownership,
                 diskExports: diskExports,
                 attachmentProvider: { [weak self] interface in
                     try Self.attachment(for: interface, sharedNetwork: self?.networkManager.liveDefaultNetwork)

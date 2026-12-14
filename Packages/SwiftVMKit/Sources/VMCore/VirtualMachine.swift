@@ -81,6 +81,9 @@ public final class VirtualMachine: Identifiable {
     @ObservationIgnored public var hostTimeZone: @MainActor () -> String = { TimeZone.current.identifier }
 
     @ObservationIgnored private var backend: (any VMBackend)?
+    @ObservationIgnored private var savedState: PackageOwnership.SavedState?
+    @ObservationIgnored private var runtimeOwnership: PackageOwnership?
+    @ObservationIgnored private var activityOwnership: PackageOwnership?
     @ObservationIgnored private var restartsAfterStop = false
     @ObservationIgnored private var shutdownRequestExpiry: Task<Void, Never>?
     /// The guest has shut down for a restart and its start is about to begin.
@@ -116,8 +119,12 @@ public final class VirtualMachine: Identifiable {
         self.console = SerialConsole(logURL: bundle.consoleLogURL)
         self.configuration = configuration
         // Copies left by a revert that was cut short. The files they were meant to replace are intact.
-        bundle.removeRestoreLeftovers()
-        self.state = bundle.hasSavedState ? .suspended : .stopped
+        if !bundle.restoreLeftovers.isEmpty, let ownership = try? PackageOwnership(in: bundle, configuration: configuration) {
+            withExtendedLifetime(ownership) { bundle.removeRestoreLeftovers() }
+        }
+        let memory = PackageOwnership.SavedState(in: bundle)
+        self.savedState = memory
+        self.state = memory == nil ? .stopped : .suspended
         self.snapshots = bundle.loadSnapshots()
         refreshDiskUsage()
         agent.onConnect = { [weak self] hello in self?.agentDidConnect(hello) }
@@ -269,6 +276,8 @@ public final class VirtualMachine: Identifiable {
         var updated = configuration
         body(&updated)
         guard updated != configuration else { return }
+        let ownership = try claimPackage()
+        defer { withExtendedLifetime(ownership) {} }
         // A running or suspended guest still has its old attachment and MAC address. Keep address
         // discovery and forwarded ports with that card until it has shut down and can change them together.
         if state != .stopped, updated.networkInterfaces.contains(where: { interface in
@@ -803,19 +812,40 @@ public final class VirtualMachine: Identifiable {
     ///
     /// - Parameter inRecovery: Boot a stopped macOS guest into its recovery environment.
     public func start(inRecovery: Bool = false) async {
-        guard activity == nil else { return }
+        guard activity == nil, !isAboutToRestart else { return }
         await performStart(inRecovery: inRecovery)
     }
 
     /// - Parameter carryingOn: The guest goes back to what it was doing a moment ago, after a snapshot.
-    private func performStart(inRecovery: Bool = false, carryingOn: Bool = false) async {
+    private func performStart(inRecovery: Bool = false, carryingOn: Bool = false, retaining claim: PackageOwnership? = nil) async {
         guard state == .stopped || state == .suspended, isStartAllowed() else { return }
-        let restoring = state == .suspended && bundle.hasSavedState
+        let restoring = state == .suspended
+        let ownership: PackageOwnership
+        do {
+            if let claim {
+                // Recovery after a failed snapshot must not bypass a failed release check.
+                try claim.requireMatches(bundle)
+                try claim.requireConfiguration(configuration, in: bundle)
+                try claim.requireReleasedResources(for: configuration)
+                try claim.requireSavedState(savedState, in: bundle)
+                ownership = claim
+            } else {
+                ownership = try claimPackage()
+            }
+            if restoring, configuration.os.family != .macOS {
+                try ownership.requireRuntimeResource(bundle.efiVariableStoreURL.lastPathComponent)
+            }
+        } catch {
+            // Contention or a stale view says nothing about whether saved memory can be resumed.
+            report(error, title: "Couldn't start “\(name)”")
+            return
+        }
         lastError = nil
         state = restoring ? .restoring : .starting
+        runtimeOwnership = ownership
         do {
             guard let backendProvider else { throw VMError.noBackendProvider }
-            let backend = try await backendProvider.makeBackend(for: self, console: console.connect(continuing: restoring))
+            let backend = try await backendProvider.makeBackend(for: self, console: console.connect(continuing: restoring), ownership: ownership.forBackend())
             backend.eventHandler = { [weak self] event in self?.handle(event) }
             self.backend = backend
             let display = configuration.display
@@ -831,17 +861,16 @@ public final class VirtualMachine: Identifiable {
             } else if !configuration.installation.isProvisioned {
                 options.provisioning = pendingProvisioning
             }
-            if !restoring {
-                // Saved memory that this boot isn't resuming belongs to a disk that is about to change.
-                // Left behind, it would be offered for resuming later and wreck the file system.
-                bundle.removeSavedState()
-            }
+            // Construction can suspend. Never boot over unrecognized memory or resume a missing image.
+            try ownership.requireMatches(bundle)
+            try ownership.requireSavedState(savedState, in: bundle)
             try await backend.start(options: options)
             // The guest can be gone again by the time the start is reported, for instance stopped with
             // an error. Then everything has been cleaned up already.
             guard isCurrent(backend) else { return }
             if restoring {
                 bundle.removeSavedState()
+                savedState = nil
             }
             if options.provisioning != nil {
                 // The guest only reads the account on this boot; a later start must not offer it again.
@@ -862,7 +891,7 @@ public final class VirtualMachine: Identifiable {
         } catch {
             tearDownBackend()
             console.disconnect()
-            state = restoring && bundle.hasSavedState ? .suspended : .stopped
+            state = restoring ? .suspended : .stopped
             if restoring, isHostLocked() {
                 // The saved memory is fine; it just can't be read back right now.
                 lastError = VMErrorInfo(
@@ -1057,12 +1086,14 @@ public final class VirtualMachine: Identifiable {
                 try await backend.pause()
             }
             try await backend.saveState(to: bundle.savedStateURL)
+            guard let memory = PackageOwnership.SavedState(in: bundle) else { throw PackageOwnership.Problem.changedSavedState }
             try await backend.stop()
             guard isCurrent(backend) else {
                 // It stopped on its own account while being saved; what was saved is of no use.
                 bundle.removeSavedState()
                 throw VMError.invalidConfiguration("“\(name)” stopped while it was being suspended.")
             }
+            savedState = memory
             tearDownBackend()
             state = .suspended
             refreshDiskUsage()
@@ -1093,8 +1124,15 @@ public final class VirtualMachine: Identifiable {
     /// Throws away the suspended state so the next start is a cold boot.
     public func discardSavedState() {
         guard activity == nil, state == .suspended else { return }
-        bundle.removeSavedState()
-        state = .stopped
+        do {
+            let ownership = try claimPackage()
+            defer { withExtendedLifetime(ownership) {} }
+            try FileManager.default.removeItem(at: bundle.savedStateURL)
+            savedState = nil
+            state = .stopped
+        } catch {
+            report(error, title: "Couldn't discard saved state of “\(name)”")
+        }
     }
 
     // MARK: Snapshots
@@ -1107,7 +1145,7 @@ public final class VirtualMachine: Identifiable {
     @discardableResult
     public func takeSnapshot(named name: String? = nil) async throws -> VMSnapshot {
         try begin(.takingSnapshot)
-        defer { activity = nil }
+        defer { activity = nil; activityOwnership = nil }
 
         // A snapshot covers the machine's own disks. A drive the guest can write to is a file elsewhere
         // that goes on changing, and a guest brought back with its memory would write what it remembers
@@ -1135,6 +1173,8 @@ public final class VirtualMachine: Identifiable {
                 "This Mac is locked. “\(self.name)” would have to be suspended for the snapshot and couldn't be resumed until the Mac is unlocked. Unlock it first, or shut the virtual machine down."
             )
         }
+        let ownership = try claimPackage()
+        activityOwnership = ownership
         if wasActive {
             try await performSuspend()
         }
@@ -1142,6 +1182,11 @@ public final class VirtualMachine: Identifiable {
         let snapshotName = trimmed.isEmpty ? VMSnapshot.defaultName(avoiding: snapshots) : trimmed
         let result: Result<VMSnapshot, any Error>
         do {
+            if wasActive {
+                try await ownership.waitForReleasedResources(for: configuration)
+                try ownership.requireMatches(bundle)
+                try ownership.requireSavedState(savedState, in: bundle)
+            }
             let (bundle, configuration) = (bundle, configuration)
             let snapshot = try await Task.detached { try bundle.takeSnapshot(named: snapshotName, of: configuration) }.value
             snapshots.append(snapshot)
@@ -1151,7 +1196,7 @@ public final class VirtualMachine: Identifiable {
         }
         if wasActive {
             // Whether or not the snapshot worked out, the guest goes back to what it was doing.
-            await performStart(carryingOn: true)
+            await performStart(carryingOn: true, retaining: ownership)
             if wasPaused, state == .running, let backend, (try? await backend.pause()) != nil {
                 state = .paused
             }
@@ -1164,20 +1209,27 @@ public final class VirtualMachine: Identifiable {
     /// Afterwards the machine is suspended if the snapshot holds the guest's memory, otherwise shut down.
     public func revert(to snapshot: VMSnapshot) async throws {
         try begin(.reverting)
-        defer { activity = nil }
+        defer { activity = nil; activityOwnership = nil }
 
         // Get the snapshot's files ready first. If it can't be used, the guest carries on untouched.
         let bundle = bundle
+        let ownership = try claimPackage()
+        if runtimeOwnership != nil { try ownership.requireConfiguration(configuration, in: bundle) }
+        activityOwnership = ownership
         let staged = try await Task.detached { try bundle.stageRestore(of: snapshot) }.value
-        await performForceStop()
-        guard !state.isActive else {
-            bundle.removeRestoreLeftovers()
-            throw VMError.notStopped(name: name, state)
+        defer {
+            // A replacement at the same path may have a restore of its own in progress.
+            if (try? ownership.requireMatches(bundle)) != nil { bundle.removeRestoreLeftovers() }
         }
+        await performForceStop()
+        guard !state.isActive else { throw VMError.notStopped(name: name, state) }
+        try await ownership.waitForReleasedResources(for: configuration)
+        try ownership.requireMatches(bundle)
 
         // From here on the files change. However this ends, the machine is what its files say it is.
         defer {
-            state = bundle.hasSavedState ? .suspended : .stopped
+            savedState = PackageOwnership.SavedState(in: bundle)
+            state = savedState == nil ? .stopped : .suspended
             refreshDiskUsage()
         }
         let current = configuration
@@ -1203,6 +1255,8 @@ public final class VirtualMachine: Identifiable {
         }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let index = snapshots.firstIndex(where: { $0.id == snapshot.id }) else { return }
+        let ownership = try claimPackage()
+        defer { withExtendedLifetime(ownership) {} }
         var renamed = snapshots[index]
         renamed.name = trimmed
         try bundle.saveSnapshot(renamed)
@@ -1213,6 +1267,8 @@ public final class VirtualMachine: Identifiable {
         if let activity {
             throw VMError.busy(name: name, activity)
         }
+        let ownership = try claimPackage()
+        defer { withExtendedLifetime(ownership) {} }
         try bundle.removeSnapshot(snapshot.id)
         snapshots.removeAll { $0.id == snapshot.id }
     }
@@ -1222,9 +1278,11 @@ public final class VirtualMachine: Identifiable {
         try begin(activity)
         defer {
             self.activity = nil
+            activityOwnership = nil
             activityProgress = nil
         }
         guard state == .stopped else { throw VMError.notStopped(name: name, state) }
+        activityOwnership = try claimPackage()
         return try await operation()
     }
 
@@ -1235,9 +1293,30 @@ public final class VirtualMachine: Identifiable {
         try begin(activity)
         defer {
             self.activity = nil
+            activityOwnership = nil
             activityProgress = nil
         }
+        activityOwnership = try claimPackage()
         return try await operation()
+    }
+
+    /// Holds the same claim across a settings change and the other files it must keep in sync.
+    public func withPackageOwnership(_ operation: () throws -> Void) throws {
+        let previous = activityOwnership
+        activityOwnership = try claimPackage()
+        defer { activityOwnership = previous }
+        try operation()
+    }
+
+    private func claimPackage() throws -> PackageOwnership {
+        if let ownership = runtimeOwnership ?? activityOwnership {
+            try ownership.requireMatches(bundle)
+            return ownership
+        }
+        guard !isAboutToRestart else { throw PackageOwnership.Problem.inUse }
+        let ownership = try PackageOwnership(in: bundle, configuration: configuration)
+        try ownership.requireSavedState(savedState, in: bundle)
+        return ownership
     }
 
     /// Claims the machine for work on its files. Throws if it is already claimed or in the middle of
@@ -1259,30 +1338,12 @@ public final class VirtualMachine: Identifiable {
     private func handle(_ event: VMBackendEvent) {
         switch event {
         case .guestDidStop, .guestDidRestart:
-            let restart = restartsAfterStop || event.isRestart
-            finishStop()
-            if restart {
-                // Until the start has begun, the machine looks shut down. Nothing may claim it for
-                // work on its files in that gap, or the restart would be lost.
-                isAboutToRestart = true
-                Task {
-                    isAboutToRestart = false
-                    await performStart()
-                }
-            }
+            finishStop(restarting: restartsAfterStop || event.isRestart)
         case .stoppedWithError(let message):
-            // A new Windows machine that has said its setup is finished restarts itself next.
+            // QEMU can end abruptly during a requested restart or after Windows finishes setup.
             let restart = restartsAfterStop || finishesWindowsSetupAtStop
-            finishStop()
-            if restart {
-                // QEMU on Apple silicon can end abruptly while a guest shuts down. The guest was going
-                // down to start again anyway: it does, as it was asked to, or as it set out to.
-                isAboutToRestart = true
-                Task {
-                    isAboutToRestart = false
-                    await performStart()
-                }
-            } else {
+            finishStop(restarting: restart)
+            if !restart {
                 lastError = VMErrorInfo(title: "“\(name)” stopped unexpectedly", message: message)
             }
         case .networkDisconnected(let message):
@@ -1301,21 +1362,35 @@ public final class VirtualMachine: Identifiable {
         }
     }
 
-    private func finishStop() {
+    private func finishStop(restarting: Bool = false) {
         restartsAfterStop = false
         shutdownRequestExpiry?.cancel()
         shutdownRequestExpiry = nil
-        tearDownBackend()
+        // The setup disc and configuration still need this run's ownership.
         if finishesWindowsSetupAtStop {
             finishesWindowsSetupAtStop = false
             finishWindowsSetup()
         }
+        if restarting, activity != .reverting, let ownership = runtimeOwnership {
+            isAboutToRestart = true
+            Task {
+                do {
+                    try await ownership.waitForReleasedResources(for: configuration)
+                    isAboutToRestart = false
+                    await performStart(retaining: ownership)
+                } catch {
+                    isAboutToRestart = false
+                    report(error, title: "Couldn't restart “\(name)”")
+                }
+            }
+        }
+        tearDownBackend()
         state = .stopped
         refreshDiskUsage()
     }
 
     private func tearDownBackend() {
-        guard backend != nil else { return }
+        guard backend != nil else { runtimeOwnership = nil; return }
         canResizeWindowsDisplay = false
         requestedDisplaySize = nil
         wantedDisplaySize = nil
@@ -1329,6 +1404,7 @@ public final class VirtualMachine: Identifiable {
         backend?.eventHandler = nil
         backend?.invalidate()
         backend = nil
+        runtimeOwnership = nil
         console.disconnect()
         backendProvider?.backendDidStop(for: self)
     }

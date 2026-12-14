@@ -52,14 +52,24 @@ public struct VMBundle: Sendable, Hashable {
     @discardableResult
     public static func create(at url: URL, configuration: VMConfiguration) throws -> VMBundle {
         let bundle = VMBundle(url: url)
-        let fileManager = FileManager.default
-        guard !fileManager.fileExists(atPath: bundle.url.path) else {
-            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: bundle.url.path])
-        }
-        try fileManager.createDirectory(at: bundle.url, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: bundle.logsDirectory, withIntermediateDirectories: true)
-        try bundle.save(configuration)
+        _ = try bundle.create(configuration: configuration)
         return bundle
+    }
+
+    private func create(configuration: VMConfiguration) throws -> PackageOwnership {
+        let ownership = try createDirectory()
+        try FileManager.default.createDirectory(at: logsDirectory, withIntermediateDirectories: true)
+        try save(configuration)
+        return ownership
+    }
+
+    private func createDirectory() throws -> PackageOwnership {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard mkdir(url.path, 0o755) == 0 else {
+            if errno == EEXIST { throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: url.path]) }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return try PackageOwnership.claimNewBundle(self)
     }
 
     // MARK: Duplicating
@@ -126,11 +136,13 @@ public struct VMBundle: Sendable, Hashable {
                 throw Self.cloneError(missing.fileName, "the disk is missing or inaccessible.")
             }
         }
-        let copy = try VMBundle.create(at: destination, configuration: configuration)
+        let copy = VMBundle(url: destination)
+        let ownership = try copy.create(configuration: configuration)
         do {
             try Self.copy(files, into: copy.url, requiresCopyOnWrite: requiresCopyOnWrite, progress: progress, isCancelled: isCancelled)
+            try ownership.requireMatches(copy)
         } catch {
-            try? FileManager.default.removeItem(at: copy.url)
+            if (try? ownership.requireMatches(copy)) != nil { try? FileManager.default.removeItem(at: copy.url) }
             throw error
         }
         return copy
@@ -215,29 +227,42 @@ public struct VMBundle: Sendable, Hashable {
         isCancelled: @escaping @Sendable () -> Bool = { false }
     ) throws -> VMBundle {
         let copy = VMBundle(url: destination)
-        guard !FileManager.default.fileExists(atPath: copy.url.path) else {
-            throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: copy.url.path])
-        }
+        _ = try self.copy(into: copy, cloning: cloning, progress: progress, isCancelled: isCancelled)
+        return copy
+    }
+
+    /// The caller of a cross-volume move keeps the copy locked until its new location is published.
+    func copy(
+        into copy: VMBundle, cloning: Bool = true, progress: (@Sendable (Double) -> Void)?, isCancelled: @escaping @Sendable () -> Bool
+    ) throws -> PackageOwnership {
+        let ownership = try copy.createDirectory()
         let tracker = CopyTracker(total: totalAllocatedSize, progress: progress, isCancelled: isCancelled)
-        var flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_DATA_SPARSE
+        var flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_DATA_SPARSE | COPYFILE_NOFOLLOW_SRC | COPYFILE_EXCL
         if cloning {
             flags |= COPYFILE_CLONE
         }
-        if let code = Self.copyItem(at: url, to: copy.url, flags: flags, tracker: tracker) {
-            try? FileManager.default.removeItem(at: copy.url)
-            if code == ECANCELED {
-                throw CancellationError()
-            }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
         do {
+            // Preserve the folder's permissions before copying any guest data into it.
+            guard copyfile(url.path, copy.url.path, nil, copyfile_flags_t(COPYFILE_METADATA)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            // A case-sensitive disk can hold other spellings as separate files. COPYFILE_EXCL
+            // refuses the move if any two names would collide on the destination disk.
+            let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
+            for name in names where name != "package.lock" {
+                if let code = Self.copyItem(at: url.appending(path: name), to: copy.url.appending(path: name), flags: flags, tracker: tracker) {
+                    if code == ECANCELED { throw CancellationError() }
+                    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                }
+            }
+            try ownership.requireMatches(copy)
             try copy.flushToDisk()
         } catch {
-            try? FileManager.default.removeItem(at: copy.url)
+            if (try? ownership.requireMatches(copy)) != nil { try? FileManager.default.removeItem(at: copy.url) }
             throw error
         }
         progress?(1)
-        return copy
+        return ownership
     }
 
     /// Copies the file or folder at `source` to `destination` with `copyfile`, which tells `tracker` how

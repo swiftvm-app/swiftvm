@@ -208,6 +208,17 @@ public final class NetworkManager {
         return IPv4Address(rawValue: new.network.rawValue | (hostPart & ~new.mask.rawValue))
     }
 
+    /// A package that was busy when the network moved can still have an address on an old SwiftVM
+    /// subnet after a relaunch. Only remap addresses that SwiftVM could have assigned itself.
+    public func reservation(for address: IPv4Address, movingFrom previous: IPv4Subnet? = nil) -> IPv4Address {
+        guard !defaultSubnet.contains(address) else { return address }
+        if let previous, previous.contains(address) {
+            return Self.remap(address, from: previous, to: defaultSubnet)
+        }
+        guard let source = SubnetPicker.candidates.first(where: { $0.contains(address) }) else { return address }
+        return Self.remap(address, from: source, to: defaultSubnet)
+    }
+
     // MARK: vmnet
 
     private static func makeSharedNetwork(subnet: IPv4Subnet, plan: NetworkPlan) throws -> VmnetNetwork {

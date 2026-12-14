@@ -95,6 +95,7 @@ A machine's package holds everything about it:
 | File | What it holds |
 | --- | --- |
 | `config.json` | The machine's settings |
+| `package.lock` | Keeps two copies of SwiftVM from using the machine at once. Leave it in place, even after a crash |
 | `disk.img`, `disk.asif`, or `disk.swiftvmdisk` | Its disk |
 | `snapshots/` | Its [snapshots](../features/snapshots.md) |
 | `state.vzvmsave` | Saved memory, while the machine is suspended |
@@ -103,3 +104,13 @@ A machine's package holds everything about it:
 To back up a machine, shut it down and copy its package. To move one, use
 **Move…** in its settings. Open a package from the Finder, or drop it on the
 **New Virtual Machine** window, to add it to SwiftVM.
+
+A machine can appear in two libraries. If SwiftVM says it's in use, shut it
+down in the copy that started it and wait for the engine to finish stopping.
+If the other copy changed its settings or saved new memory, quit and reopen
+this copy to see the current state. SwiftVM won't discard saved memory to
+start it. If SwiftVM couldn't update the machine's reserved network address
+while it was in use, it tries again when you start the machine here.
+
+The lock releases automatically when the last process using the machine exits.
+The file stays. Deleting it could let two copies write to the same disk.

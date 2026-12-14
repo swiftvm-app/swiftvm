@@ -17,6 +17,8 @@ private final class DriveBackend: VMBackend {
     var startError: (any Error)?
     /// Runs while the guest's memory is being saved, for things that happen in the middle of a suspend.
     var whileSaving: (() -> Void)?
+    /// Allows a file to become unwritable only after revert has passed its preflight and staging.
+    var whileStopping: (() throws -> Void)?
     var capturesSystemKeys: Bool?
 
     func start(options: VMStartOptions) async throws {
@@ -24,7 +26,10 @@ private final class DriveBackend: VMBackend {
         if let startError { throw startError }
     }
     func requestStop() throws {}
-    func stop() async throws { stopCount += 1 }
+    func stop() async throws {
+        stopCount += 1
+        try whileStopping?()
+    }
     func pause() async throws {}
     func resume() async throws {}
     func saveState(to url: URL) async throws {
@@ -59,7 +64,7 @@ private final class DriveBackend: VMBackend {
 private final class DriveProvider: VMBackendProvider {
     let backend = DriveBackend()
 
-    func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd) async throws -> any VMBackend { backend }
+    func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend { backend }
     func backendDidStop(for machine: VirtualMachine) {}
 }
 
@@ -80,6 +85,7 @@ private struct Scratch {
         let bundle = try VMBundle.create(at: directory.appending(path: "\(UUID().uuidString).swiftvm"), configuration: configuration)
         try Data("first".utf8).write(to: bundle.diskURL(for: disk))
         try Data("nvram".utf8).write(to: bundle.efiVariableStoreURL)
+        if family == .macOS { try Data("aux".utf8).write(to: bundle.auxiliaryStorageURL) }
         let machine = try VirtualMachine(bundle: bundle)
         machine.backendProvider = provider
         machine.isHostLocked = { false }
@@ -305,41 +311,163 @@ private struct Scratch {
         #expect(machine.activity == nil)
     }
 
-    @Test func aRevertThatFailsHalfwayNeverLeavesMemoryForTheWrongDisk() async throws {
+    @Test func unreadableConfigurationIsRefusedBeforeRevertingFiles() async throws {
         defer { scratch.cleanUp() }
         let machine = try scratch.makeMachine()
         await machine.start()
         let snapshot = try await machine.takeSnapshot()
         try scratch.writeDisk("second", of: machine)
 
-        // The files go back, but the configuration that belongs with the saved memory can't be written.
+        // An unreadable configuration is not evidence that the current files may be replaced.
         let configurationURL = machine.bundle.configurationURL
         try FileManager.default.removeItem(at: configurationURL)
         try FileManager.default.createDirectory(at: configurationURL.appending(path: "in the way"), withIntermediateDirectories: true)
 
         await #expect(throws: (any Error).self) { try await machine.revert(to: snapshot) }
-        // The machine says what its files say: shut down, on the snapshot's disk, with nothing to resume.
+        #expect(machine.state == .running)
+        #expect(!machine.bundle.hasSavedState)
+        #expect(try scratch.diskContents(of: machine) == "second")
+        #expect(machine.activity == nil)
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: machine.bundle.url.path).filter { $0.hasPrefix(".reverting-") }
+        #expect(leftovers.isEmpty)
+        await machine.forceStop()
+    }
+
+    @Test func revertCleanupLeavesAReplacementPackageAlone() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        let snapshot = try await machine.takeSnapshot()
+        await machine.start()
+        let package = machine.bundle.url
+        let otherRestore = package.appending(path: ".reverting-disk.img")
+        let original = scratch.directory.appending(path: "original.swiftvm")
+        scratch.provider.backend.whileStopping = {
+            try FileManager.default.moveItem(at: package, to: original)
+            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+            try Data("other restore".utf8).write(to: otherRestore)
+        }
+        await #expect(throws: PackageOwnership.Problem.unsafePackage) { try await machine.revert(to: snapshot) }
+        #expect(try String(contentsOf: otherRestore, encoding: .utf8) == "other restore")
+    }
+
+    @Test func aConfigurationSaveFailureAfterRevertDropsIncompatibleMemory() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        let snapshot = try await machine.takeSnapshot()
+        try #require(snapshot.includesMemory)
+        await machine.forceStop()
+        try machine.updateConfiguration { $0.cpuCount = 4 }
+        await machine.start()
+        try scratch.writeDisk("second", of: machine)
+        let stops = scratch.provider.backend.stopCount
+        let configurationURL = machine.bundle.configurationURL
+        let obstruction = configurationURL.appending(path: "in the way")
+        scratch.provider.backend.whileStopping = {
+            try FileManager.default.removeItem(at: configurationURL)
+            try FileManager.default.createDirectory(at: obstruction, withIntermediateDirectories: true)
+        }
+
+        await #expect(throws: (any Error).self) { try await machine.revert(to: snapshot) }
+        #expect(scratch.provider.backend.stopCount == stops + 1)
+        #expect(try scratch.diskContents(of: machine) == "first")
+        #expect(machine.configuration.cpuCount == 4)
+        #expect(snapshot.configuration.cpuCount == 2)
+        #expect(FileManager.default.fileExists(atPath: obstruction.path))
         #expect(machine.state == .stopped)
         #expect(!machine.bundle.hasSavedState)
-        #expect(try scratch.diskContents(of: machine) == "first")
         #expect(machine.activity == nil)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: machine.bundle.url.path).filter { $0.hasPrefix(".reverting-") }
         #expect(leftovers.isEmpty)
     }
 
-    @Test func aBootThrowsAwayMemoryItIsNotResuming() async throws {
+    @Test func anotherControllersSuspensionCannotBeMistakenForAColdBoot() async throws {
         defer { scratch.cleanUp() }
         let machine = try scratch.makeMachine()
-        // Saved memory that the machine doesn't know of, as a revert that was cut short could leave it.
-        try Data("stale".utf8).write(to: machine.bundle.savedStateURL)
-        #expect(machine.state == .stopped)
+        let other = try VirtualMachine(bundle: machine.bundle)
+        other.backendProvider = scratch.provider
+        await machine.start()
+        await machine.suspend()
+        try #require(machine.state == .suspended && other.state == .stopped)
+
+        // The configuration hasn't changed. The disk still belongs to the saved memory.
+        await #expect(throws: PackageOwnership.Problem.self) {
+            try await other.whileStopped(.resizingDisk) { Issue.record("Resized a suspended disk") }
+        }
+        #expect(throws: PackageOwnership.Problem.self) { try other.updateConfiguration { $0.cpuCount += 1 } }
+        await other.start()
+        #expect(other.lastError != nil)
+        #expect(scratch.provider.backend.starts.count == 1)
+        #expect(try String(contentsOf: machine.bundle.savedStateURL, encoding: .utf8) == "memory")
+        #expect(try scratch.diskContents(of: machine) == "first")
 
         await machine.start()
-        #expect(scratch.provider.backend.starts.last?.savedState == nil)
-        #expect(!machine.bundle.hasSavedState)
-        // Had it stayed, the next launch would have offered to resume it over a disk that has moved on.
+        #expect(scratch.provider.backend.starts.last?.savedState == machine.bundle.savedStateURL)
         await machine.forceStop()
-        #expect(try VirtualMachine(bundle: machine.bundle).state == .stopped)
+    }
+
+    @Test func aSuspendedGuestCannotRestoreWithNewFirmware() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        try FileManager.default.removeItem(at: machine.bundle.efiVariableStoreURL)
+        await machine.start()
+        #expect(machine.lastError != nil)
+        #expect(scratch.provider.backend.starts.count == 1)
+        #expect(machine.state == .suspended)
+        #expect(machine.bundle.hasSavedState)
+    }
+
+    @Test func lockedSettingsAndMemoryCannotBeReplaced() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        let settings = open(machine.bundle.configurationURL.path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        try #require(settings >= 0)
+        #expect(throws: PackageOwnership.Problem.resourcesInUse) { try machine.updateConfiguration { $0.cpuCount += 1 } }
+        close(settings)
+        let memory = open(machine.bundle.savedStateURL.path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        try #require(memory >= 0)
+        defer { close(memory) }
+        machine.discardSavedState()
+        #expect(machine.lastError != nil)
+        #expect(machine.bundle.hasSavedState)
+        #expect(machine.state == .suspended)
+    }
+
+    @Test func aStaleControllerCannotDiscardTheNextSuspension() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        let other = try VirtualMachine(bundle: machine.bundle)
+        try #require(other.state == .suspended)
+
+        await machine.start()
+        await machine.suspend()
+        try #require(machine.state == .suspended)
+        other.discardSavedState()
+        #expect(other.lastError != nil)
+        #expect(other.state == .suspended)
+        #expect(try String(contentsOf: machine.bundle.savedStateURL, encoding: .utf8) == "memory")
+        await machine.start()
+        #expect(machine.state == .running)
+        await machine.forceStop()
+    }
+
+    @Test func aStaleResumeCannotBootAfterAnotherControllerDiscardsMemory() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        let other = try VirtualMachine(bundle: machine.bundle)
+        other.backendProvider = scratch.provider
+        machine.discardSavedState()
+        await other.start()
+        #expect(other.lastError != nil)
+        #expect(scratch.provider.backend.starts.count == 1)
     }
 
     @Test func copiesOfAnUnfinishedRevertAreClearedWhenTheMachineIsOpened() throws {
@@ -642,7 +770,7 @@ private struct Scratch {
         let copyConfiguration = configuration.duplicated(name: "Mac copy", sshAlias: "mac-copy")
         let copy = try original.duplicate(to: directory.appending(path: "Mac copy.swiftvm"), configuration: copyConfiguration)
         let names = try FileManager.default.contentsOfDirectory(atPath: copy.url.path).sorted()
-        #expect(names == ["aux.img", "config.json", "disk.img", "hardware-model.bin", "logs"])
+        #expect(names == ["aux.img", "config.json", "disk.img", "hardware-model.bin", "logs", "package.lock"])
         #expect(try String(contentsOf: copy.diskURL(for: disk), encoding: .utf8) == "disk.img")
         #expect(try FileManager.default.contentsOfDirectory(atPath: copy.logsDirectory.path).isEmpty)
         #expect(try copy.loadConfiguration().name == "Mac copy")

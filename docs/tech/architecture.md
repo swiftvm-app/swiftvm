@@ -48,6 +48,7 @@ A `.swiftvm` package contains the machine's files:
 | File | Contents |
 | --- | --- |
 | `config.json` | Machine configuration |
+| `package.lock` | Exclusive access to this machine, including across libraries |
 | `disk.img`, `disk.asif`, or `disk.swiftvmdisk` | Raw, ASIF, or compressed disk |
 | `efi-vars.fd` | Linux and Windows firmware variables |
 | `tpm-state.bin` | Windows TPM state, from swtpm |
@@ -66,12 +67,36 @@ See [Storage](../user-guide/settings.md#storage) for choosing folders and
 
 ## Starting a machine
 
-1. The app loads the configuration and selects the backend.
+1. The app claims the package and checks the configuration, saved state and
+   file locks before constructing the backend.
 2. The machine joins SwiftVM's shared network, creating it if needed.
 3. The backend boots the guest or restores its saved state.
 4. SwiftVM connects to the guest tools, which report the guest's system,
    capabilities, and addresses.
 5. The app synchronizes the clock and applies guest integrations.
+
+## Package ownership
+
+`PackageOwnership` locks `package.lock` without waiting. Existing packages get
+this file on first use. Each clone has its own. The backend holds the lock
+through teardown. QEMU and `swtpm` inherit copies of the descriptor, so neither
+a crash nor a stale process ID lets another copy of SwiftVM take over a live
+machine.
+
+Editing settings, discarding memory, working with snapshots, cloning, moving
+and deleting also require ownership. A fresh claim checks the saved settings
+and file locks. A machine that another copy has suspended can't be started as
+if it were shut down.
+
+Restarts, snapshots and reverts keep the lock while the backend shuts down.
+The engine can still hold a disk, firmware or TPM file after it reports a
+stop. SwiftVM checks these files, settings and saved memory with
+`O_EXLOCK | O_NONBLOCK`: a busy file never opens, so closing the probe can't
+release this process's own record locks.
+
+SwiftVM checks the identity and modification time of saved memory before it
+resumes or discards it. EFI and TPM files may be absent before first use,
+but a resume needs the firmware and TPM state the guest was using.
 
 ## The control socket
 
@@ -91,9 +116,9 @@ accepts the request.
 
 The bundled command-line tool locates its app from its executable path.
 `SWIFTVM_HOME` can select a different data folder; see
-[Building](building.md#the-development-copy). The lock protects the library,
-not a machine opened from two different libraries. An older copy that doesn't
-check the lock can still take over if started second.
+[Building](building.md#the-development-copy). `library.lock` protects the data
+folder and `package.lock` protects each machine. An older copy that doesn't
+check these locks can still take over if started second.
 
 ## The guest channel
 
