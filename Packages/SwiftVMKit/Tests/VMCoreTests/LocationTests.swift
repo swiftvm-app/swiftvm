@@ -386,6 +386,26 @@ private func exists(_ url: URL) -> Bool {
         #expect(copy.totalAllocatedSize < 64 << 20)
     }
 
+    @Test func aCopyCannotSilentlyDropAFileWhoseCaseDiffersFromTheLock() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (bundle, _) = try makeBundle()
+        // A case-sensitive source can have a separate file by this name. On other volumes leave
+        // only that spelling in the listing so the destination still has to resolve the collision.
+        let variant = bundle.url.appending(path: "Package.lock")
+        if exists(variant) { try FileManager.default.removeItem(at: variant) }
+        let data = Data("not the lock".utf8)
+        try data.write(to: variant)
+        let destination = directory.appending(path: "Copy.swiftvm")
+        do {
+            let copy = try bundle.copy(to: destination, cloning: false)
+            #expect(try Data(contentsOf: copy.url.appending(path: "Package.lock")) == data)
+            #expect(try Data(contentsOf: copy.url.appending(path: "package.lock")).isEmpty)
+        } catch POSIXError.EEXIST {
+            #expect(!exists(destination))
+        }
+        #expect(try Data(contentsOf: variant) == data)
+    }
+
     @Test func aCopyThatIsCalledOffLeavesNothingBehind() throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (bundle, _) = try makeBundle()

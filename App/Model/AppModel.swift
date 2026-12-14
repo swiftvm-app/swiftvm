@@ -86,8 +86,6 @@ final class AppModel {
     /// The address each machine was last known to hold for certain: its agent said so, or it answered
     /// there. It outlives a stop, so that a machine that comes back is first looked for where it was.
     @ObservationIgnored private var lastSeenAddresses: [UUID: String] = [:]
-    /// A machine owned by another library keeps its old reservation until we can change its settings.
-    @ObservationIgnored private var pendingSubnets: [UUID: (from: IPv4Subnet, to: IPv4Subnet)] = [:]
     /// What the address monitor is waiting on between two rounds. Resuming it starts the next round early.
     @ObservationIgnored private var addressMonitorPause: CheckedContinuation<Void, Never>?
     /// Someone asked for another round while one was under way.
@@ -143,8 +141,8 @@ final class AppModel {
         do {
             let networkManager = try NetworkManager(rootDirectory: library.rootDirectory)
             networkManager.planProvider = { [weak self] in self?.networkPlan() ?? NetworkPlan() }
-            networkManager.onDefaultSubnetChange = { [weak self] previous, current in
-                self?.remapReservedAddresses(from: previous, to: current)
+            networkManager.onDefaultSubnetChange = { [weak self] previous, _ in
+                self?.remapReservedAddresses(from: previous)
             }
             let graphics = windowsGraphics
             let qemu = QEMUBackendProvider(
@@ -156,7 +154,7 @@ final class AppModel {
                 .qemu: qemu,
             ])
             router.prepareMachine = { [weak self] machine in
-                try self?.applyPendingSubnet(to: machine)
+                try self?.updateReservation(of: machine)
                 let configuration = machine.configuration
                 guard configuration.os.family == .linux, configuration.installation.attachesSeedImage,
                       let address = configuration.networkInterfaces.first?.macAddress else { return }
@@ -426,11 +424,10 @@ final class AppModel {
     }
 
     /// Moves every machine's reserved address along when the default network changes subnet.
-    private func remapReservedAddresses(from previous: IPv4Subnet, to current: IPv4Subnet) {
+    private func remapReservedAddresses(from previous: IPv4Subnet) {
         for machine in library.machines {
-            pendingSubnets[machine.id] = (pendingSubnets[machine.id]?.from ?? previous, current)
             do {
-                try applyPendingSubnet(to: machine)
+                try updateReservation(of: machine, movingFrom: previous)
             } catch {
                 machine.lastError = VMErrorInfo(title: "Couldn't update the address of “\(machine.name)”", message: error.localizedDescription)
             }
@@ -438,21 +435,19 @@ final class AppModel {
         syncSSHConfiguration()
     }
 
-    private func applyPendingSubnet(to machine: VirtualMachine) throws {
-        guard pendingSubnets[machine.id] != nil else { return }
-        let interfaces = reservedInterfaces(of: machine)
+    private func updateReservation(of machine: VirtualMachine, movingFrom previous: IPv4Subnet? = nil) throws {
+        let interfaces = reservedInterfaces(of: machine, movingFrom: previous)
         try machine.updateConfiguration { $0.networkInterfaces = interfaces }
-        pendingSubnets[machine.id] = nil
     }
 
     /// The network takes all its reservations when it starts, including those not yet saved to disk.
-    private func reservedInterfaces(of machine: VirtualMachine) -> [NetworkInterfaceConfiguration] {
+    private func reservedInterfaces(of machine: VirtualMachine, movingFrom previous: IPv4Subnet? = nil) -> [NetworkInterfaceConfiguration] {
         var interfaces = machine.configuration.networkInterfaces
-        guard let move = pendingSubnets[machine.id] else { return interfaces }
+        guard let networkManager else { return interfaces }
         for index in interfaces.indices {
             guard interfaces[index].usesSharedNetwork, let address = interfaces[index].ipv4Address.flatMap(IPv4Address.init),
-                  move.from.contains(address) else { continue }
-            interfaces[index].ipv4Address = NetworkManager.remap(address, from: move.from, to: move.to).description
+                  !networkManager.defaultSubnet.contains(address) else { continue }
+            interfaces[index].ipv4Address = networkManager.reservation(for: address, movingFrom: previous).description
         }
         return interfaces
     }

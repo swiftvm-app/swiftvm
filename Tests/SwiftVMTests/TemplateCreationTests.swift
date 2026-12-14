@@ -128,12 +128,18 @@ import VMCore
 
         let network = try #require(model.networkManager)
         let current = network.defaultSubnet
-        try machine.updateConfiguration { $0.networkInterfaces[0].ipv4Address = "10.23.0.42" }
+        let old = current.description == "192.168.230.0/24" ? "192.168.231" : "192.168.230"
+        try machine.updateConfiguration { $0.networkInterfaces[0].ipv4Address = "\(old).42" }
+        // On relaunch there is no subnet-change callback to tell us which move the package missed.
+        let reloaded = try VirtualMachine(bundle: machine.bundle)
+        try await model.backendProvider?.prepareMachine?(reloaded)
+        #expect(current.contains(try #require(reloaded.configuration.networkInterfaces[0].ipv4Address.flatMap { .init($0) })))
+        try reloaded.updateConfiguration { $0.networkInterfaces[0].ipv4Address = "\(old).42" }
         do {
             let owner = try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
-            network.onDefaultSubnetChange?(.init("10.23.0.0/24")!, current)
+            network.onDefaultSubnetChange?(.init("\(old).0/24")!, current)
             #expect(machine.lastError != nil)
-            #expect(try machine.bundle.loadConfiguration().networkInterfaces[0].ipv4Address == "10.23.0.42")
+            #expect(try machine.bundle.loadConfiguration().networkInterfaces[0].ipv4Address == "\(old).42")
             // A live network only accepts reservations at creation, not when this machine joins it.
             let pending = try #require(network.planProvider?().reservations.first { $0.address.description.hasSuffix(".42") })
             #expect(current.contains(pending.address))

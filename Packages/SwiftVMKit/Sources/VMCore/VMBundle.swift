@@ -237,7 +237,7 @@ public struct VMBundle: Sendable, Hashable {
     ) throws -> PackageOwnership {
         let ownership = try copy.createDirectory()
         let tracker = CopyTracker(total: totalAllocatedSize, progress: progress, isCancelled: isCancelled)
-        var flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_DATA_SPARSE | COPYFILE_NOFOLLOW_SRC
+        var flags = COPYFILE_ALL | COPYFILE_RECURSIVE | COPYFILE_DATA_SPARSE | COPYFILE_NOFOLLOW_SRC | COPYFILE_EXCL
         if cloning {
             flags |= COPYFILE_CLONE
         }
@@ -246,9 +246,10 @@ public struct VMBundle: Sendable, Hashable {
             guard copyfile(url.path, copy.url.path, nil, copyfile_flags_t(COPYFILE_METADATA)) == 0 else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            // Copy into the claimed directory without ever copying over its locked inode.
+            // A case-sensitive disk can hold other spellings as separate files. COPYFILE_EXCL
+            // refuses the move if any two names would collide on the destination disk.
             let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
-            for name in names where name.caseInsensitiveCompare("package.lock") != .orderedSame {
+            for name in names where name != "package.lock" {
                 if let code = Self.copyItem(at: url.appending(path: name), to: copy.url.appending(path: name), flags: flags, tracker: tracker) {
                     if code == ECANCELED { throw CancellationError() }
                     throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
