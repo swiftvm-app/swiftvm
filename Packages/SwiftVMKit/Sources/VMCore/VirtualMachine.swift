@@ -33,6 +33,9 @@ public final class VirtualMachine: Identifiable {
     /// The USB devices of this Mac that the guest has been handed. They are the guest's while it runs: a
     /// machine that stops gives them back, and none is written down.
     public private(set) var usbDevices: [USBDevice] = []
+    /// What the machine takes of this Mac's processor and memory, as of the last ``sampleUsage()``.
+    /// `nil` while it isn't running, and until it has been read twice.
+    public private(set) var usage: ResourceUsage?
     /// How many times the guest has come up since the app was launched, booted or resumed. It tells one
     /// run of the guest from the next, which the state alone doesn't: a restart can be over between two looks.
     @ObservationIgnored public private(set) var startCount = 0
@@ -104,6 +107,9 @@ public final class VirtualMachine: Identifiable {
     /// run, and no more.
     private static let maximumSetupFailureRecordChanges = 16
     @ObservationIgnored private var isLookingAfterGuest = false
+    /// The counters of the backend's process at the last ``sampleUsage()``, which the next is told from.
+    @ObservationIgnored private var lastUsageCounters: ProcessCounters?
+    @ObservationIgnored private var isSamplingUsage = false
     @ObservationIgnored private var shouldLookAfterGuestAgain = false
 
     public init(bundle: VMBundle, configuration: VMConfiguration) {
@@ -748,6 +754,37 @@ public final class VirtualMachine: Identifiable {
 
     @ObservationIgnored private var knownWheelDirection: (run: Int, turns: Bool)?
 
+    /// Reads what the machine takes of this Mac now, into ``usage``. Called at regular intervals: the
+    /// processor's share is that of the time since the last call.
+    public func sampleUsage() async {
+        guard state.isActive, let backend else {
+            clearUsage()
+            return
+        }
+        guard !isSamplingUsage else { return }
+        isSamplingUsage = true
+        defer { isSamplingUsage = false }
+        guard let pid = await backend.hostProcessID(), isCurrent(backend),
+              let counters = ProcessCounters.read(pid: pid)
+        else {
+            if isCurrent(backend) { clearUsage() }
+            return
+        }
+        let earlier = lastUsageCounters
+        lastUsageCounters = counters
+        let reading = earlier.flatMap { ResourceUsage(from: $0, to: counters) }
+        if reading != usage {
+            usage = reading
+        }
+    }
+
+    private func clearUsage() {
+        lastUsageCounters = nil
+        if usage != nil {
+            usage = nil
+        }
+    }
+
     public func refreshDiskUsage() {
         allocatedDiskSize = bundle.allocatedSize(of: configuration.disks.filter { !$0.readOnly })
     }
@@ -886,6 +923,54 @@ public final class VirtualMachine: Identifiable {
         }
         await forceStop()
         return .forced
+    }
+
+    /// Sends at most one request and observes for `timeout`, without arming the ordinary shutdown's
+    /// retry/expiry task or changing its UI state. Another invocation is an explicit new request.
+    public func shutDownOnce(using mechanism: ShutdownMechanism, timeout: Duration = .seconds(30)) async -> SingleShutdownResult {
+        guard state != .stopped else { return SingleShutdownResult(delivery: .alreadyStopped, state: state) }
+        guard activity == nil else { return SingleShutdownResult(delivery: .busy, state: state) }
+        guard state == .running, let backend else { return SingleShutdownResult(delivery: .unsupported, state: state) }
+        guard timeout > .zero, !Task.isCancelled else { return SingleShutdownResult(delivery: .unknown, state: state) }
+        let deadline = ContinuousClock.now + timeout
+        let delivery: SingleShutdownResult.Delivery
+        var requestError: String?
+        switch mechanism {
+        case .agent:
+            guard configuration.automation.isAllowed else {
+                return SingleShutdownResult(delivery: .unsupported, state: state, requestError: GuestJobError.notAllowed(name: name).localizedDescription)
+            }
+            guard agent.isConnected else { return SingleShutdownResult(delivery: .unsupported, state: state) }
+            // An agent may still be running its shutdown utility when an ordinary request would expire.
+            if let answer = await agent.shutDownResult(timeout: deadline - .now) {
+                delivery = answer.ok ? .accepted : .rejected
+                requestError = answer.error.map { ShownText.line($0, limit: 500) }
+            } else {
+                delivery = .unknown
+            }
+        case .powerButton:
+            guard backend.canRequestStop else { return SingleShutdownResult(delivery: .unsupported, state: state) }
+            // Some backends enqueue the button press and return before its delivery is known.
+            // Even a throw cannot establish that a backend sent nothing.
+            do {
+                try backend.requestStop()
+            } catch {
+                requestError = error.localizedDescription
+            }
+            delivery = .unknown
+        }
+        if delivery != .rejected, state != .stopped, !Task.isCancelled, ContinuousClock.now < deadline {
+            // A wait can last a day. Wake only on a state change, cancellation or the deadline.
+            let states = Observations { self.state }
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { for await state in states where state == .stopped { return } }
+                group.addTask { try? await Task.sleep(until: deadline) }
+                await group.next()
+                group.cancelAll()
+            }
+        }
+        return SingleShutdownResult(delivery: delivery, state: state,
+                                    timedOut: state != .stopped && ContinuousClock.now >= deadline, requestError: requestError)
     }
 
     private func expireShutdownRequest(after timeout: Duration) {
@@ -1280,6 +1365,7 @@ public final class VirtualMachine: Identifiable {
         hasAgentMountedSharedFolders = false
         // A machine that is gone holds no device: this Mac has them back.
         usbDevices = []
+        clearUsage()
         backend?.eventHandler = nil
         backend?.invalidate()
         backend = nil

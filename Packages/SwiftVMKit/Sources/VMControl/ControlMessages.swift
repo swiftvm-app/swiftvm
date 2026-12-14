@@ -8,6 +8,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         case start
         /// Ask the guest to shut down and wait until it has.
         case stop
+        /// One selected graceful request, without fallback or repetition. Older apps must reject it.
+        case shutdownOnce = "shutdown-once"
         case forceStop = "force-stop"
         case suspend
         case pause
@@ -16,6 +18,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         /// Show the machine's window.
         case open
         case create
+        /// Creation with an explicit SSH identity. Older apps must reject instead of selecting their
+        /// usual identity after ignoring the new parameters.
+        case createWithSSHIdentity = "create-with-ssh-identity"
         case delete
         /// Quit the app. Refused while a machine is running, and while one is being created unless
         /// ``ControlRequest/cancelsCreations`` is set.
@@ -36,6 +41,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         case compression
         /// Make a copy of a machine that is shut down.
         case clone
+        /// Require native copy-on-write cloning. A distinct command makes older apps refuse instead
+        /// of ignoring a new request field and falling back to a full copy.
+        case cloneCopyOnWrite = "clone-cow"
         /// Move a machine that is shut down into the folder ``ControlRequest/location``, which may be on
         /// another disk.
         case move
@@ -170,6 +178,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         public var acceleratesGraphics: Bool?
         /// Whether this Mac's SSH key lets into the account. `nil` is yes.
         public var installsSSHKey: Bool?
+        /// Existing unencrypted private key with an adjacent matching .pub file; absolute host path.
+        public var sshIdentityPath: String?
+        /// Use a dedicated identity in this SwiftVM data folder, instead of selecting a personal key.
+        public var usesManagedSSHKey: Bool?
         /// Name or UUID of the template to make the machine from, instead of installing a system. It
         /// brings its system, its account and whatever was set up in it, so of the above only the name,
         /// the processors, the memory, the disk size and the folder are for such a machine.
@@ -186,7 +198,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
             diskGigabytes: Int? = nil, user: String? = nil, password: String? = nil, restoreImagePath: String? = nil,
             installerPath: String? = nil,
             scripts: [String]? = nil, location: String? = nil, rosetta: Bool? = nil, nestedVirtualization: Bool? = nil,
-            compressed: Bool? = nil, acceleratesGraphics: Bool? = nil, installsSSHKey: Bool? = nil, template: String? = nil, start: Bool = true
+            compressed: Bool? = nil, acceleratesGraphics: Bool? = nil, installsSSHKey: Bool? = nil,
+            sshIdentityPath: String? = nil, usesManagedSSHKey: Bool? = nil, template: String? = nil, start: Bool = true
         ) {
             self.distribution = distribution
             self.name = name
@@ -204,8 +217,30 @@ public struct ControlRequest: Codable, Sendable, Equatable {
             self.compressed = compressed
             self.acceleratesGraphics = acceleratesGraphics
             self.installsSSHKey = installsSSHKey
+            self.sshIdentityPath = sshIdentityPath
+            self.usesManagedSSHKey = usesManagedSSHKey
             self.template = template
             self.start = start
+        }
+
+        public var hasExplicitSSHIdentity: Bool { sshIdentityPath != nil || usesManagedSSHKey == true }
+
+        /// Shared argument rules, applied before the CLI dispatches and before the app provisions.
+        public var sshIdentityProblem: String? {
+            guard hasExplicitSSHIdentity else { return nil }
+            if sshIdentityPath != nil, usesManagedSSHKey == true { return "Use --ssh-identity or --managed-ssh-key, not both." }
+            if installsSSHKey == false { return "An explicit SSH identity cannot be combined with --no-ssh-key." }
+            if template != nil { return "An SSH identity is for a new account, not a machine made from a template." }
+            if let path = sshIdentityPath {
+                guard path.hasPrefix("/"), !path.hasSuffix("/") else {
+                    return "The SSH identity needs an absolute path to a private key file."
+                }
+                let unsafe = CharacterSet.controlCharacters.union(.newlines).union(CharacterSet(charactersIn: "\"'\\%$#"))
+                if path.rangeOfCharacter(from: unsafe) != nil {
+                    return "SSH identity paths cannot contain control characters, quotes, backslashes, #, $, or %."
+                }
+            }
+            return nil
         }
     }
 
@@ -245,8 +280,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var job: GuestJob?
     /// For `control`: what to do on the machine's desktop.
     public var control: ControlCall?
-    /// For `wait`: how many seconds to wait at most.
+    /// For `wait` and `shutdown-once`: how many seconds to wait at most.
     public var timeout: Double?
+    /// For `shutdown-once`: `agent` or `power-button`, with no fallback to another mechanism.
+    public var shutdownMechanism: String?
     /// For `move`: absolute path of the folder the machine is to be kept in.
     public var location: String?
 
@@ -261,7 +298,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         forward: ForwardParameters? = nil, cancelsCreations: Bool? = nil, port: UInt32? = nil, usesDisc: Bool? = nil,
         password: String? = nil, isOn: Bool? = nil, usbDevice: String? = nil, system: String? = nil, job: GuestJob? = nil,
         control: ControlCall? = nil, timeout: Double? = nil, location: String? = nil, template: String? = nil,
-        networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil
+        networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
+        shutdownMechanism: String? = nil
     ) {
         self.command = command
         self.machine = machine
@@ -287,12 +325,19 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         self.networkMode = networkMode
         self.bridgedInterfaceIdentifier = bridgedInterfaceIdentifier
         self.macAddress = macAddress
+        self.shutdownMechanism = shutdownMechanism
     }
 }
 
 extension ControlRequest {
-    /// The longest `wait` waits: a day.
+    /// The longest `wait` or `shutdown-once` waits: a day.
     public static let longestWait: Double = 86_400
+    public static let defaultShutdownTimeout: Double = 30
+
+    /// Never submit a shutdown when the requested observation would round down to no time at all.
+    public static func isValidShutdownTimeout(_ seconds: Double) -> Bool {
+        seconds.isFinite && seconds > 0 && seconds <= longestWait && Duration.seconds(seconds) > .zero
+    }
 
     /// How long `wait` waits at most: what was asked for, within what can be counted to. A tool can
     /// send any number, and one that isn't a time must not be the app's undoing.
@@ -325,10 +370,14 @@ public struct MachineSummary: Codable, Sendable, Equatable {
     public var diskCapacity: UInt64
     /// Only filled in for `info`.
     public var details: MachineDetails?
+    /// What it takes of this Mac right now. `nil` while it isn't running, for a moment after it has
+    /// started, and from an app older than this.
+    public var usage: MachineUsage?
 
     public init(
         id: UUID, name: String, state: String, system: String, family: String? = nil, address: String?, sshAlias: String?,
-        cpuCount: Int, memorySize: UInt64, diskAllocated: UInt64, diskCapacity: UInt64, details: MachineDetails? = nil
+        cpuCount: Int, memorySize: UInt64, diskAllocated: UInt64, diskCapacity: UInt64, details: MachineDetails? = nil,
+        usage: MachineUsage? = nil
     ) {
         self.id = id
         self.name = name
@@ -342,6 +391,27 @@ public struct MachineSummary: Codable, Sendable, Equatable {
         self.diskAllocated = diskAllocated
         self.diskCapacity = diskCapacity
         self.details = details
+        self.usage = usage
+    }
+}
+
+/// What a running machine takes of this Mac: of the process the app runs it in.
+public struct MachineUsage: Codable, Sendable, Equatable {
+    /// Processor time, in percent of one of this Mac's cores, as Activity Monitor counts it: a guest
+    /// that keeps two cores busy is at 200.
+    public var cpuPercent: Double
+    /// This Mac's memory that the process holds, in bytes.
+    public var memoryBytes: UInt64
+
+    public init(cpuPercent: Double, memoryBytes: UInt64) {
+        self.cpuPercent = cpuPercent
+        self.memoryBytes = memoryBytes
+    }
+
+    /// `23.4%`: one decimal, as Activity Monitor shows it.
+    public static func percent(_ value: Double) -> String {
+        guard value.isFinite else { return "-" }
+        return String(format: "%.1f%%", max(value, 0))
     }
 }
 
@@ -589,6 +659,20 @@ public struct TemplateSummary: Codable, Sendable, Equatable {
 }
 
 public struct ControlResponse: Codable, Sendable, Equatable {
+    public struct Shutdown: Codable, Sendable, Equatable {
+        public var delivery: String
+        public var observedState: String
+        public var timedOut: Bool
+        public var requestError: String?
+
+        public init(delivery: String, observedState: String, timedOut: Bool, requestError: String? = nil) {
+            self.delivery = delivery
+            self.observedState = observedState
+            self.timedOut = timedOut
+            self.requestError = requestError
+        }
+    }
+
     public struct NetworkInterface: Codable, Sendable, Equatable {
         public var identifier: String
         public var name: String
@@ -618,11 +702,13 @@ public struct ControlResponse: Codable, Sendable, Equatable {
     /// than this.
     public var creations: [CreationSummary]?
     public var networkInterfaces: [NetworkInterface]?
+    /// The selected request's delivery, separately from what the app observed afterwards.
+    public var shutdown: Shutdown?
 
     public init(
         ok: Bool, error: String? = nil, machines: [MachineSummary] = [], snapshots: [SnapshotSummary]? = nil, note: String? = nil,
         usbDevices: [USBDeviceSummary]? = nil, setupScripts: [SetupScriptSummary]? = nil, templates: [TemplateSummary]? = nil,
-        creations: [CreationSummary]? = nil, networkInterfaces: [NetworkInterface]? = nil
+        creations: [CreationSummary]? = nil, networkInterfaces: [NetworkInterface]? = nil, shutdown: Shutdown? = nil
     ) {
         self.ok = ok
         self.error = error
@@ -634,6 +720,7 @@ public struct ControlResponse: Codable, Sendable, Equatable {
         self.templates = templates
         self.creations = creations
         self.networkInterfaces = networkInterfaces
+        self.shutdown = shutdown
     }
 
     public static func failure(_ message: String) -> ControlResponse {

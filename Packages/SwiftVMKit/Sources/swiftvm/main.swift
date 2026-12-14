@@ -8,13 +8,21 @@ Usage: swiftvm <command> [arguments]
 
   list                              List virtual machines, and those still being created
   info <machine>                    Show one machine in detail
+  stats [<machine>]                 Show how much of this Mac's processor and memory the running
+                                    machines take, or one machine. 100% CPU is one of this Mac's cores
   create <system> [options]         Create a machine and start it. Then `swiftvm wait` until it is ready
       <system> is macos, windows, or a Linux image such as ubuntu-26.04
       --name <name>  --cpus <n>  --memory <GB>  --disk <GB>
-      --user <name>  --password <password>  --no-start
+      --user <name>  --password <password> | --password-stdin  --no-start
+      --password-stdin              Read one UTF-8 line from a file or pipe through EOF, not a terminal.
+                                    Up to 4096 bytes excluding one final LF or CRLF. No NUL or other
+                                    line breaks. Use only one password option, once. For example:
+                                    swiftvm create debian-13 --password-stdin < /secure/guest-password
       --location <folder>           Keep the machine in this folder, on an external disk for one, instead
                                     of the folder for new machines
       --no-ssh-key                  Don't let this Mac's SSH key into the account. Linux then needs a password
+      --ssh-identity <private-key>   Use this unencrypted key pair, with an adjacent matching .pub
+      --managed-ssh-key             Create or reuse a dedicated identity in this SwiftVM data folder
       --rosetta                     Linux: run x86-64 programs with Rosetta, using Apple's backend without GPU acceleration
       --nested-virt                 Linux: let the guest run virtual machines of its own with KVM, using Apple's
                                     backend without GPU acceleration. Needs an M3 or later
@@ -42,7 +50,11 @@ Usage: swiftvm <command> [arguments]
       --disk <GB>                   Grow the disk beyond the template's
   scripts [<system>]                List the setup scripts for --script, or those for one Linux image
   start <machine>                   Start, or resume a suspended machine
-  stop <machine>                    Shut down and wait
+  stop <machine>                    Shut down and wait. May retry or force-stop
+  shutdown-once <machine> --via agent|power-button [--timeout <seconds>]
+                                    Ask once, with no fallback or force-stop. The agent needs automation
+                                    enabled. Wait up to 30 seconds by default. Exit 0 if stopped, 124 on
+                                    timeout, 1 otherwise
   force-stop <machine>              Stop immediately
   suspend <machine>                 Save state to disk
   discard-state <machine>           Throw away a suspended machine's saved state, to start it up fresh
@@ -52,6 +64,7 @@ Usage: swiftvm <command> [arguments]
   delete <machine>                  Move a stopped machine to the Trash, or delete it for good if set so
                                     in Settings. Cancels a machine still being created
   clone <machine> [name]            Copy a machine that is shut down
+      --require-cow                 Fail rather than make a full copy if copy-on-write isn't available
   move <machine> <folder>           Move a machine that is shut down into another folder, which may be on
                                     another disk. Waits until it is there
   share <machine> <folder> [--read-only]   Share a folder with the machine
@@ -115,11 +128,14 @@ Usage: swiftvm <command> [arguments]
                                     setup that failed is said why. 300 seconds by default; on a time-out
                                     it says what it is still waiting for, and waiting again carries on
   exec <machine> [--root | --user <name>] [--cwd <folder>] [--env <name>=<value>]
-       [--timeout <seconds>] [--] <command> [arguments]
+       [--timeout <seconds>] [--result-fd <descriptor>] [--] <command> [arguments]
                                     Run a command in the machine, as its own account or another. No
                                     shell reads it: for pipes and the like, run sh -c '...'. What is
                                     piped in goes to the command. Ends with the command's own status,
-                                    124 when the time was up, 125 when the command couldn't be run
+                                    124 on timeout, 125 if setup, the connection or writing the record fails.
+                                    --timeout covers connecting to the app through reading the result.
+                                    --result-fd writes a separate JSON completion record to an inherited
+                                    writable descriptor greater than 2; missing completion stays unknown
   cp [--root | --user <name>] <from> <to>
                                     Copy a file or a folder into the machine or out of it. The side in
                                     the machine is <machine>:<path>. Works as cp -R does
@@ -152,9 +168,10 @@ Work in a machine
   ssh, console, vsock           Open a shell, its serial console, or a port on its socket device
 
 Machines
-  list, info                    What there is
+  list, info, stats             What there is, and what it takes of this Mac
   create, wait                  Make one, and wait until it is ready
-  start, stop, restart, suspend, pause, resume, force-stop, discard-state, open, delete, clone, move
+  start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
+  open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
   resize, compression, share, unshare, attach, eject, usb, install-tools, automation, share-clipboard
@@ -264,6 +281,24 @@ func printTable(_ machines: [MachineSummary], creations: [CreationSummary] = [])
     }
 }
 
+/// What the machines take of this Mac. A machine that isn't running, or has only just started, takes
+/// nothing that can be told yet.
+func printUsage(of machines: [MachineSummary]) {
+    let rows = [["NAME", "STATE", "CPU", "MEMORY"]] + machines.map { machine in
+        [
+            machine.name,
+            machine.state,
+            machine.usage.map { MachineUsage.percent($0.cpuPercent) } ?? "-",
+            machine.usage.map { formatBytes($0.memoryBytes) } ?? "-",
+        ]
+    }
+    let widths = (0..<rows[0].count).map { column in rows.map { $0[column].count }.max() ?? 0 }
+    for row in rows {
+        let line = zip(row, widths).map { cell, width in cell.padding(toLength: width, withPad: " ", startingAt: 0) }
+        print(line.joined(separator: "  ").trimmingCharacters(in: .whitespaces))
+    }
+}
+
 func printSnapshots(_ snapshots: [SnapshotSummary]) {
     guard !snapshots.isEmpty else {
         print("No snapshots.")
@@ -360,6 +395,9 @@ func printDetails(of machine: MachineSummary) {
         ("Address", machine.address ?? "-"),
         ("SSH", machine.sshAlias.map { "swiftvm ssh \($0)" } ?? "-"),
     ]
+    if let usage = machine.usage {
+        lines.append(("Usage", "\(MachineUsage.percent(usage.cpuPercent)) CPU, \(formatBytes(usage.memoryBytes)) memory"))
+    }
     if let details = machine.details {
         lines.append(("MAC address", details.macAddress ?? "-"))
         if let mode = details.networkMode {
@@ -430,6 +468,11 @@ guard let commandName = arguments.first else {
 }
 arguments.removeFirst()
 
+func sshIdentityPath(_ path: String, relativeTo directory: URL = .currentDirectory()) -> String {
+    // Let the file system walk `..`. Collapsing it across a link or a missing folder can select another key.
+    path.hasPrefix("/") ? path : directory.path + "/" + path
+}
+
 @MainActor func requireMachine() -> String {
     guard let machine = arguments.first else { fail("Missing machine name.\n\n\(usage)") }
     return machine
@@ -462,6 +505,9 @@ case "list", "ls":
     let listed = send(ControlRequest(command: .list))
     printTable(listed.machines, creations: listed.creations ?? [])
 
+case "stop", "shutdown-once":
+    Stop.run(commandName, arguments)
+
 case "create":
     // What the machine is made from: a system to install, which comes first, or a template.
     let system = arguments.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
@@ -470,6 +516,7 @@ case "create":
     }
     var parameters = ControlRequest.CreateParameters(distribution: system ?? "")
     var options: [String] = []
+    var passwordOption: String?
     var index = system == nil ? 0 : 1
     func value(for option: String) -> String {
         index += 1
@@ -490,9 +537,20 @@ case "create":
         case "--memory": parameters.memoryGigabytes = number(for: option)
         case "--disk": parameters.diskGigabytes = number(for: option)
         case "--user": parameters.user = value(for: option)
-        case "--password": parameters.password = value(for: option)
+        case "--password", "--password-stdin":
+            guard passwordOption == nil else { fail("Give --password or --password-stdin, once.") }
+            passwordOption = option
+            if option == "--password" { parameters.password = value(for: option) }
         case "--location": parameters.location = URL(fileURLWithPath: value(for: option)).standardizedFileURL.path
         case "--no-ssh-key": parameters.installsSSHKey = false
+        case "--ssh-identity":
+            guard parameters.sshIdentityPath == nil else { fail("Give --ssh-identity once.") }
+            let path = value(for: option)
+            guard !path.isEmpty, !path.hasPrefix("--") else { fail("--ssh-identity needs a private key path.") }
+            parameters.sshIdentityPath = sshIdentityPath(path)
+        case "--managed-ssh-key":
+            guard parameters.usesManagedSSHKey != true else { fail("Give --managed-ssh-key once.") }
+            parameters.usesManagedSSHKey = true
         case "--rosetta": parameters.rosetta = true
         case "--nested-virt": parameters.nestedVirtualization = true
         case "--gpu": parameters.acceleratesGraphics = true
@@ -513,12 +571,20 @@ case "create":
     if options.contains("--gpu"), options.contains("--no-gpu") {
         fail("Use --gpu or --no-gpu, not both.")
     }
+    if let problem = parameters.sshIdentityProblem { fail(problem) }
     if parameters.template != nil {
         guard system == nil else { fail("Give a system to install or a template, not both.") }
         // A template brings its system, its account and whatever was set up in it.
         let allowed: Set = ["--template", "--name", "--cpus", "--memory", "--disk", "--location", "--no-start"]
         if let option = options.first(where: { !allowed.contains($0) }) {
             fail("\(option) isn't for a machine made from a template, which keeps the template's system and account.")
+        }
+    }
+    if passwordOption == "--password-stdin" {
+        do {
+            parameters.password = try PasswordInput.read()
+        } catch {
+            fail(error.localizedDescription)
         }
     }
     // The app creates the machine, and goes on with it when this tool is stopped while it waits.
@@ -546,7 +612,7 @@ case "create":
         source.resume()
         return (signalNumber, previous, source)
     }
-    let created = send(ControlRequest(command: .create, create: parameters))
+    let created = send(ControlRequest(command: parameters.hasExplicitSSHIdentity ? .createWithSSHIdentity : .create, create: parameters))
     for (signalNumber, previous, source) in interruptions {
         source.cancel()
         signal(signalNumber, previous)
@@ -581,6 +647,21 @@ case "share", "unshare":
 case "info":
     if let machine = send(ControlRequest(command: .info, machine: requireMachine())).machines.first {
         printDetails(of: machine)
+    }
+
+case "stats":
+    guard arguments.count <= 1 else { fail("Usage: swiftvm stats [<machine>]") }
+    if let machine = arguments.first {
+        printUsage(of: send(ControlRequest(command: .list, machine: machine)).machines)
+    } else {
+        // The machines that hold a guest, as the app's own list has them.
+        let inactive: Set = ["stopped", "suspended"]
+        let running = send(ControlRequest(command: .list)).machines.filter { !inactive.contains($0.state) }
+        if running.isEmpty {
+            print("No virtual machine is running.")
+        } else {
+            printUsage(of: running)
+        }
     }
 
 case "attach", "eject":
@@ -763,6 +844,11 @@ case "clone", "duplicate":
     // The name can be given the way `create` takes it or the way `snapshot` does.
     var name: String?
     var rest = Array(arguments.dropFirst())
+    guard machine != "--require-cow" else { fail("Give the machine name before --require-cow.") }
+    guard rest.filter({ $0 == "--require-cow" }).count <= 1 else { fail("Give --require-cow once.") }
+    let requiresCopyOnWrite = rest.contains("--require-cow")
+    if requiresCopyOnWrite, machine.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { fail("Missing machine name.") }
+    rest.removeAll { $0 == "--require-cow" }
     if let index = rest.firstIndex(of: "--name") {
         guard index + 1 < rest.count else { fail("--name needs a value.") }
         name = rest[index + 1]
@@ -775,7 +861,7 @@ case "clone", "duplicate":
         guard name == nil else { fail("Give the copy's name once.") }
         name = rest.joined(separator: " ")
     }
-    printTable(send(ControlRequest(command: .clone, machine: machine, name: name)).machines)
+    printTable(send(ControlRequest(command: requiresCopyOnWrite ? .cloneCopyOnWrite : .clone, machine: machine, name: name)).machines)
 
 case "snapshot":
     let machine = requireMachine()
@@ -904,8 +990,8 @@ case "ssh":
 default:
     // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
     let others: [ControlRequest.Command] = [
-        .create, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
-        .templates, .saveTemplate, .deleteTemplate, .renameTemplate,
+        .create, .createWithSSHIdentity, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
+        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce, .cloneCopyOnWrite,
     ]
     guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {
         fail("Unknown command “\(commandName)”.\n\n\(overview)")

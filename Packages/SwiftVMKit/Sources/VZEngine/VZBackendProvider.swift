@@ -59,6 +59,7 @@ public final class VZBackendProvider: VMBackendProvider {
             return VZBackend(
                 vzConfiguration: vzConfiguration,
                 machineConfiguration: configuration,
+                bundleURL: machine.bundle.url,
                 ownership: ownership,
                 diskExports: diskExports,
                 attachmentProvider: { [weak self] interface in

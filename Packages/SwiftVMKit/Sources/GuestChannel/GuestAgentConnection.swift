@@ -100,14 +100,28 @@ public final class GuestAgentConnection: @unchecked Sendable {
     /// - Parameter message: Makes the request from the `id` it has to carry.
     /// - Returns: The answer, or `nil` if none came in time or the line closed first.
     public func request(timeout: Duration = .seconds(5), _ message: @Sendable (Int) -> HostMessage) async -> GuestRequestResult? {
+        await request(timeout: timeout, cancellable: false, message)
+    }
+
+    // Only opt in when losing an answer won't trigger another request, as it would for ordinary stop.
+    package func request(timeout: Duration, cancellable: Bool, _ message: @Sendable (Int) -> HostMessage) async -> GuestRequestResult? {
         let id = lock.withLock {
             defer { nextRequestID += 1 }
             return nextRequestID
         }
         let request = message(id)
-        return await withCheckedContinuation { (continuation: CheckedContinuation<GuestRequestResult?, Never>) in
+        return await withTaskCancellationHandler {
+            await sendRequest(request, id: id, timeout: timeout, cancellable: cancellable)
+        } onCancel: {
+            if cancellable { self.answer(id, with: nil) }
+        }
+    }
+
+    private func sendRequest(_ request: HostMessage, id: Int, timeout: Duration, cancellable: Bool) async -> GuestRequestResult? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<GuestRequestResult?, Never>) in
             let isWaiting = lock.withLock {
-                guard !isClosed else { return false }
+                // Cancellation may already have looked for this request before it was registered.
+                guard !isClosed, !(cancellable && Task.isCancelled) else { return false }
                 waiting[id] = continuation
                 return true
             }
