@@ -364,12 +364,21 @@ private func exists(_ url: URL) -> Bool {
         return (bundle, disk)
     }
 
-    @Test func aCopyHasEverythingAndLeavesEmptySpaceEmpty() throws {
+    @Test(arguments: [false, true]) func aCopyHasEverythingAndLeavesEmptySpaceEmpty(cloning: Bool) throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let (bundle, disk) = try makeBundle()
 
-        // Not cloned, as on a disk that can't share blocks with the original.
-        let copy = try bundle.copy(to: directory.appending(path: "Copy.swiftvm"), cloning: false)
+        try #require(chmod(bundle.url.path, 0o700) == 0)
+        let destination = directory.appending(path: "Copy.swiftvm")
+        let copy = try bundle.copy(to: destination, cloning: cloning) { fraction in
+            guard fraction == 1 else { return }
+            // A second library must not be able to claim the copy before it is published.
+            let staged = VMBundle(url: destination)
+            #expect(throws: PackageOwnership.Problem.inUse) { try PackageOwnership(in: staged, configuration: staged.loadConfiguration()) }
+        }
+        var folder = stat()
+        try #require(stat(copy.url.path, &folder) == 0)
+        #expect(folder.st_mode & 0o777 == 0o700)
         #expect(FileManager.default.contentsEqual(atPath: bundle.diskURL(for: disk).path, andPath: copy.diskURL(for: disk).path))
         #expect(copy.loadSnapshots().map(\.name) == ["Before"])
         #expect(try copy.loadConfiguration().name == "Box")

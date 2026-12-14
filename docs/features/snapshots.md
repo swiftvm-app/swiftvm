@@ -17,9 +17,9 @@ swiftvm snapshots web-server
 - A running machine pauses for a moment and comes back exactly where it was.
   Its memory is part of the snapshot.
 
-If the engine can't release its files or the copy fails, SwiftVM reports the
-snapshot error and tries to resume the machine. If it was paused, SwiftVM
-tries to pause it again.
+If the copy fails, SwiftVM reports the error and tries to resume the machine
+and pause it again if it was paused. If the engine still holds a file or a
+required file is missing, the machine stays suspended with its memory intact.
 
 ## Going back
 

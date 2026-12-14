@@ -19,6 +19,26 @@ import VMCore
         withExtendedLifetime(owner) {}
     }
 
+    @Test @MainActor func restoringWithATPMRequiresItsSavedKeysBeforeLaunching() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-tpm-\(UUID()).swiftvm")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let configuration = VMConfiguration(name: "Box", os: GuestOS(family: .windows), cpuCount: 2, memorySize: 1 << 30, disks: [])
+        let bundle = try VMBundle.create(at: directory, configuration: configuration)
+        try Data("firmware".utf8).write(to: bundle.efiVariableStoreURL)
+        try Data(count: SavedStateHeader.size).write(to: bundle.savedStateURL)
+        try SavedStateHeader(usbPorts: [:], hasTPM: true).write(into: bundle.savedStateURL)
+        let owner = try PackageOwnership(in: bundle, configuration: configuration)
+        let installation = QEMUInstallation(program: directory.appending(path: "missing"), dataDirectory: directory)
+        let console = SerialConsole()
+        defer { console.disconnect() }
+        let backend = try QEMUBackend(
+            configuration: configuration, bundle: bundle, ownership: owner, installation: installation, adapter: .framebuffer,
+            network: nil, console: console.connect(), pressesKeyToBootInstaller: false
+        )
+        await #expect(throws: POSIXError(.ENOENT)) { try await backend.start(options: .init(savedState: bundle.savedStateURL)) }
+        #expect(try SavedStateHeader.read(from: bundle.savedStateURL).hasTPM)
+    }
+
     @Test(.timeLimit(.minutes(1))) func launcherHandsOwnershipToAChildUntilItsActualExit() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-spawn-ownership-\(UUID()).swiftvm")
         defer { try? FileManager.default.removeItem(at: directory) }

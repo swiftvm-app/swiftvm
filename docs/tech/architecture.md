@@ -88,11 +88,15 @@ and deleting also require ownership. A fresh claim checks the saved settings
 and file locks. A machine that another copy has suspended can't be started as
 if it were shut down.
 
-Snapshots and reverts keep the package locked while stopping the guest and
-copying its files. The engine can still hold a disk, firmware or TPM file
-after it reports a stop. SwiftVM checks these with `O_EXLOCK | O_NONBLOCK`:
-a busy file never opens, so closing the probe can't release this process's
-own record locks. EFI and TPM files may be absent before first use.
+Restarts, snapshots and reverts keep the lock while the backend shuts down.
+The engine can still hold a disk, firmware or TPM file after it reports a
+stop. SwiftVM checks these files, settings and saved memory with
+`O_EXLOCK | O_NONBLOCK`: a busy file never opens, so closing the probe can't
+release this process's own record locks.
+
+SwiftVM checks the identity and modification time of saved memory before it
+resumes or discards it. EFI and TPM files may be absent before first use,
+but a resume needs the firmware and TPM state the guest was using.
 
 ## The control socket
 

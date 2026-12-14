@@ -86,6 +86,8 @@ final class AppModel {
     /// The address each machine was last known to hold for certain: its agent said so, or it answered
     /// there. It outlives a stop, so that a machine that comes back is first looked for where it was.
     @ObservationIgnored private var lastSeenAddresses: [UUID: String] = [:]
+    /// A machine owned by another library keeps its old reservation until we can change its settings.
+    @ObservationIgnored private var pendingSubnets: [UUID: (from: IPv4Subnet, to: IPv4Subnet)] = [:]
     /// What the address monitor is waiting on between two rounds. Resuming it starts the next round early.
     @ObservationIgnored private var addressMonitorPause: CheckedContinuation<Void, Never>?
     /// Someone asked for another round while one was under way.
@@ -153,7 +155,8 @@ final class AppModel {
                 .virtualization: VZBackendProvider(networkManager: networkManager, usbAccessories: usbAccessories),
                 .qemu: qemu,
             ])
-            router.prepareMachine = { machine in
+            router.prepareMachine = { [weak self] machine in
+                try self?.applyPendingSubnet(to: machine)
                 let configuration = machine.configuration
                 guard configuration.os.family == .linux, configuration.installation.attachesSeedImage,
                       let address = configuration.networkInterfaces.first?.macAddress else { return }
@@ -301,7 +304,7 @@ final class AppModel {
 
     /// The address reserved for every machine, applied when the default network is created.
     private func networkPlan() -> NetworkPlan {
-        NetworkPlan(interfaces: library.machines.flatMap(\.configuration.networkInterfaces))
+        NetworkPlan(interfaces: library.machines.flatMap { reservedInterfaces(of: $0) })
     }
 
     func setNetwork(of machine: VirtualMachine, bridgedTo identifier: String?) throws {
@@ -425,25 +428,40 @@ final class AppModel {
     /// Moves every machine's reserved address along when the default network changes subnet.
     private func remapReservedAddresses(from previous: IPv4Subnet, to current: IPv4Subnet) {
         for machine in library.machines {
-            try? machine.updateConfiguration { configuration in
-                for index in configuration.networkInterfaces.indices {
-                    guard configuration.networkInterfaces[index].usesSharedNetwork,
-                          let address = configuration.networkInterfaces[index].ipv4Address.flatMap(IPv4Address.init),
-                          previous.contains(address)
-                    else { continue }
-                    configuration.networkInterfaces[index].ipv4Address =
-                        NetworkManager.remap(address, from: previous, to: current).description
-                }
+            pendingSubnets[machine.id] = (pendingSubnets[machine.id]?.from ?? previous, current)
+            do {
+                try applyPendingSubnet(to: machine)
+            } catch {
+                machine.lastError = VMErrorInfo(title: "Couldn't update the address of “\(machine.name)”", message: error.localizedDescription)
             }
         }
         syncSSHConfiguration()
+    }
+
+    private func applyPendingSubnet(to machine: VirtualMachine) throws {
+        guard pendingSubnets[machine.id] != nil else { return }
+        let interfaces = reservedInterfaces(of: machine)
+        try machine.updateConfiguration { $0.networkInterfaces = interfaces }
+        pendingSubnets[machine.id] = nil
+    }
+
+    /// The network takes all its reservations when it starts, including those not yet saved to disk.
+    private func reservedInterfaces(of machine: VirtualMachine) -> [NetworkInterfaceConfiguration] {
+        var interfaces = machine.configuration.networkInterfaces
+        guard let move = pendingSubnets[machine.id] else { return interfaces }
+        for index in interfaces.indices {
+            guard interfaces[index].usesSharedNetwork, let address = interfaces[index].ipv4Address.flatMap(IPv4Address.init),
+                  move.from.contains(address) else { continue }
+            interfaces[index].ipv4Address = NetworkManager.remap(address, from: move.from, to: move.to).description
+        }
+        return interfaces
     }
 
     /// An unused address on the default network for a new machine.
     func allocateAddress() -> IPv4Address? {
         guard let networkManager else { return nil }
         let used = Set(library.machines.flatMap { machine in
-            machine.configuration.networkInterfaces.filter(\.usesSharedNetwork).compactMap { $0.ipv4Address.flatMap(IPv4Address.init) }
+            reservedInterfaces(of: machine).filter(\.usesSharedNetwork).compactMap { $0.ipv4Address.flatMap(IPv4Address.init) }
         })
         // A machine whose disk isn't connected comes back with the address it had.
         let away = library.unavailableMachines.flatMap { $0.ipv4Addresses.compactMap(IPv4Address.init) }

@@ -495,14 +495,20 @@ public final class VMLibrary {
         }
         let ownership: PackageOwnership
         do {
-            try await withTaskCancellationHandler {
+            ownership = try await withTaskCancellationHandler {
                 try await Task.detached(priority: .userInitiated) {
-                    _ = try source.copy(to: staged.url, progress: report, isCancelled: { cancellation.isSet })
+                    try source.copy(into: staged, progress: report, isCancelled: { cancellation.isSet })
                 }.value
             } onCancel: {
                 cancellation.set()
             }
-            ownership = try PackageOwnership(in: staged, configuration: staged.loadConfiguration())
+            try ownership.requireMatches(staged)
+        } catch {
+            // A failed claim gives us no right to delete what is at the staging path.
+            forgetStagedBundle(at: staged.url)
+            throw error
+        }
+        do {
             try FileManager.default.moveItem(at: staged.url, to: destination)
         } catch {
             discard(staged: staged)

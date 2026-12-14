@@ -125,6 +125,24 @@ import VMCore
         #expect(machine.configuration.networkInterfaces[0].usesSharedNetwork)
         #expect(model.address(for: machine) != nil)
         #expect(model.address(for: machine) != "10.23.0.99")
+
+        let network = try #require(model.networkManager)
+        let current = network.defaultSubnet
+        try machine.updateConfiguration { $0.networkInterfaces[0].ipv4Address = "10.23.0.42" }
+        do {
+            let owner = try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
+            network.onDefaultSubnetChange?(.init("10.23.0.0/24")!, current)
+            #expect(machine.lastError != nil)
+            #expect(try machine.bundle.loadConfiguration().networkInterfaces[0].ipv4Address == "10.23.0.42")
+            // A live network only accepts reservations at creation, not when this machine joins it.
+            let pending = try #require(network.planProvider?().reservations.first { $0.address.description.hasSuffix(".42") })
+            #expect(current.contains(pending.address))
+            withExtendedLifetime(owner) {}
+        }
+        try await model.backendProvider?.prepareMachine?(machine)
+        let reserved = try #require(network.planProvider?().reservations.first { $0.address.description.hasSuffix(".42") })
+        #expect(current.contains(reserved.address))
+        #expect(try machine.bundle.loadConfiguration().networkInterfaces[0].ipv4Address == reserved.address.description)
     }
 
     private func changingMACAddressesKeepsTheBundleAndFirstBootNetworkTogether(model: AppModel) async throws {

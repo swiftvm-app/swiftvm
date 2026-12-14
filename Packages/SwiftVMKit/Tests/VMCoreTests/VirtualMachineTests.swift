@@ -322,20 +322,32 @@ final class FakeProvider: VMBackendProvider {
     }
 
     @Test(arguments: [false, true])
-    func aFailedSnapshotReleaseProbeStillAttemptsToResume(wasPaused: Bool) async throws {
+    func aFailedSnapshotCopyStillResumesTheGuest(wasPaused: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try makeMachine()
         await machine.start()
         if wasPaused { await machine.pause() }
+        try Data().write(to: machine.bundle.url.appending(path: "snapshots"))
+        await #expect(throws: CocoaError.self) { try await machine.takeSnapshot() }
+        #expect(provider.backend.starts.last == VMStartOptions(savedState: machine.bundle.savedStateURL))
+        #expect(machine.state == (wasPaused ? .paused : .running))
+        #expect(machine.snapshots.isEmpty)
+    }
+
+    @Test func aFailedReleaseProbeCannotResumeWithoutTheRequiredFiles() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try makeMachine()
+        await machine.start()
         // Fail the release probe only after the guest has been suspended for its snapshot.
         let auxiliaryStorage = machine.bundle.auxiliaryStorageURL
         provider.backend.afterSaving = {
             try FileManager.default.removeItem(at: auxiliaryStorage)
         }
         await #expect(throws: POSIXError(.ENOENT)) { try await machine.takeSnapshot(named: "Failed") }
-        #expect(provider.backend.starts.count == 2)
-        #expect(provider.backend.starts.last == VMStartOptions(savedState: machine.bundle.savedStateURL))
-        #expect(machine.state == (wasPaused ? .paused : .running))
+        #expect(provider.backend.starts.count == 1)
+        #expect(machine.lastError != nil)
+        #expect(machine.state == .suspended)
+        #expect(machine.bundle.hasSavedState)
         #expect(machine.snapshots.isEmpty)
     }
 
@@ -499,6 +511,28 @@ final class FakeProvider: VMBackendProvider {
         #expect(machine.state == .running)
         #expect(provider.backend.starts.count == 2)
         #expect(machine.lastError == nil)
+    }
+
+    @Test func aRestartWaitsForNativeLocksAfterTheBackendIsGone() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await makeRunningMachine()
+        let file = open(machine.bundle.auxiliaryStorageURL.path, O_RDONLY | O_CLOEXEC)
+        try #require(file >= 0)
+        defer { close(file) }
+        try #require(flock(file, LOCK_EX | LOCK_NB) == 0)
+        provider.backend.eventHandler?(.guestDidRestart)
+        // The framework still owns the file after the guest has stopped.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(provider.backend.starts.count == 1)
+        #expect(machine.lastError == nil)
+        #expect(throws: PackageOwnership.Problem.inUse) {
+            try PackageOwnership(in: machine.bundle, configuration: machine.configuration)
+        }
+        try #require(flock(file, LOCK_UN) == 0)
+        await wait(for: machine, toBe: .running)
+        #expect(machine.state == .running)
+        #expect(provider.backend.starts.count == 2)
+        await machine.forceStop()
     }
 
     @Test func aRestartThatEndsInACrashStillStartsTheGuest() async throws {

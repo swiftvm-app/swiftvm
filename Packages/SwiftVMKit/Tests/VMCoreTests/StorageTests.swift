@@ -333,6 +333,23 @@ private struct Scratch {
         await machine.forceStop()
     }
 
+    @Test func revertCleanupLeavesAReplacementPackageAlone() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        let snapshot = try await machine.takeSnapshot()
+        await machine.start()
+        let package = machine.bundle.url
+        let otherRestore = package.appending(path: ".reverting-disk.img")
+        let original = scratch.directory.appending(path: "original.swiftvm")
+        scratch.provider.backend.whileStopping = {
+            try FileManager.default.moveItem(at: package, to: original)
+            try FileManager.default.createDirectory(at: package, withIntermediateDirectories: false)
+            try Data("other restore".utf8).write(to: otherRestore)
+        }
+        await #expect(throws: PackageOwnership.Problem.unsafePackage) { try await machine.revert(to: snapshot) }
+        #expect(try String(contentsOf: otherRestore, encoding: .utf8) == "other restore")
+    }
+
     @Test func aConfigurationSaveFailureAfterRevertDropsIncompatibleMemory() async throws {
         defer { scratch.cleanUp() }
         let machine = try scratch.makeMachine()
@@ -386,6 +403,57 @@ private struct Scratch {
 
         await machine.start()
         #expect(scratch.provider.backend.starts.last?.savedState == machine.bundle.savedStateURL)
+        await machine.forceStop()
+    }
+
+    @Test func aSuspendedGuestCannotRestoreWithNewFirmware() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        try FileManager.default.removeItem(at: machine.bundle.efiVariableStoreURL)
+        await machine.start()
+        #expect(machine.lastError != nil)
+        #expect(scratch.provider.backend.starts.count == 1)
+        #expect(machine.state == .suspended)
+        #expect(machine.bundle.hasSavedState)
+    }
+
+    @Test func lockedSettingsAndMemoryCannotBeReplaced() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        let settings = open(machine.bundle.configurationURL.path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        try #require(settings >= 0)
+        #expect(throws: PackageOwnership.Problem.resourcesInUse) { try machine.updateConfiguration { $0.cpuCount += 1 } }
+        close(settings)
+        let memory = open(machine.bundle.savedStateURL.path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        try #require(memory >= 0)
+        defer { close(memory) }
+        machine.discardSavedState()
+        #expect(machine.lastError != nil)
+        #expect(machine.bundle.hasSavedState)
+        #expect(machine.state == .suspended)
+    }
+
+    @Test func aStaleControllerCannotDiscardTheNextSuspension() async throws {
+        defer { scratch.cleanUp() }
+        let machine = try scratch.makeMachine()
+        await machine.start()
+        await machine.suspend()
+        let other = try VirtualMachine(bundle: machine.bundle)
+        try #require(other.state == .suspended)
+
+        await machine.start()
+        await machine.suspend()
+        try #require(machine.state == .suspended)
+        other.discardSavedState()
+        #expect(other.lastError != nil)
+        #expect(other.state == .suspended)
+        #expect(try String(contentsOf: machine.bundle.savedStateURL, encoding: .utf8) == "memory")
+        await machine.start()
+        #expect(machine.state == .running)
         await machine.forceStop()
     }
 

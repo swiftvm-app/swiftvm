@@ -80,6 +80,7 @@ private final class Scratch {
         let configuration = VMConfiguration(name: name, os: GuestOS(family: .linux), cpuCount: 2, memorySize: 4 << 30, disks: [disk])
         let bundle = try VMBundle.create(at: directory.appending(path: "\(UUID().uuidString).swiftvm"), configuration: configuration)
         try Data("disk".utf8).write(to: bundle.diskURL(for: disk))
+        try Data("firmware".utf8).write(to: bundle.efiVariableStoreURL)
         let machine = try VirtualMachine(bundle: bundle)
         let provider = USBProvider()
         providers.append(provider)
@@ -389,7 +390,9 @@ private let key = USBDevice(id: 4_302_399_301, vendorID: 0x1050, productID: 0x04
         let library = VMLibrary(rootDirectory: scratch.directory.appending(path: "Library"))
         library.backendProvider = provider
         let configuration = VMConfiguration(name: "Listed", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 4 << 30, disks: [])
-        let listed = try library.add(VMBundle.create(at: scratch.directory.appending(path: "Listed.swiftvm"), configuration: configuration))
+        let bundle = try VMBundle.create(at: scratch.directory.appending(path: "Listed.swiftvm"), configuration: configuration)
+        try Data("firmware".utf8).write(to: bundle.efiVariableStoreURL)
+        let listed = try library.add(bundle)
         listed.isHostLocked = { false }
 
         var started: [UUID] = []

@@ -128,6 +128,22 @@ import Testing
         withExtendedLifetime(owner) {}
     }
 
+    @Test func accessListsCannotLetAnotherUserReplaceTheLockOrWriteTheDisk() throws {
+        let (bundle, configuration) = try bundle()
+        defer { try? FileManager.default.removeItem(at: bundle.url) }
+        let writers = try #require(acl_from_text("!#acl 1\ngroup::everyone::allow:write,delete_child\n"))
+        let readers = try #require(acl_from_text("!#acl 1\ngroup::everyone::allow:read\n"))
+        defer { acl_free(UnsafeMutableRawPointer(writers)); acl_free(UnsafeMutableRawPointer(readers)) }
+        for url in [bundle.url, bundle.url.appending(path: "package.lock"), bundle.diskURL(for: configuration.disks[0])] {
+            try #require(acl_set_file(url.path, ACL_TYPE_EXTENDED, writers) == 0)
+            #expect(throws: url == bundle.url ? PackageOwnership.Problem.unsafePackage : .unsafeFile) {
+                try PackageOwnership(in: bundle, configuration: configuration)
+            }
+            try #require(acl_set_file(url.path, ACL_TYPE_EXTENDED, readers) == 0)
+        }
+        _ = try PackageOwnership(in: bundle, configuration: configuration)
+    }
+
     @Test func missingUnsafeOrChangedEvidenceRefusesWithoutRepair() throws {
         let (bundle, configuration) = try bundle()
         defer { try? FileManager.default.removeItem(at: bundle.url) }
@@ -192,7 +208,12 @@ import Testing
         }
         let owner = try PackageOwnership(in: bundle, configuration: configuration)
         let copyConfiguration = configuration.duplicated(name: "Copy", sshAlias: "copy")
-        let copy = try bundle.duplicate(to: destination, configuration: copyConfiguration)
+        let copy = try bundle.duplicate(to: destination, configuration: copyConfiguration) { fraction in
+            guard fraction == 1 else { return }
+            #expect(throws: PackageOwnership.Problem.inUse) {
+                try PackageOwnership(in: VMBundle(url: destination), configuration: copyConfiguration)
+            }
+        }
         let copyOwner = try PackageOwnership(in: copy, configuration: copyConfiguration)
         var source = stat(), cloned = stat()
         #expect(lstat(bundle.url.appending(path: "package.lock").path, &source) == 0)

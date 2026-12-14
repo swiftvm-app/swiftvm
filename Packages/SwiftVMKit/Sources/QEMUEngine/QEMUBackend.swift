@@ -307,12 +307,14 @@ public final class QEMUBackend: VMBackend {
         for image in configuration.removableImages where !FileManager.default.fileExists(atPath: image.path) {
             throw VMError.invalidConfiguration("The disk image “\(image.name)” can't be found. Put it back, or eject it in the virtual machine's settings.")
         }
-        if !FileManager.default.fileExists(atPath: bundle.efiVariableStoreURL.path) {
+        let header = try savedState.map { try SavedStateHeader.read(from: $0) }
+        if header?.hasTPM == true {
+            try ownership.requireRuntimeResource(bundle.tpmStateURL.lastPathComponent)
+        }
+        if header == nil, !FileManager.default.fileExists(atPath: bundle.efiVariableStoreURL.path) {
             try installation.makeVariableStore(at: bundle.efiVariableStoreURL)
         }
-        try ownership.expectRuntimeResource("efi-vars.fd")
-
-        let header = try savedState.map { try SavedStateHeader.read(from: $0) }
+        try ownership.requireRuntimeResource(bundle.efiVariableStoreURL.lastPathComponent)
         let attachesTPM = try QEMUCommandLine.attachesTPM(
             configuration: configuration, supportsTPM: installation.supportsTPM, savedWithTPM: header?.hasTPM
         )
