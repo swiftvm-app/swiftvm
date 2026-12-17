@@ -452,6 +452,21 @@ extension AppModel {
             if machine.lastError == nil {
                 return details(machine)
             }
+        case .lock:
+            guard let isOn = request.isOn else { return .failure("Missing on or off.") }
+            do {
+                if isOn {
+                    try await machine.lock()
+                } else {
+                    guard let password = request.password, !password.isEmpty else {
+                        return .failure("Unlocking takes the password of an account that administers the guest. Give it with --password <password>.")
+                    }
+                    try await machine.unlock(password: password)
+                }
+            } catch {
+                return .failure(Self.explanation(of: error, for: machine))
+            }
+            return details(machine)
         case .allowAccessibility:
             guard let password = request.password, !password.isEmpty else {
                 return .failure("macOS takes this from someone who knows the account's password. Give it with --password <password>.")
@@ -625,6 +640,9 @@ extension AppModel {
             guard machine.configuration.automation.isAllowed else {
                 return (.failure(Self.explanation(of: GuestJobError.notAllowed(name: machine.name), for: machine)), nil)
             }
+            guard !machine.agent.isLocked else {
+                return (.failure(Self.explanation(of: GuestJobError.locked(name: machine.name), for: machine)), nil)
+            }
             guard machine.state == .running else { return (.failure(VMError.notRunning(name: machine.name).localizedDescription), nil) }
             return (success(machine), { connection in await self.serveControl(call, of: machine, connection: connection) })
         default:
@@ -685,6 +703,7 @@ extension AppModel {
         let name = alias.isEmpty ? machine.id.uuidString : alias
         let advice: String? = switch error as? GuestJobError {
         case .notAllowed: "Turn it on in the machine's settings, or with `swiftvm automation \(name) on`."
+        case .locked: "Only someone who administers the guest can unlock it, with its password: in the machine's settings, or with `swiftvm lock \(name) off --password <password>`."
         case .noAgent: "`swiftvm wait \(name)` waits for them, and `swiftvm install-tools \(name)` installs them."
         case .notOffered: "Update them with `swiftvm install-tools \(name)`."
         case .noAnswer, .tooLong, .refused, nil: nil
@@ -779,7 +798,8 @@ extension AppModel {
         if let problem = automationSetupProblems.removeValue(forKey: machine.id) {
             return .failed("“\(machine.name)” is running, but its setup didn't let the guest tools read its desktop: \(problem)")
         }
-        guard machine.configuration.automation.isAllowed, machine.agent.offers(GuestFeature.accessibility),
+        // A locked guest tells nothing of its desktop: it is as ready as it gets.
+        guard machine.configuration.automation.isAllowed, !machine.agent.isLocked, machine.agent.offers(GuestFeature.accessibility),
               machine.agent.offers(GuestFeature.exec)
         else { return .ready }
         // A desktop is waited for only where it logs in by itself, as SwiftVM sets them up: one that
@@ -1433,6 +1453,7 @@ extension AppModel {
                 isAllowed: configuration.automation.isAllowed,
                 features: GuestFeature.jobs.filter(machine.agent.offers)
             ),
+            locked: machine.agent.offers(GuestFeature.lock) ? machine.agent.isLocked : nil,
             networkMode: configuration.networkInterfaces.first.map { $0.usesSharedNetwork ? "shared" : "bridged" },
             bridgedInterfaceIdentifier: configuration.networkInterfaces.first?.bridgedInterfaceIdentifier
         )

@@ -334,6 +334,8 @@ public enum VMError: Error, LocalizedError {
 public enum GuestJobError: Error, LocalizedError, Equatable {
     /// The machine isn't to be driven from the command line.
     case notAllowed(name: String)
+    /// The guest is locked against this Mac.
+    case locked(name: String)
     /// No agent is connected: the guest has none, or isn't up yet.
     case noAgent(name: String)
     /// The agent that is connected doesn't do this kind of job. `version` is the agent's.
@@ -352,6 +354,8 @@ public enum GuestJobError: Error, LocalizedError, Equatable {
         switch self {
         case .notAllowed(let name):
             "Automation is turned off for “\(name)”."
+        case .locked(let name):
+            "“\(name)” is locked against this Mac."
         case .noAgent(let name):
             "The guest tools in “\(name)” don't answer. They aren't installed, or the guest is still starting up."
         case .notOffered(let name, let version):

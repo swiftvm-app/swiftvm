@@ -181,6 +181,7 @@ see [Automation](automation.md#what-works-where).
 | `cp <from> <to>` | [Copy a file or a folder](automation.md#files) into the guest or out of it. The guest's side is `<machine>:<path>`. `--root`, `--user <name>` |
 | `control <machine> allow --password <password>` | Have a macOS guest [let the guest tools read its screen](automation.md#macos-guests), once. Quick Create does it by itself |
 | `automation <machine> on\|off` | Enable or disable `exec`, `cp`, and `control`. See [Automation](automation.md#turning-it-off) |
+| `lock <machine> on\|off` | Lock a macOS guest against your Mac, or unlock it with `--password <password>` or `--password-stdin`. See [Locking a machine](automation.md#locking-a-machine) |
 | `mcp` | Serve all of this to AI agents as a [Model Context Protocol server](automation.md#mcp) |
 | `skill [install]` | Print [what an AI agent needs to know](automation.md#for-ai-agents), or install it as a skill |
 

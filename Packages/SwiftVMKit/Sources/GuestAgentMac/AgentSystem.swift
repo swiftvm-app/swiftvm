@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import OpenDirectory
 
 /// A request can't be carried out. Its text goes back to the app.
 struct AgentFailure: Error, Sendable, Equatable {
@@ -36,6 +37,13 @@ protocol AgentSystem: Sendable {
     func launch(_ command: [String], as account: AgentAccount) -> [String]
     /// Starts the agent's half in the session of `user`, who is logged in at the screen without it.
     func startSession(for user: uid_t)
+    /// Whether the system is locked against the Mac (``GuestFeature/lock``). Asked for every job.
+    func isLocked() -> Bool
+    /// Locks the system: SSH takes a password, and the agent takes no jobs.
+    func lock() throws
+    func unlock() throws
+    /// Whether `password` is that of `account`, and the account administers the system.
+    func isAdministrator(_ account: AgentAccount, password: String) -> Bool
 }
 
 /// macOS itself. Changing the clock, the time zone or the power takes root.
@@ -123,6 +131,60 @@ struct MacSystem: AgentSystem {
         // Nobody waits for it: it doesn't come back, and takes this agent down with everything else
         // within the second. The app has to have its answer before that.
         AgentLog.note("Shutting down at the app's request.")
+    }
+
+    /// What makes this system locked. The SSH server reads it for every connection, as launchd starts one
+    /// for each, so a lock holds for the next sign-in, and for as long as the file is there, whether the
+    /// agent runs or not. Its existence is the lock: whoever administers the guest can take it away.
+    static let lockFile = "/etc/ssh/sshd_config.d/000-swiftvm-lock.conf"
+    /// The line of the SSH server's configuration that has it read files like the lock.
+    static let sshConfigurationInclude = "Include /etc/ssh/sshd_config.d/*"
+
+    static let lockFileContents = """
+        # Written by SwiftVM's guest tools: this Mac is locked against the Mac it runs on.
+        # Signing in over SSH takes the account's password. Unlock it with `swiftvm lock <machine> off`.
+        PubkeyAuthentication no
+
+        """
+
+    func isLocked() -> Bool {
+        FileManager.default.fileExists(atPath: Self.lockFile)
+    }
+
+    func lock() throws {
+        // A lock that the SSH server doesn't read would say the system is locked when its keys still let anyone in.
+        let configuration = (try? String(contentsOfFile: "/etc/ssh/sshd_config", encoding: .utf8)) ?? ""
+        guard configuration.split(whereSeparator: \.isNewline).contains(where: {
+            $0.trimmingCharacters(in: .whitespaces) == Self.sshConfigurationInclude
+        }) else {
+            throw AgentFailure("This Mac's SSH server doesn't read /etc/ssh/sshd_config.d, so it can't be made to ask for a password.")
+        }
+        guard FileManager.default.createFile(
+            atPath: Self.lockFile, contents: Data(Self.lockFileContents.utf8), attributes: [.posixPermissions: 0o644]
+        ) else {
+            throw AgentFailure("\(Self.lockFile) couldn't be written.")
+        }
+        AgentLog.note("Locked against the Mac: SSH takes a password, and no jobs are taken.")
+    }
+
+    func unlock() throws {
+        do {
+            try FileManager.default.removeItem(atPath: Self.lockFile)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        } catch {
+            throw AgentFailure("\(Self.lockFile) couldn't be removed: \(error.localizedDescription)")
+        }
+        AgentLog.note("Unlocked by the Mac, with an administrator's password.")
+    }
+
+    func isAdministrator(_ account: AgentAccount, password: String) -> Bool {
+        guard let node = try? ODNode(session: .default(), type: ODNodeType(kODNodeTypeLocalNodes)),
+              let user = try? node.record(withRecordType: kODRecordTypeUsers, name: account.name, attributes: nil),
+              let administrators = try? node.record(withRecordType: kODRecordTypeGroups, name: "admin", attributes: nil),
+              (try? user.verifyPassword(password)) != nil
+        else { return false }
+        return (try? administrators.isMemberRecord(user)) != nil
     }
 
     func account(named name: String?) throws -> AgentAccount {

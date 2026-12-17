@@ -37,6 +37,8 @@ up to date.
   SSH installation succeeds.
 - The guests' host keys are kept apart from your own `known_hosts`. A guest's
   key is accepted the first time you connect and checked from then on.
+- A [locked](automation.md#locking-a-machine) macOS guest asks for the
+  account's password, with your key too.
 
 ### Choose a key for a new machine
 

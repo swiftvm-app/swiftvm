@@ -609,6 +609,8 @@ public final class VirtualMachine: Identifiable {
         guard configuration.automation.isAllowed else { throw GuestJobError.notAllowed(name: name) }
         guard state == .running, let backend else { throw VMError.notRunning(name: name) }
         guard agent.isConnected else { throw GuestJobError.noAgent(name: name) }
+        // The guest refuses for itself. Asking it would only take longer to say so.
+        guard !agent.isLocked else { throw GuestJobError.locked(name: name) }
         guard let feature = job.feature, agent.offers(feature) else {
             // The agent's version is the guest's word. What is shown of it is short and plain.
             let version = agent.version.map { ShownText.line($0, limit: 32) }
@@ -735,8 +737,43 @@ public final class VirtualMachine: Identifiable {
 
     private func drivableBackend() throws -> any VMBackend {
         guard configuration.automation.isAllowed else { throw GuestJobError.notAllowed(name: name) }
+        // The display, mouse and keyboard are this Mac's to use, and the guest has no say over them: only
+        // this keeps a locked guest from being driven from the command line.
+        guard !agent.isLocked else { throw GuestJobError.locked(name: name) }
         guard state == .running, let backend else { throw VMError.notRunning(name: name) }
         return backend
+    }
+
+    // MARK: Locking
+
+    /// Locks the guest against this Mac: its guest tools take no jobs, and SSH asks for a password.
+    public func lock() async throws {
+        try lockingAgent()
+        try check(await agent.lock())
+    }
+
+    /// Unlocks the guest with the password of its own account, its SSH user, or without one of whoever is
+    /// logged in at its screen. The guest checks the password, and that the account administers it.
+    public func unlock(password: String) async throws {
+        try lockingAgent()
+        let user = configuration.ssh.user
+        try check(await agent.unlock(user: user.isEmpty ? nil : user, password: password))
+    }
+
+    private func lockingAgent() throws {
+        guard state == .running else { throw VMError.notRunning(name: name) }
+        guard agent.isConnected else { throw GuestJobError.noAgent(name: name) }
+        guard agent.offers(GuestFeature.lock) else {
+            throw GuestJobError.notOffered(name: name, version: agent.version.map { ShownText.line($0, limit: 32) })
+        }
+    }
+
+    private func check(_ result: GuestRequestResult?) throws {
+        guard let result else { throw GuestJobError.noAnswer(name: name) }
+        guard result.ok else {
+            let reason = result.error.map { ShownText.line($0, limit: GuestJobError.longestReason) } ?? ""
+            throw GuestJobError.refused(reason.isEmpty ? "The guest tools in “\(name)” refused, without saying why." : reason)
+        }
     }
 
     /// Whether the guest scrolls the other way round than its wheel is turned. macOS does, until

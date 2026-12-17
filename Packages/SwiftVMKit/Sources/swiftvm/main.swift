@@ -147,6 +147,11 @@ Usage: swiftvm <command> [arguments]
   skill [install]                   Print what an AI agent needs to know to use this tool, or install it
                                     as a skill for agents on this Mac
   automation <machine> on|off       Let exec, cp and control work in the machine, or not
+  lock <machine> on|off [--password <password> | --password-stdin]
+                                    Lock the machine against this Mac: its guest tools take no jobs,
+                                    control can't drive it, and SSH asks for the account's password.
+                                    Unlocking takes the password of the machine's SSH user, who has to
+                                    administer the guest. For macOS guests, with guest tools 1.8
   quit [--cancel-creations]         Quit the app. It refuses while a machine is running, and while one
                                     is being created unless you add --cancel-creations
 
@@ -174,7 +179,7 @@ Machines
   open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
-  resize, compression, share, unshare, attach, eject, usb, install-tools, automation, share-clipboard
+  resize, compression, share, unshare, attach, eject, usb, install-tools, automation, lock, share-clipboard
 
 Network
   ip, forward, unforward, plug, unplug, network, network-interfaces
@@ -439,6 +444,9 @@ func printDetails(of machine: MachineSummary) {
             // `on (exec, input, accessibility)`, with what the connected guest tools do.
             let features = automation.features.isEmpty || !automation.isAllowed ? "" : " (\(automation.features.joined(separator: ", ")))"
             lines.append(("Automation", (automation.isAllowed ? "on" : "off") + features))
+        }
+        if let locked = details.locked {
+            lines.append(("Locked", locked ? "yes" : "no"))
         }
         lines.append(("Snapshots", String(details.snapshotCount)))
         lines.append(("Location", details.location))
@@ -755,6 +763,37 @@ case "automation":
         fail("Usage: swiftvm automation <machine> on|off")
     }
     if let machine = send(ControlRequest(command: .automation, machine: machine, isOn: arguments[1] == "on")).machines.first {
+        printDetails(of: machine)
+    }
+
+case "lock":
+    let machine = requireMachine()
+    var options = Array(arguments.dropFirst())
+    guard let state = options.first, ["on", "off"].contains(state) else {
+        fail("Usage: swiftvm lock <machine> on|off [--password <password> | --password-stdin]")
+    }
+    options.removeFirst()
+    var password: String?
+    if let index = options.firstIndex(of: "--password") {
+        guard index + 1 < options.count else { fail("--password needs a value.") }
+        password = options[index + 1]
+        options.removeSubrange(index...(index + 1))
+    }
+    if let index = options.firstIndex(of: "--password-stdin") {
+        guard password == nil else { fail("Give --password or --password-stdin, once.") }
+        options.remove(at: index)
+        do {
+            password = try PasswordInput.read()
+        } catch {
+            fail(error.localizedDescription)
+        }
+    }
+    rejectUnknownOptions(options, allowed: [])
+    guard state == "off" || password == nil else { fail("Locking takes no password. Unlocking does.") }
+    guard state == "on" || password != nil else {
+        fail("Unlocking takes the password of an account that administers the guest: --password <password> or --password-stdin.")
+    }
+    if let machine = send(ControlRequest(command: .lock, machine: machine, password: password, isOn: state == "on")).machines.first {
         printDetails(of: machine)
     }
 

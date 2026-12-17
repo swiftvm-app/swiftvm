@@ -20,7 +20,7 @@ public enum GuestProtocol {
     public static let maximumLineLength = 256 * 1024
     /// The version of the agent for macOS guests that is built from these sources, as it reports it
     /// when it connects. The agent for Linux keeps its own, in its script.
-    public static let macAgentVersion = "1.7"
+    public static let macAgentVersion = "1.8"
 
     /// The time on this Mac, in nanoseconds since 1970, as the agent takes it for setting the guest's clock.
     public static func currentTimeInNanoseconds() -> Int64 {
@@ -49,6 +49,11 @@ public enum GuestFeature {
     /// Says whether its system lets it do that, and helps the app to have it allowed:
     /// ``GuestJob/permission(_:)``. For systems that ask someone at the screen first.
     public static let permission = "permission"
+    /// Locks its system against the Mac on ``HostMessage/lock(id:)``, and unlocks it again on
+    /// ``HostMessage/unlock(id:user:password:)`` with an administrator's password. A locked system takes
+    /// no ``GuestJob``s and lets nobody sign in over SSH without a password. The agent says whether it
+    /// is locked in its `hello`.
+    public static let lock = "lock"
 
     /// The guest has a driver for a display whose size can change with the window. Said by agents in
     /// guests whose engine gives them a choice of display: Windows guests on QEMU.
@@ -84,20 +89,24 @@ public struct AgentHello: Codable, Sendable, Hashable {
     public var hostName: String?
     /// The ``GuestFeature``s the agent offers. Names this build doesn't know are kept and ignored.
     public var features: [String]
+    /// Whether the system is locked against the Mac. Only an agent that offers ``GuestFeature/lock``
+    /// says so.
+    public var locked: Bool
 
     public init(
         protocol: Int = GuestProtocol.version, agent: String, system: GuestSystem = GuestSystem(), hostName: String? = nil,
-        features: [String] = []
+        features: [String] = [], locked: Bool = false
     ) {
         self.protocol = `protocol`
         self.agent = agent
         self.system = system
         self.hostName = hostName
         self.features = features
+        self.locked = locked
     }
 
     private enum CodingKeys: String, CodingKey {
-        case `protocol`, agent, system, hostName, features
+        case `protocol`, agent, system, hostName, features, locked
     }
 
     public init(from decoder: any Decoder) throws {
@@ -107,6 +116,7 @@ public struct AgentHello: Codable, Sendable, Hashable {
         system = try container.decodeIfPresent(GuestSystem.self, forKey: .system) ?? GuestSystem()
         hostName = try container.decodeIfPresent(String.self, forKey: .hostName)
         features = try container.decodeIfPresent([String].self, forKey: .features) ?? []
+        locked = try container.decodeIfPresent(Bool.self, forKey: .locked) ?? false
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -118,6 +128,9 @@ public struct AgentHello: Codable, Sendable, Hashable {
         // An agent without any says nothing about them, as the agents did before there were features.
         if !features.isEmpty {
             try container.encode(features, forKey: .features)
+        }
+        if locked {
+            try container.encode(locked, forKey: .locked)
         }
     }
 
@@ -497,6 +510,12 @@ public enum HostMessage: Sendable, Hashable {
     /// Move the window with this ``GuestWindow/id`` and give it a size, both without its shadow, as
     /// ``GuestWindow`` has them. Only to an agent that offers ``GuestFeature/seamless``.
     case resizeWindow(Int64, x: Int, y: Int, width: Int, height: Int)
+    /// Lock the system against the Mac. Only to an agent that offers ``GuestFeature/lock``.
+    case lock(id: Int)
+    /// Unlock the system, if `password` is that of the account named `user`, or without a name of
+    /// whoever is logged in at the screen, and that account administers the system. Only to an agent
+    /// that offers ``GuestFeature/lock``.
+    case unlock(id: Int, user: String?, password: String)
     /// A kind of message this build doesn't know.
     case unknown(type: String)
 }
@@ -505,7 +524,7 @@ public enum HostMessage: Sendable, Hashable {
 
 private enum MessageKey: String, CodingKey {
     case type, id, `protocol`, interfaces, nanoseconds, tag, mountPoint, identifier, text, folders, width, height, scale
-    case enabled, window, x, y
+    case enabled, window, x, y, user, password
 }
 
 /// A shared folder with a device of its own, as a Linux guest on QEMU has: a 9p device per folder.
@@ -644,6 +663,14 @@ extension HostMessage: Codable {
                 width: try container.decode(Int.self, forKey: .width),
                 height: try container.decode(Int.self, forKey: .height)
             )
+        case "lock":
+            self = .lock(id: try container.decode(Int.self, forKey: .id))
+        case "unlock":
+            self = .unlock(
+                id: try container.decode(Int.self, forKey: .id),
+                user: try container.decodeIfPresent(String.self, forKey: .user),
+                password: try container.decode(String.self, forKey: .password)
+            )
         default:
             self = .unknown(type: type)
         }
@@ -708,6 +735,14 @@ extension HostMessage: Codable {
             try container.encode(y, forKey: .y)
             try container.encode(width, forKey: .width)
             try container.encode(height, forKey: .height)
+        case .lock(let id):
+            try container.encode("lock", forKey: .type)
+            try container.encode(id, forKey: .id)
+        case .unlock(let id, let user, let password):
+            try container.encode("unlock", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encodeIfPresent(user, forKey: .user)
+            try container.encode(password, forKey: .password)
         case .unknown(let type):
             try container.encode(type, forKey: .type)
         }
@@ -718,7 +753,9 @@ extension HostMessage {
     /// The `id` an answer to this message has to carry, if it is a request.
     public var requestID: Int? {
         switch self {
-        case .setClock(let id, _), .mountSharedFolders(let id, _, _, _), .shutDown(let id), .setTimeZone(let id, _): id
+        case .setClock(let id, _), .mountSharedFolders(let id, _, _, _), .shutDown(let id), .setTimeZone(let id, _),
+             .lock(let id), .unlock(let id, _, _):
+            id
         case .hello, .clipboard, .displaySize, .seamless, .activateWindow, .hitTest, .pointerHandoff,
              .moveWindow, .resizeWindow, .unknown:
             nil

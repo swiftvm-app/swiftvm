@@ -21,6 +21,7 @@ connection.
 | `swiftvm control` [knows what is on the screen by its parts](automation.md#the-desktop) | Logged-in desktop | Logged-in desktop, once [macOS allows it](automation.md#macos-guests), which Quick Create sees to | Logged-in desktop |
 | The display follows the window | Works without the guest tools | Works without the guest tools | Yes, with the driver they bring |
 | [Seamless Mode](windows-guests.md#seamless-mode) shows each app in its own window | No | No | Yes, from version 1.4 |
+| [Locking](automation.md#locking-a-machine) the guest against your Mac | No | Yes, from version 1.8 | No |
 
 ## Which machines have them
 

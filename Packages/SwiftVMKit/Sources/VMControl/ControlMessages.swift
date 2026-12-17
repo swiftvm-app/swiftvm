@@ -105,6 +105,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         case control
         /// Let the machine be given jobs or be controlled or not, as ``ControlRequest/isOn`` says.
         case automation
+        /// Lock the machine's guest against this Mac, or unlock it with ``ControlRequest/password``, as
+        /// ``ControlRequest/isOn`` says.
+        case lock
         /// Have a macOS guest let its guest tools read the screen, by answering its question with
         /// ``ControlRequest/password``.
         case allowAccessibility = "allow-accessibility"
@@ -267,9 +270,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     /// For `install-tools`: plug in the guest tools disc instead of installing over SSH.
     public var usesDisc: Bool?
     /// For `install-tools` over SSH and for `control <machine> allow`: the guest account's password, which
-    /// macOS wants before it lets anything be installed, or allowed.
+    /// macOS wants before it lets anything be installed, or allowed. For `lock` off: the password of an
+    /// account that administers the guest.
     public var password: String?
-    /// For `share-clipboard`, `usb-auto` and `automation`: whether it is to be on.
+    /// For `share-clipboard`, `usb-auto`, `automation` and `lock`: whether it is to be on.
     public var isOn: Bool?
     /// For the `usb-` commands that deal with one device: its number in the list, its `vendor:product`,
     /// its serial number or its name.
@@ -501,6 +505,9 @@ public struct MachineDetails: Codable, Sendable, Equatable {
     public var setup: Setup?
     /// Whether the machine can be given jobs, and which. `nil` from an app that doesn't say.
     public var automation: Automation?
+    /// Whether the guest is locked against this Mac. `nil` while no guest tools that can lock it are
+    /// connected, and from an app that doesn't say.
+    public var locked: Bool?
 
     public struct Automation: Codable, Sendable, Equatable {
         public var isAllowed: Bool
@@ -545,7 +552,7 @@ public struct MachineDetails: Codable, Sendable, Equatable {
         location: String, macAddress: String?, drives: [Drive], sharedFolders: [Folder], forwards: [Forward]? = nil,
         snapshotCount: Int, guestTools: GuestTools? = nil, sharesClipboard: Bool? = nil,
         usbDevices: [USBDeviceSummary]? = nil, usbAutoConnect: [String]? = nil, setup: Setup? = nil,
-        automation: Automation? = nil, networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil
+        automation: Automation? = nil, locked: Bool? = nil, networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil
     ) {
         self.location = location
         self.macAddress = macAddress
@@ -559,6 +566,7 @@ public struct MachineDetails: Codable, Sendable, Equatable {
         self.usbAutoConnect = usbAutoConnect
         self.setup = setup
         self.automation = automation
+        self.locked = locked
         self.networkMode = networkMode
         self.bridgedInterfaceIdentifier = bridgedInterfaceIdentifier
     }

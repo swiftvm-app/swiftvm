@@ -88,6 +88,10 @@ final class AgentJobs: @unchecked Sendable {
 
     private func carryOut(on descriptor: Int32) {
         guard let line = GuestJobLine.read(from: descriptor, timeout: requestTimeout) else { return }
+        guard !system.isLocked() else {
+            GuestJobLine.answer(.refusal("This Mac is locked against the Mac it runs on, and its guest tools take no jobs from there. An administrator of the guest unlocks it."), on: descriptor)
+            return
+        }
         guard let job = GuestMessageCoding.message(GuestJob.self, from: line) else {
             GuestJobLine.answer(.refusal("That isn't a job."), on: descriptor)
             return

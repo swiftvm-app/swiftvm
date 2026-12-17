@@ -292,6 +292,48 @@ swiftvm automation desk off
 guest. A command that is already running isn't stopped: end the `swiftvm` that
 started it.
 
+## Locking a machine
+
+Anything on your Mac that runs as you can turn automation back on, and SSH with
+your key needs no password. To keep a macOS guest closed to your Mac unless
+someone gives a password, lock it. It is off unless you turn it on.
+
+```bash
+swiftvm lock desk on
+swiftvm lock desk off --password '…'   # or --password-stdin
+```
+
+In the app, choose **Lock…** in the **Automation** pane of the machine's
+settings.
+
+While it is locked:
+
+- The guest tools refuse `exec`, `cp`, and what `control` asks of them, and the
+  app refuses to use the guest's screen, mouse, and keyboard for `control`.
+- SSH asks for the account's password, with your key too. Sessions that are
+  already open stay open, and so do commands that are already running.
+- You use the machine's window as before. Shared folders and the clipboard stay
+  as you set them.
+
+Unlocking takes the password of the machine's account, its [SSH user](ssh.md),
+or without one of whoever is logged in at its screen. The account has to be an
+administrator of the guest. The guest checks the password itself, one attempt
+at a time, and answers a wrong one after 3 seconds.
+
+The guest keeps the lock across restarts, in
+`/etc/ssh/sshd_config.d/000-swiftvm-lock.conf`. An administrator in the guest
+can unlock it by deleting that file. Locking needs guest tools 1.8 or later.
+`swiftvm info` shows `Locked: yes` or `no` while they are connected.
+
+What a lock doesn't cover:
+
+- The machine's disk and saved memory are files on your Mac, which anything
+  running as you can read. Keep private files encrypted inside the guest, for
+  example in an encrypted disk image, and don't suspend the machine or take
+  snapshots of its memory.
+- Going back to a snapshot taken before the machine was locked brings it back
+  unlocked.
+
 ## For AI agents
 
 `swiftvm skill` prints what an agent needs to know, of the same version as the tool
