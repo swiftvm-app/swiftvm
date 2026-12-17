@@ -13,6 +13,8 @@ private final class AgentBackend: VMBackend {
     let canRequestStop = true
     /// What the agent says it does, in its hello.
     var features = [GuestFeature.exec]
+    /// Whether the agent says its guest is locked against the Mac.
+    var locked = false
     /// What the agent answers a job with.
     var jobAnswer = GuestJobAnswer(ok: true)
     var jobOutput = Data()
@@ -71,7 +73,7 @@ private final class AgentBackend: VMBackend {
         _ = fcntl(guest, F_SETNOSIGPIPE, 1)
         switch port {
         case GuestProtocol.agentPort:
-            let hello = AgentMessage.hello(AgentHello(agent: "9.9", features: features))
+            let hello = AgentMessage.hello(AgentHello(agent: "9.9", features: features, locked: locked))
             Thread.detachNewThread {
                 _ = ByteRelay.writeAll(ArraySlice(GuestMessageCoding.line(for: hello)), to: guest)
                 // The line stays open for as long as the app keeps it: what it asks goes unanswered.
@@ -269,6 +271,21 @@ private final class AgentProvider: VMBackendProvider {
         try machine.updateConfiguration { $0.automation.isAllowed = false }
         await #expect(throws: GuestJobError.notAllowed(name: "Web")) { _ = try await machine.frame() }
         #expect(provider.backend.deskCalls.count == 3)
+        await machine.forceStop()
+    }
+
+    @Test func aLockedGuestIsNeitherGivenJobsNorDriven() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        provider.backend.features = [GuestFeature.exec, GuestFeature.input, GuestFeature.lock]
+        provider.backend.locked = true
+        let machine = try await startMachine(family: .macOS)
+        await #expect(throws: GuestJobError.locked(name: "Web")) { _ = try await machine.openJob(.exec(.init(arguments: ["true"]))) }
+        // The guest has no say over the machine's own display, mouse and keyboard: the app refuses for it.
+        await #expect(throws: GuestJobError.locked(name: "Web")) { _ = try await machine.frame() }
+        await #expect(throws: GuestJobError.locked(name: "Web")) { try await machine.pointer(.init(action: .click, x: 4, y: 2)) }
+        await #expect(throws: GuestJobError.locked(name: "Web")) { try await machine.press(.init(text: "ls\n")) }
+        #expect(provider.backend.jobs.isEmpty)
+        #expect(provider.backend.deskCalls.isEmpty)
         await machine.forceStop()
     }
 

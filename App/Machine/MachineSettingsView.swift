@@ -1,3 +1,4 @@
+import GuestChannel
 import SwiftUI
 import Virtualization
 import VMControl
@@ -121,6 +122,7 @@ struct MachineSettingsView: View {
     @State private var macAddressProblem: String?
     @State private var isResizingDisk = false
     @State private var isChangingCompression = false
+    @State private var isChangingLock = false
     @State private var bridgeInterfaces: [BridgedNetworking.Interface] = []
 
     private var configuration: VMConfiguration { machine.configuration }
@@ -259,6 +261,7 @@ struct MachineSettingsView: View {
             keyboardSection
         case .automation:
             automationSection
+            lockSection
         case .startup:
             bootSection
         }
@@ -580,6 +583,33 @@ struct MachineSettingsView: View {
             Toggle("Allow Automation", isOn: binding(\.automation.isAllowed))
         } footer: {
             Text("AI agents and scripts see and work the virtual machine's desktop with swiftvm control <machine>, at a login screen too, and run commands in it with swiftvm exec. For agents: swiftvm skill and swiftvm mcp.")
+        }
+    }
+
+    /// Locking is up to the guest, whose tools say whether they can.
+    @ViewBuilder
+    private var lockSection: some View {
+        if configuration.os.family == .macOS {
+            let canLock = machine.agent.offers(GuestFeature.lock)
+            Section {
+                LabeledContent("Locked Against This Mac") {
+                    HStack {
+                        if canLock {
+                            Text(machine.agent.isLocked ? "Locked" : "Not locked")
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(machine.agent.isLocked ? "Unlock…" : "Lock…") { isChangingLock = true }
+                            .disabled(!canLock)
+                            .popover(isPresented: $isChangingLock, arrowEdge: .bottom) {
+                                LockMachineView(machine: machine)
+                            }
+                    }
+                }
+            } footer: {
+                Text(canLock
+                    ? "A locked guest takes no commands from this Mac, isn't worked with swiftvm control, and asks for a password over SSH. Unlocking takes the password of an account that administers it."
+                    : "To lock the guest against this Mac, start the virtual machine with guest tools 1.8 or later.")
+            }
         }
     }
 

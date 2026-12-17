@@ -24,6 +24,9 @@ final class AgentDaemon: @unchecked Sendable {
     var lookInterval: TimeInterval = 30
     /// How often to see that whoever is logged in at the screen has the agent's half in their session.
     var sessionCheckInterval: TimeInterval = 10
+    /// How long a wrong password to unlock with is answered after. With one attempt at a time, it keeps
+    /// whoever guesses from the Mac to a few guesses a minute.
+    var wrongPasswordPause: TimeInterval = 3
 
     private let system: any AgentSystem
     private let queue: DispatchQueue
@@ -36,6 +39,8 @@ final class AgentDaemon: @unchecked Sendable {
     private var sessionWantsClipboard = false
     /// Where the system is asked for what it takes its time over, one thing after the other.
     private let slowWork = DispatchQueue(label: "SwiftVM guest agent, slow work")
+    /// Where passwords to unlock with are tried, one after the other.
+    private let unlocking = DispatchQueue(label: "SwiftVM guest agent, unlocking")
     private var sources: [any DispatchSourceProtocol] = []
     private var addressWatcher: AddressWatcher?
     private var isLookDue = false
@@ -194,8 +199,9 @@ final class AgentDaemon: @unchecked Sendable {
             agent: version, system: system.describe(), hostName: system.hostName(),
             features: [
                 GuestFeature.clipboard, GuestFeature.timeZone, GuestFeature.exec, GuestFeature.input,
-                GuestFeature.accessibility, GuestFeature.permission,
-            ]
+                GuestFeature.accessibility, GuestFeature.permission, GuestFeature.lock,
+            ],
+            locked: system.isLocked()
         )))
         reportAddresses(always: true)
         // Someone logged in while the app wasn't there to ask.
@@ -277,6 +283,25 @@ final class AgentDaemon: @unchecked Sendable {
             }
         case .shutDown(let id):
             answer(id) { try system.shutDown() }
+        case .lock(let id):
+            answer(id) { try system.lock() }
+        case .unlock(let id, let user, let password):
+            let asking = app
+            unlocking.async { [weak self, system, wrongPasswordPause] in
+                let outcome = Result {
+                    let account = try system.account(named: user)
+                    guard system.isAdministrator(account, password: password) else {
+                        Thread.sleep(forTimeInterval: wrongPasswordPause)
+                        throw AgentFailure("That isn't the password of “\(account.name.prefix(64))”, or that account doesn't administer this Mac.")
+                    }
+                    try system.unlock()
+                }
+                guard let self else { return }
+                queue.async { [self] in
+                    guard let asking, app === asking else { return }
+                    answer(id) { try outcome.get() }
+                }
+            }
         case .mountSharedFolders(let id, _, _, _):
             answer(id) { throw AgentFailure("macOS mounts the shared folders by itself, under /Volumes/My Shared Files.") }
         case .clipboard(let text):

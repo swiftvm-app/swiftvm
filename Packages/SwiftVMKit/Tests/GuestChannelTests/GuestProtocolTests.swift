@@ -87,6 +87,22 @@ import Testing
         #expect(line == #"{"agent":"1.0","protocol":1,"system":{"id":"ubuntu"},"type":"hello"}"# + "\n")
     }
 
+    @Test func aGuestIsLockedAndUnlockedWithRequests() {
+        // What the agent in a guest parses; changing one changes the protocol.
+        #expect(text(.lock(id: 11)) == #"{"id":11,"type":"lock"}"# + "\n")
+        #expect(text(.unlock(id: 12, user: "user", password: "pass word")) == #"{"id":12,"password":"pass word","type":"unlock","user":"user"}"# + "\n")
+        // Without an account, the guest takes whoever is logged in at its screen.
+        #expect(text(.unlock(id: 13, user: nil, password: "p")) == #"{"id":13,"password":"p","type":"unlock"}"# + "\n")
+        #expect(HostMessage.lock(id: 11).requestID == 11)
+        #expect(HostMessage.unlock(id: 12, user: nil, password: "p").requestID == 12)
+
+        // An agent that can lock says whether it is. One from before that says nothing, and isn't.
+        #expect(decode(#"{"type":"hello","protocol":1,"agent":"1.8","features":["lock"],"locked":true}"#)
+            == .hello(AgentHello(agent: "1.8", features: [GuestFeature.lock], locked: true)))
+        #expect(decode(#"{"type":"hello","protocol":1,"agent":"1.7","features":["exec"]}"#)
+            == .hello(AgentHello(agent: "1.7", features: [GuestFeature.exec], locked: false)))
+    }
+
     @Test func copiedTextThatIsTooLongForAMessageIsNotOne() throws {
         let fits = String(repeating: "a", count: 200_000)
         let line = try #require(GuestMessageCoding.clipboardLine(fits, as: HostMessage.clipboard(text:)))

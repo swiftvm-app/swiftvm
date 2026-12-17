@@ -64,6 +64,8 @@ extension AppModel {
     /// The caller holds the installation slot through disc preparation and recovery too.
     private func installGuestToolsUnchecked(on machine: VirtualMachine, password: String? = nil) async throws {
         try requireRunningGuest(machine)
+        // Neither the tools nor SSH with a key let this Mac in, and over SSH the installer would only say so less clearly.
+        guard !machine.agent.isLocked else { throw GuestJobError.locked(name: machine.name) }
         if canInstallThroughAgent(on: machine), let version = guestToolsVersion(for: machine) {
             let startCount = machine.startCount
             let attached = Set(machine.configuration.removableImages.map(\.id))

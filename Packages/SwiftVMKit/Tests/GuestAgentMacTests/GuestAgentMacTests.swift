@@ -6,15 +6,15 @@ import Testing
 
 /// A system that only writes down what it is asked to do.
 private final class PretendSystem: AgentSystem, @unchecked Sendable {
-    private let lock = NSLock()
+    private let guarding = NSLock()
     private var done: [String] = []
     private var held = [GuestInterface(name: "en0", mac: "d2:1e:46:b8:05:2c", addresses: ["192.168.231.10"])]
 
     /// What the agent has done to the system, in order.
-    var calls: [String] { lock.withLock { done } }
+    var calls: [String] { guarding.withLock { done } }
 
     func setInterfaces(_ interfaces: [GuestInterface]) {
-        lock.withLock { held = interfaces }
+        guarding.withLock { held = interfaces }
     }
 
     func describe() -> GuestSystem {
@@ -22,27 +22,27 @@ private final class PretendSystem: AgentSystem, @unchecked Sendable {
     }
 
     func hostName() -> String? { "test-mac.local" }
-    func interfaces() -> [GuestInterface] { lock.withLock { held } }
+    func interfaces() -> [GuestInterface] { guarding.withLock { held } }
 
     func setClock(nanoseconds: Int64) throws {
-        lock.withLock { done.append("clock \(nanoseconds)") }
+        guarding.withLock { done.append("clock \(nanoseconds)") }
     }
 
     /// How long the system takes over a time zone.
     var timeZoneDelay: TimeInterval {
-        get { lock.withLock { delay } }
-        set { lock.withLock { delay = newValue } }
+        get { guarding.withLock { delay } }
+        set { guarding.withLock { delay = newValue } }
     }
     private var delay: TimeInterval = 0
 
     func setTimeZone(_ identifier: String) throws {
         guard TimeZoneName.isValid(identifier) else { throw AgentFailure("“\(identifier)” isn't the name of a time zone.") }
         Thread.sleep(forTimeInterval: timeZoneDelay)
-        lock.withLock { done.append("time zone \(identifier)") }
+        guarding.withLock { done.append("time zone \(identifier)") }
     }
 
     func shutDown() throws {
-        lock.withLock { done.append("shut down") }
+        guarding.withLock { done.append("shut down") }
     }
 
     /// The only account there is: whoever runs the tests.
@@ -58,7 +58,36 @@ private final class PretendSystem: AgentSystem, @unchecked Sendable {
     }
 
     func startSession(for user: uid_t) {
-        lock.withLock { done.append("start session \(user)") }
+        guarding.withLock { done.append("start session \(user)") }
+    }
+
+    /// The password of the only account, which administers this pretend Mac.
+    static let password = "password"
+
+    var locked: Bool {
+        get { guarding.withLock { isHeldLocked } }
+        set { guarding.withLock { isHeldLocked = newValue } }
+    }
+    private var isHeldLocked = false
+
+    func isLocked() -> Bool { locked }
+
+    func lock() throws {
+        guarding.withLock {
+            isHeldLocked = true
+            done.append("lock")
+        }
+    }
+
+    func unlock() throws {
+        guarding.withLock {
+            isHeldLocked = false
+            done.append("unlock")
+        }
+    }
+
+    func isAdministrator(_ account: AgentAccount, password: String) -> Bool {
+        password == Self.password
     }
 }
 
@@ -298,6 +327,43 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         let stillThere = await connection.request { .setClock(id: $0, nanoseconds: 1) }
         #expect(stillThere?.ok == true)
         connection.close()
+    }
+
+    @Test func staysLockedUntilAnAdministratorUnlocksIt() async {
+        let daemon = makeDaemon()
+        daemon.wrongPasswordPause = 0
+        let connection = connectApp(to: daemon)
+        var messages = connection.messages.makeAsyncIterator()
+        guard case .hello(let hello) = await messages.next() else {
+            Issue.record("the agent didn't say hello first")
+            return
+        }
+        #expect(hello.offers(GuestFeature.lock))
+        #expect(!hello.locked)
+
+        #expect(await connection.request { .lock(id: $0) }?.ok == true)
+        #expect(system.locked)
+        // Neither a wrong password, nor the right one for an account that isn't there, unlocks it.
+        let wrong = await connection.request { .unlock(id: $0, user: nil, password: "guess") }
+        #expect(wrong?.ok == false)
+        #expect(wrong?.error?.contains("password") == true)
+        #expect(await connection.request { .unlock(id: $0, user: "nobody-here", password: PretendSystem.password) }?.ok == false)
+        #expect(system.locked)
+
+        // The app that connects next is told it is locked.
+        let next = connectApp(to: daemon)
+        var nextMessages = next.messages.makeAsyncIterator()
+        guard case .hello(let nextHello) = await nextMessages.next() else {
+            Issue.record("the agent didn't say hello again")
+            return
+        }
+        #expect(nextHello.locked)
+
+        #expect(await next.request { .unlock(id: $0, user: nil, password: PretendSystem.password) }?.ok == true)
+        #expect(!system.locked)
+        #expect(system.calls == ["lock", "unlock"])
+        connection.close()
+        next.close()
     }
 
     @Test func aRequestFromALaterAppGetsANo() async {
@@ -907,6 +973,18 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         let later = send(.unknown(type: "record-screen"), to: daemon)
         defer { later.hangUp() }
         #expect(await later.receive(GuestJobAnswer.self)?.error?.contains("record-screen") == true)
+    }
+
+    @Test func aLockedMacTakesNoJobs() async {
+        system.locked = true
+        let daemon = AgentDaemon(system: system, queue: queue)
+        for job in [GuestJob.exec(.init(arguments: ["true"], user: "root")), .tree(.init())] {
+            let mac = send(job, to: daemon)
+            defer { mac.hangUp() }
+            let answer = await mac.receive(GuestJobAnswer.self)
+            #expect(answer?.ok == false)
+            #expect(answer?.error?.contains("locked") == true)
+        }
     }
 
     @Test func theScreenIsNobodysWhileNobodyIsLoggedIn() async {

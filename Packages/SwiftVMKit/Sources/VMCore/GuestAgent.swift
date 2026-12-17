@@ -32,6 +32,8 @@ public final class GuestAgent {
     public var setsTimeZone: Bool { hello?.offers(GuestFeature.timeZone) == true }
     /// What the connected agent offers beyond what every agent does, by the names in ``GuestFeature``.
     public var features: [String] { hello?.features ?? [] }
+    /// Whether the guest is locked against this Mac, as its agent says.
+    public var isLocked: Bool { hello?.locked == true }
 
     /// Whether the connected agent offers `feature`.
     public func offers(_ feature: String) -> Bool {
@@ -69,6 +71,9 @@ public final class GuestAgent {
     @ObservationIgnored public var requestTimeout: Duration = .seconds(5)
     /// How long it gets to change the time zone, which takes a guest that is busy starting up its time.
     @ObservationIgnored public var timeZoneTimeout: Duration = .seconds(30)
+    /// How long it gets to try a password to unlock with. It tries one at a time, and answers a wrong one
+    /// after a pause.
+    @ObservationIgnored public var unlockTimeout: Duration = .seconds(30)
 
     @ObservationIgnored private var link: Task<Void, Never>?
     @ObservationIgnored private var connection: GuestAgentConnection?
@@ -163,6 +168,27 @@ public final class GuestAgent {
     public func setTimeZone(_ identifier: String) async -> Bool {
         guard setsTimeZone, let connection else { return false }
         return await connection.request(timeout: timeZoneTimeout) { .setTimeZone(id: $0, identifier: identifier) }?.ok == true
+    }
+
+    /// Locks the guest against this Mac. The agent's answer, or `nil` when there was none.
+    func lock() async -> GuestRequestResult? {
+        await changeLock(to: true, timeout: requestTimeout) { .lock(id: $0) }
+    }
+
+    /// Unlocks the guest with the password of `user`, or of whoever is logged in at its screen, who has to
+    /// administer it. The agent's answer, or `nil` when there was none.
+    func unlock(user: String?, password: String) async -> GuestRequestResult? {
+        await changeLock(to: false, timeout: unlockTimeout) { .unlock(id: $0, user: user, password: password) }
+    }
+
+    private func changeLock(to locked: Bool, timeout: Duration, _ message: @Sendable (Int) -> HostMessage) async -> GuestRequestResult? {
+        guard offers(GuestFeature.lock), let connection else { return nil }
+        let result = await connection.request(timeout: timeout, message)
+        // The agent says so again when it next connects.
+        if result?.ok == true, self.connection === connection {
+            hello?.locked = locked
+        }
+        return result
     }
 
     /// Tells the guest that `text` was copied on this Mac. Returns `false` when there is no agent that
