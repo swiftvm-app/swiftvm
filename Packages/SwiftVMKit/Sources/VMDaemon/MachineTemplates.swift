@@ -22,12 +22,12 @@ extension MachineHost {
         templateSaves[machine.id]?.cancel()
     }
 
-    public func cancelTemplateSaves() {
+    func cancelTemplateSaves() {
         templateSaves.values.forEach { $0.cancel() }
     }
 
     /// The machines that are being saved as templates, which to another disk can take a long time.
-    public var machinesBeingSavedAsTemplates: [VirtualMachine] {
+    var machinesBeingSavedAsTemplates: [VirtualMachine] {
         library.machines.filter { templateSaves[$0.id] != nil }
     }
 

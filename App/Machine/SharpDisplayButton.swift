@@ -62,6 +62,6 @@ struct SharpDisplayButton: View {
             machine.lastError = VMErrorInfo(title: "Couldn't save the new screen size", message: error.localizedDescription)
             return
         }
-        Task { await model.shutDown(machine, thenRestart: true) }
+        Task { await model.host.shutDown(machine, thenRestart: true) }
     }
 }

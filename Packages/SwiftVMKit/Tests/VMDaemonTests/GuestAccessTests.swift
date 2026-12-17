@@ -2,7 +2,7 @@ import AgentControl
 import CoreGraphics
 import Foundation
 import Testing
-@testable import SwiftVM
+@testable import VMDaemon
 
 @Suite struct GuestAccessTests {
     @Test func theSwitchIsAtTheEndOfTheLineThatNamesTheGuestTools() throws {

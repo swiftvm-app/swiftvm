@@ -70,7 +70,7 @@ struct MenuBarPanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(AppIdentity.current.name)
                     .font(.headline)
-                Text(MachineListing.headline(running: model.activeMachines.count, total: model.host.library.machines.count))
+                Text(MachineListing.headline(running: model.host.activeMachines.count, total: model.host.library.machines.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -254,7 +254,7 @@ struct MenuBarPanel: View {
         Task { @MainActor in
             let machines = model.host.library.removableMachines
             guard !machines.isEmpty else { return }
-            let permanently = model.deletesMachinesPermanently
+            let permanently = model.host.settings.deletesMachinesPermanently
             let alert = NSAlert()
             alert.alertStyle = .warning
             let others = model.host.library.machines.count - machines.count
@@ -276,7 +276,7 @@ struct MenuBarPanel: View {
             delete.keyEquivalent = ""
             model.windows.bringAppForward()
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            model.delete(machines)
+            model.host.delete(machines)
         }
     }
 

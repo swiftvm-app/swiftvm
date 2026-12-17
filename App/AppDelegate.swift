@@ -1,5 +1,6 @@
 import AppKit
 import VMCore
+import VMDaemon
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -33,6 +34,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Whether macOS has put the question of quitting to the app since the app last asked to quit.
     private static var wasAskedToTerminate = false
 
+    private static var unattendedQuitTimer: Timer?
+
+    /// Give the command-line tool time to receive its answer.
+    static func quitUnattended() {
+        unattendedQuitTimer = terminate(after: 0.2)
+    }
+
+    private static func cancelUnattendedQuit() {
+        AppModel.shared.host.cancelUnattendedQuit()
+        unattendedQuitTimer?.invalidate()
+        unattendedQuitTimer = nil
+    }
+
     /// Asks the app to quit from the run loop, not from the task that wants it to.
     ///
     /// A quit that is asked for inside a task and answered with "later" never finishes. The answer is
@@ -50,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // sheet is open. A quit for the command-line tool is off with it. Left on, the app
                 // would turn every command down as "quitting" for as long as it runs.
                 if !wasAskedToTerminate {
-                    AppModel.shared.cancelUnattendedQuit()
+                    cancelUnattendedQuit()
                 }
             }
         }
@@ -61,84 +75,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Quitting with machines running would cut their power, so offer to suspend or shut them down first.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Self.wasAskedToTerminate = true
-        let model = AppModel.shared
-        let moving = model.host.machinesBeingMoved
-        if !moving.isEmpty, !model.isQuittingUnattended {
-            // Copying a machine to another disk is work on its files that isn't over in a moment. It
-            // can be called off at no cost: the machine is where it was until it has arrived.
-            let alert = NSAlert()
+        let host = AppModel.shared.host
+        switch host.prepareToQuit(confirmCancellation: confirmCancellation, chooseAction: chooseAction) {
+        case .cancel:
+            Self.cancelUnattendedQuit()
+            return .terminateCancel
+        case .retryWhenIdle:
+            Task {
+                await host.waitForWorkOnMachineFiles()
+                Self.terminate()
+            }
+            return .terminateCancel
+        case .now:
+            return .terminateNow
+        case .afterStopping(let task):
+            Task {
+                await task.value
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+    }
+
+    private func confirmCancellation(of work: MachineHost.QuitWork) -> Bool {
+        let alert = NSAlert()
+        switch work {
+        case .moves(let moving):
             alert.messageText = moving.count == 1
                 ? "“\(moving[0].name)” is still being moved."
                 : "\(moving.count) virtual machines are still being moved."
             alert.informativeText = "If you quit now, the move is cancelled and the virtual machine stays where it was."
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
-            model.host.cancelMoves()
-        }
-        let converting = model.host.machinesBeingConverted
-        if !converting.isEmpty, !model.isQuittingUnattended {
-            // Writing a disk out in another format takes as long as there is on it, and can be called
-            // off at no cost as well: the machine goes by the disk it had until the new one is whole.
-            let alert = NSAlert()
+        case .conversions(let converting):
             alert.messageText = converting.count == 1
                 ? "The disk of “\(converting[0].name)” is still being converted."
                 : "The disks of \(converting.count) virtual machines are still being converted."
             alert.informativeText = "If you quit now, the conversion is cancelled and the disk stays as it was."
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
-            model.host.cancelConversions()
-        }
-        let saving = model.host.machinesBeingSavedAsTemplates
-        if !saving.isEmpty, !model.isQuittingUnattended {
-            // Like a move, a template that is saved on another disk is copied there, and can be called
-            // off at no cost: the machine it is saved from isn't touched.
-            let alert = NSAlert()
+        case .templateSaves(let saving):
             alert.messageText = saving.count == 1
                 ? "“\(saving[0].name)” is still being saved as a template."
                 : "\(saving.count) virtual machines are still being saved as templates."
             alert.informativeText = "If you quit now, the template isn't saved. The virtual machine stays as it is."
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
-            model.host.cancelTemplateSaves()
-        }
-        if model.isWorkingOnMachineFiles {
-            // A snapshot, a copy or a resize is over in a moment, and so is a move, a conversion or
-            // a template that was called off.
-            // Let it finish, then ask again.
-            Task {
-                await model.waitForWorkOnMachineFiles()
-                Self.terminate()
-            }
-            return .terminateCancel
-        }
-        if model.isQuittingUnattended {
-            // The command-line tool asked, so there is nobody to put a question to, and nothing to ask:
-            // it was told that machines being created are given up, and none is running.
-            guard model.activeMachines.isEmpty else {
-                // Not expected, as nothing starts once that quit is agreed to. Staying open costs nothing.
-                return stayOpen()
-            }
-            cancelCreations()
-            return .terminateNow
-        }
-        let creating = model.host.creationsInProgress
-        if !creating.isEmpty {
-            let alert = NSAlert()
+        case .creations(let creating):
             alert.messageText = creating.count == 1
                 ? "“\(creating[0].name)” is still being created."
                 : "\(creating.count) virtual machines are still being created."
             alert.informativeText = "If you quit now, this is cancelled. A download carries on where it stopped the next time you create the virtual machine; an installation starts over."
-            alert.addButton(withTitle: "Quit")
-            alert.addButton(withTitle: "Cancel")
-            guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
         }
-        cancelCreations()
-        let active = model.activeMachines
-        guard !active.isEmpty else { return .terminateNow }
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
 
+    private func chooseAction(for active: [VirtualMachine]) -> MachineHost.QuitAction? {
         let alert = NSAlert()
         alert.messageText = active.count == 1
             ? "“\(active[0].name)” is still running."
@@ -156,54 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Shut Down and Quit")
 
         switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            model.closeDown()
-            Task {
-                // Something may have begun while the question was on the screen.
-                await model.waitForWorkOnMachineFiles()
-                for machine in active {
-                    await machine.suspend()
-                    // A machine that can't save its state is stopped instead, so quitting always completes.
-                    if machine.state.isActive {
-                        await machine.forceStop()
-                    }
-                }
-                sender.reply(toApplicationShouldTerminate: true)
-            }
-            return .terminateLater
-        case .alertThirdButtonReturn:
-            model.closeDown()
-            Task {
-                await model.waitForWorkOnMachineFiles()
-                await model.shutDownForQuit(active)
-                sender.reply(toApplicationShouldTerminate: true)
-            }
-            return .terminateLater
-        default:
-            return stayOpen()
+        case .alertFirstButtonReturn: return .suspend
+        case .alertThirdButtonReturn: return .shutDown
+        default: return nil
         }
-    }
-
-    /// The answer to a quit that is called off. If the command-line tool asked for a quit of its own, also
-    /// while a question was on the screen, that is off as well, and machines may start again.
-    private func stayOpen() -> NSApplication.TerminateReply {
-        AppModel.shared.cancelUnattendedQuit()
-        return .terminateCancel
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         let model = AppModel.shared
         model.stopControlServer()
-        // A download that is cut short here puts away what has arrived, to carry on from there the next
-        // time. That happens off the main thread and takes a moment, so wait for it.
-        cancelCreations()
-        model.host.downloader.waitForDownloadsToWindUp(timeout: 3)
-    }
-
-    private func cancelCreations() {
-        for creation in AppModel.shared.host.creations {
-            creation.task?.cancel()
-        }
+        model.host.finishQuit()
     }
 
     /// Opening a `.swiftvm` bundle from Finder adds it to the library, and shows its window: the panel in
@@ -211,13 +161,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         let model = AppModel.shared
         for url in urls where url.pathExtension == VMBundle.pathExtension {
-            do {
-                let machine = try model.host.library.add(VMBundle(url: url))
-                // The app may have been opened with the machine, and then can't open a window yet.
-                model.windows.whenReady { model.windows.showMachine(machine.id) }
-            } catch {
-                model.host.generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
-            }
+            guard let machine = model.host.openMachine(at: url) else { continue }
+            // The app may have been opened with the machine, and then can't open a window yet.
+            model.windows.whenReady { model.windows.showMachine(machine.id) }
         }
     }
 }

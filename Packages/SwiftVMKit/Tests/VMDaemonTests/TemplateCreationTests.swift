@@ -10,9 +10,8 @@ import VMCore
         let directory = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let host = try MachineHost(
-            qemuInstallation: nil, ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")),
-            installGuestTools: { _, _ in Issue.record("Unexpected guest tools installation") },
-            allowAutomation: { _, _, _ in Issue.record("Unexpected automation setup") }
+            qemuInstallation: nil, guestAgentProgram: nil,
+            ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil
         )
         host.library.onChange = nil
 

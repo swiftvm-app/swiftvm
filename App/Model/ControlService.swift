@@ -1,5 +1,5 @@
-import AppKit
 import AgentControl
+import Foundation
 import GuestChannel
 import Installers
 import QEMUEngine
@@ -23,7 +23,7 @@ extension AppModel {
     func handle(_ request: ControlRequest) async -> ControlResponse {
         // A malformed job invalidates the whole request, even when the command doesn't use it.
         if let value = request.job, await value.guestJob() == nil { return .failure("The request couldn't be understood.") }
-        guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        guard !host.isQuittingUnattended, !host.isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
         switch request.command {
         case .list:
             if let identifier = request.machine {
@@ -102,31 +102,9 @@ extension AppModel {
             }
             return templatesResponse()
         case .quit:
-            // Quitting from the command line never puts up the dialog that asks what to do with machines.
-            guard activeMachines.isEmpty else {
-                return .failure("Stop or suspend the running virtual machines first.")
+            if let problem = host.quitUnattended(cancellingCreations: request.cancelsCreations == true) {
+                return .failure(problem)
             }
-            let creating = host.creationsInProgress
-            guard creating.isEmpty || request.cancelsCreations == true else {
-                let subject = creating.count == 1 ? "“\(creating[0].name)” is" : "\(creating.count) virtual machines are"
-                return .failure("\(subject) still being created. To quit anyway, use `swiftvm quit --cancel-creations`: a download carries on where it stopped the next time, an installation starts over.")
-            }
-            if let moving = host.machinesBeingMoved.first {
-                return .failure("“\(moving.name)” is being moved to another folder. Wait until it is there, or call the move off in the machine's settings.")
-            }
-            if let saving = host.machinesBeingSavedAsTemplates.first {
-                return .failure("“\(saving.name)” is being saved as a template. Wait until that is done.")
-            }
-            guard !isWorkingOnMachineFiles else {
-                return .failure("A virtual machine is busy with a snapshot, a copy, a resize or a conversion of its disk. Try again in a moment.")
-            }
-            // macOS doesn't let an app quit while one of its windows has a sheet open or a panel waits
-            // for an answer, and there is nobody here to close it: what is being filled in there would
-            // be lost.
-            guard NSApp.modalWindow == nil, !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else {
-                return .failure("\(AppIdentity.current.name) has a dialog open in one of its windows. Close it first.")
-            }
-            quitUnattended()
             return ControlResponse(ok: true)
         default:
             break
@@ -175,7 +153,7 @@ extension AppModel {
                 requestError: result.requestError
             ))
         case .stop:
-            let request = await shutDown(machine)
+            let request = await host.shutDown(machine)
             // The machine goes back to running when the guest doesn't act on the request.
             _ = await waitForState(of: machine, timeout: .seconds(90), where: { $0 != .stopping })
             guard machine.state == .stopped else {
@@ -195,7 +173,7 @@ extension AppModel {
         case .restart:
             guard machine.state == .running else { return .failure("“\(machine.name)” isn't running.") }
             let runs = machine.startCount
-            let request = await shutDown(machine, thenRestart: true)
+            let request = await host.shutDown(machine, thenRestart: true)
             // Wait for the guest to go down and come back up. Its state alone doesn't say: a guest that
             // shuts down at once is running again between two looks.
             let deadline = ContinuousClock.now + .seconds(150)
@@ -219,13 +197,13 @@ extension AppModel {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         case .open:
-            guard windows.showMachine(machine.id, activatingApp: false) else {
+            guard host.showMachine?(machine, false) == true else {
                 return .failure("\(AppIdentity.current.name) has only just opened and can't show a window yet. Try again in a moment.")
             }
         case .delete:
             guard !machine.state.isActive else { return .failure("Stop “\(machine.name)” before deleting it.") }
             let summary = summary(of: machine)
-            delete(machine)
+            host.delete(machine)
             if let error = host.generalError {
                 host.generalError = nil
                 return .failure(error.message)
@@ -354,30 +332,30 @@ extension AppModel {
             do {
                 if request.usesDisc == true {
                     let disc = try await host.guestToolsInstallation.perform(for: machine.id, named: machine.name) {
-                        try await attachGuestToolsDisc(to: machine)
+                        try await host.attachGuestToolsDisc(to: machine)
                     }
                     var response = details(machine)
                     let alias = machine.configuration.ssh.alias
                     if machine.configuration.os.family == .windows {
                         response.note = """
-                            The guest tools disc and the drivers for virtual machines are plugged into “\(machine.name)”. \(guestToolsInstallCommand(for: machine)) Restart Windows afterwards, so that its display follows the window.
+                            The guest tools disc and the drivers for virtual machines are plugged into “\(machine.name)”. \(host.guestToolsInstallCommand(for: machine)) Restart Windows afterwards, so that its display follows the window.
                             """
                         return response
                     }
                     response.note = """
                         The guest tools disc is plugged into “\(machine.name)”. To install from it, run this in the guest:
 
-                            \(guestToolsInstallCommand(for: machine))
+                            \(host.guestToolsInstallCommand(for: machine))
 
                         Afterwards, eject the disc: swiftvm eject \(alias.isEmpty ? machine.id.uuidString : alias) "\(disc.name)"
                         """
                     return response
                 }
-                try await installGuestTools(on: machine, password: request.password)
+                try await host.installGuestTools(on: machine, password: request.password)
                 // The password that installed them also lets them read the desktop.
                 if machine.configuration.os.family == .macOS, let password = request.password, !password.isEmpty {
                     do {
-                        try await allowAutomation(on: machine, password: password, sessionPatience: .seconds(120))
+                        try await host.allowAutomation(on: machine, password: password, sessionPatience: .seconds(120))
                     } catch {
                         // The tools are in. What they may do on the desktop is for later.
                         var response = details(machine)
@@ -482,7 +460,7 @@ extension AppModel {
                 return .failure("macOS takes this from someone who knows the account's password. Give it with --password <password>.")
             }
             do {
-                try await allowAutomation(on: machine, password: password)
+                try await host.allowAutomation(on: machine, password: password)
             } catch {
                 return .failure(Self.explanation(of: error, for: machine))
             }
@@ -603,7 +581,7 @@ extension AppModel {
     func openStream(_ request: ControlRequest) async -> (response: ControlResponse, stream: ControlServer.Stream?) {
         let job = await request.job?.guestJob()
         if request.job != nil, job == nil { return (.failure("The request couldn't be understood."), nil) }
-        guard !isQuittingUnattended, !isClosingDown else { return (.failure("\(AppIdentity.current.name) is quitting."), nil) }
+        guard !host.isQuittingUnattended, !host.isClosingDown else { return (.failure("\(AppIdentity.current.name) is quitting."), nil) }
         guard let identifier = request.machine else { return (.failure("Missing machine name."), nil) }
         guard let machine = findMachine(identifier) else { return (notFound(identifier), nil) }
         switch request.command {
@@ -667,7 +645,7 @@ extension AppModel {
 
     /// Does what `swiftvm control` asked, and sends how it went as frames, the way a job's output comes.
     private func serveControl(_ call: ControlCall, of machine: VirtualMachine, connection: Int32) async {
-        let controller = controller(of: machine)
+        let controller = host.controller(of: machine)
         let work = Task { await controller.perform(call) }
         // The tool says nothing after its request, so that what shows on the connection is that it has
         // gone. What it asked for is called off then: a wait of ten minutes has nobody to wait for.
@@ -695,18 +673,6 @@ extension AppModel {
                 continuation.resume()
             }
         }
-    }
-
-    /// What remembers a machine's desktop from one call to the next.
-    ///
-    /// Only for as long as the guest runs: what it had on its screen means nothing after it has started
-    /// anew. Nothing is remembered of machines that aren't there any more.
-    private func controller(of machine: VirtualMachine) -> MachineController {
-        if let known = machineControllers[machine.id], known.run == machine.startCount { return known.controller }
-        machineControllers = machineControllers.filter { host.library.machine(id: $0.key) != nil }
-        let controller = MachineController(machine: machine)
-        machineControllers[machine.id] = (machine.startCount, controller)
-        return controller
     }
 
     /// Why a job wasn't started, with what whoever is at the terminal can do about it.
@@ -1222,7 +1188,7 @@ extension AppModel {
     /// that was asked for, and answers for all of it.
     private func finishCreating(named name: String, starting startsMachine: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
         // The app could quit or another request could claim the name while checking an image or key.
-        guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        guard !host.isQuittingUnattended, !host.isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
         guard !host.isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
         let result: Result<VirtualMachine, any Error> = await withCheckedContinuation { continuation in
             let creation = start()
@@ -1241,7 +1207,7 @@ extension AppModel {
                 }
             }
             if startsMachine {
-                guard !isQuittingUnattended else {
+                guard !host.isQuittingUnattended else {
                     return .failure("“\(machine.name)” was created but not started, because \(AppIdentity.current.name) is quitting.")
                 }
                 await machine.start()

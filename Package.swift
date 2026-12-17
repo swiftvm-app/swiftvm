@@ -55,7 +55,6 @@ let package = Package(
                 .product(name: "VMCore", package: "SwiftVMKit"),
                 .product(name: "VMControl", package: "SwiftVMKit"),
                 .product(name: "SwiftVMProtocol", package: "SwiftVMProtocol"),
-                .product(name: "AgentControl", package: "SwiftVMKit"),
                 .product(name: "DiskTools", package: "SwiftVMKit"),
                 .product(name: "Installers", package: "SwiftVMKit"),
                 .product(name: "Sparkle", package: "Sparkle"),

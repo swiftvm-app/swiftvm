@@ -9,7 +9,7 @@ import VZEngine
 extension MachineHost {
     /// The machines that are on their way to another disk, which unlike the rest of the work on a
     /// machine's files can take a long time.
-    public var machinesBeingMoved: [VirtualMachine] {
+    var machinesBeingMoved: [VirtualMachine] {
         library.machines.filter { moves[$0.id] != nil }
     }
 
@@ -157,7 +157,7 @@ extension MachineHost {
         moves[machine.id]?.cancel()
     }
 
-    public func cancelMoves() {
+    func cancelMoves() {
         moves.values.forEach { $0.cancel() }
     }
 
@@ -227,7 +227,7 @@ extension MachineHost {
     }
 
     /// Calls off the conversions that are still writing. Each machine keeps the disk it had.
-    public func cancelConversions() {
+    func cancelConversions() {
         conversions.values.forEach { $0.cancel() }
     }
 
@@ -254,7 +254,7 @@ extension MachineHost {
     }
 
     /// The machines whose disk is being converted, which like a move can take a long time.
-    public var machinesBeingConverted: [VirtualMachine] {
+    var machinesBeingConverted: [VirtualMachine] {
         library.machines.filter { conversions[$0.id] != nil }
     }
 

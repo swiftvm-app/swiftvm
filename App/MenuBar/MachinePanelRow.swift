@@ -161,7 +161,7 @@ struct MachinePanelRow: View {
                 Text("Delete “\(machine.name)”?")
                     .fontWeight(.medium)
                     .lineLimit(2)
-                Text(model.deletesMachinesPermanently
+                Text(model.host.settings.deletesMachinesPermanently
                     ? "The virtual machine and its disks are deleted immediately. This can't be undone."
                     : "The virtual machine and its disks are moved to the Trash.")
                     .font(.caption)
@@ -171,9 +171,9 @@ struct MachinePanelRow: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { isAskingToDelete = false }
-                Button(model.deletesMachinesPermanently ? "Delete" : "Move to Trash", role: .destructive) {
+                Button(model.host.settings.deletesMachinesPermanently ? "Delete" : "Move to Trash", role: .destructive) {
                     isAskingToDelete = false
-                    model.delete(machine)
+                    model.host.delete(machine)
                 }
                 // It may have been started from somewhere else while the question was on the screen.
                 .disabled(machine.state.isActive || machine.activity != nil)

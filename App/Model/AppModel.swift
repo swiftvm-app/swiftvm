@@ -1,4 +1,3 @@
-import AgentControl
 import AppKit
 import Observation
 import QEMUEngine
@@ -10,7 +9,17 @@ import VMDaemon
 /// The app's windows and sessions, and the host they share.
 @Observable
 final class AppModel {
-    static let shared = AppModel()
+    static let shared: AppModel = {
+        do {
+            let host = try MachineHost(
+                qemuInstallation: QEMUInstallation.inApp(),
+                guestAgentProgram: Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm-agent")
+            )
+            return AppModel(host: host)
+        } catch {
+            EntryPoint.cannotOpenLibrary(error)
+        }
+    }()
 
     let host: MachineHost
 
@@ -20,11 +29,6 @@ final class AppModel {
     /// at the end.
     var seamlessMachineIDs: [UUID] = []
     @ObservationIgnored var seamlessSessions: [UUID: SeamlessSession] = [:]
-    /// Machines whose guest is being asked to let the guest tools read its screen right now. The app
-    /// uses the guest's mouse and keyboard for that, which two askers would do across each other.
-    @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
-    /// What remembers each machine's desktop between one `swiftvm control` and the next.
-    @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
     /// Whether the app's item is in the menu bar. It always is: with no window open the item is all there
     /// is of the app. macOS lets an item be dragged out of the menu bar all the same, so one that is
     /// taken out is put back.
@@ -40,33 +44,13 @@ final class AppModel {
     /// Opens the app's windows.
     @ObservationIgnored let windows = AppWindows()
     @ObservationIgnored private var controlServer: ControlServer?
-    /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what
-    /// to do with machines. See ``quitUnattended()``.
-    @ObservationIgnored private(set) var isQuittingUnattended = false
-    @ObservationIgnored private var unattendedQuitTimer: Timer?
-    /// Set once the user has said how to quit with machines running, and those are being suspended or
-    /// shut down. See ``closeDown()``.
-    @ObservationIgnored private(set) var isClosingDown = false
 
-    private static let deletesMachinesPermanentlyKey = "deletesMachinesPermanently"
-
-    /// Machines that are deleted are removed for good at once, rather than moved to the Trash. Their
-    /// space is free then, which matters with many machines made by agents and scripts.
-    var deletesMachinesPermanently = UserDefaults.standard.bool(forKey: AppModel.deletesMachinesPermanentlyKey) {
-        didSet { UserDefaults.standard.set(deletesMachinesPermanently, forKey: Self.deletesMachinesPermanentlyKey) }
-    }
-
-    private init() {
-        do {
-            host = try MachineHost(
-                qemuInstallation: QEMUInstallation.inApp(),
-                installGuestTools: { try await AppModel.shared.installGuestTools(on: $0, password: $1) },
-                allowAutomation: { try await AppModel.shared.allowAutomation(on: $0, password: $1, sessionPatience: $2) }
-            )
-        } catch {
-            EntryPoint.cannotOpenLibrary(error)
-        }
+    init(host: MachineHost) {
+        self.host = host
         host.onGuestWindowsChange = { [weak self] machine in self?.seamlessSessions[machine.id]?.scheduleUpdate() }
+        host.showMachine = { [windows] machine, activatingApp in windows.showMachine(machine.id, activatingApp: activatingApp) }
+        host.isShowingModal = { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
+        host.onQuitUnattended = { AppDelegate.quitUnattended() }
         startControlServer()
     }
 
@@ -147,136 +131,7 @@ final class AppModel {
         }
     }
 
-    // MARK: Machines
-
-    /// Asks the guest to shut down, or to restart once it has.
-    ///
-    /// A guest with the guest tools just does it. macOS without them answers with a dialog on its own
-    /// screen, so the machine's window is brought up for someone to see it. Without an answer the machine
-    /// simply stays running.
-    ///
-    /// - Parameter activatingApp: Also bring the app forward for that dialog, for a request that was
-    ///   made by someone at this Mac rather than by the command-line tool.
-    @discardableResult
-    func shutDown(_ machine: VirtualMachine, thenRestart: Bool = false, activatingApp: Bool = false) async -> ShutdownRequest? {
-        let request = thenRestart ? await machine.restart() : await machine.shutDown()
-        if request == .powerButton, machine.configuration.asksBeforeShuttingDown {
-            windows.showMachine(machine.id, activatingApp: activatingApp)
-        }
-        return request
-    }
-
-    /// The user has said how to quit with machines running. From here until the app is gone nothing
-    /// starts and the command-line tool is turned down: a machine that came up now, or a snapshot that
-    /// began, would be cut off by the quit.
-    func closeDown() {
-        isClosingDown = true
-        host.library.allowsStarting = false
-    }
-
-    /// Shuts down the machines that are up because the app is about to quit, and returns when none is
-    /// left running. Call ``closeDown()`` first.
-    ///
-    /// Running guests with the guest tools are asked through them and shut down properly; they get a
-    /// moment for it, and so do guests that were already on their way down. Everything else is stopped
-    /// outright: there is no telling how long another guest would take, or whether it would put up a
-    /// question that nobody is going to answer.
-    func shutDownForQuit(_ machines: [VirtualMachine], patience: Duration = .seconds(45)) async {
-        for machine in machines where machine.state == .running && machine.agent.isConnected {
-            await machine.shutDown()
-        }
-        // A macOS guest that was asked with the power button is waiting for an answer on its screen,
-        // not shutting down. Its agent, had it one, would have been asked instead.
-        func isOnItsWayDown(_ machine: VirtualMachine) -> Bool {
-            machine.state == .stopping && (machine.agent.isConnected || !machine.configuration.asksBeforeShuttingDown)
-        }
-        let deadline = ContinuousClock.now + patience
-        while machines.contains(where: isOnItsWayDown), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        for machine in machines where machine.state.isActive {
-            await machine.forceStop()
-        }
-    }
-
-    func delete(_ machine: VirtualMachine) {
-        do {
-            try remove(machine)
-        } catch {
-            host.generalError = VMErrorInfo(title: "Couldn't delete “\(machine.name)”", message: error.localizedDescription)
-        }
-    }
-
-    /// Deletes each of `machines`. One that can't be deleted, as one that was started in the meantime,
-    /// doesn't keep the others from it; what went wrong is said once for all of them.
-    func delete(_ machines: [VirtualMachine]) {
-        var problems: [String] = []
-        for machine in machines {
-            do {
-                try remove(machine)
-            } catch {
-                problems.append("“\(machine.name)”: \(error.localizedDescription)")
-            }
-        }
-        guard !problems.isEmpty else { return }
-        host.generalError = VMErrorInfo(
-            title: problems.count == 1 ? "Couldn't delete a virtual machine" : "Couldn't delete \(problems.count) virtual machines",
-            message: problems.joined(separator: "\n")
-        )
-    }
-
-    /// Takes the machine out of the library and its files to the Trash or away for good, as set in Settings.
-    private func remove(_ machine: VirtualMachine) throws {
-        let alias = machine.configuration.ssh.alias
-        try host.library.remove(machine, movingToTrash: !deletesMachinesPermanently)
-        if !alias.isEmpty {
-            host.sshWriter.forgetHostKey(for: alias)
-        }
-    }
-
     func revealInFinder(_ machine: VirtualMachine) {
         NSWorkspace.shared.activateFileViewerSelecting([machine.bundle.url])
-    }
-
-    var activeMachines: [VirtualMachine] {
-        host.library.machines.filter(\.state.isActive)
-    }
-
-    /// Whether a snapshot, a copy, a resize, a move or the saving of a template is under way on any
-    /// machine.
-    var isWorkingOnMachineFiles: Bool {
-        host.library.machines.contains { $0.activity != nil }
-    }
-
-    /// Returns once no machine's files are being worked on. That work is short, or was called off
-    /// if it wasn't, as a move and a template that is being saved are, and stopping the app in the
-    /// middle of it could leave a machine half saved.
-    func waitForWorkOnMachineFiles() async {
-        while isWorkingOnMachineFiles {
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-    }
-
-    // MARK: Quitting
-
-    /// Quits for the command-line tool, a moment from now so that the tool gets its answer first. Call it
-    /// only when no machine is running.
-    ///
-    /// From here on nothing starts, and further requests from the tool are turned down. That is what
-    /// makes it safe to quit without the dialog that asks what to do with running machines: none can
-    /// have come up between the check and the quit.
-    func quitUnattended() {
-        isQuittingUnattended = true
-        host.library.allowsStarting = false
-        unattendedQuitTimer = AppDelegate.terminate(after: 0.2)
-    }
-
-    /// Goes back to normal after a quit for the command-line tool was called off.
-    func cancelUnattendedQuit() {
-        isQuittingUnattended = false
-        isClosingDown = false
-        host.library.allowsStarting = true
-        unattendedQuitTimer?.invalidate()
-        unattendedQuitTimer = nil
     }
 }

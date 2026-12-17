@@ -1,9 +1,11 @@
+import AgentControl
 import FileSharing
 import Foundation
 import Installers
 import Observation
 import QEMUEngine
 import SSHIntegration
+import SwiftVMProtocol
 import VMControl
 import VMCore
 import VMNetworking
@@ -14,6 +16,7 @@ import VZEngine
 public final class MachineHost {
     public let libraryOwnership: LibraryOwnership
     public let library: VMLibrary
+    public let settings: HostSettings
     /// The machines that were saved to make new machines from.
     public let templates: VMTemplateLibrary
     /// Downloads Linux images and macOS restore images, into a folder the user can change.
@@ -75,27 +78,39 @@ public final class MachineHost {
     @ObservationIgnored public internal(set) var machinesBeingSetUp: Set<UUID> = []
     /// Why a new macOS machine's setup didn't let automation work its desktop, for `swiftvm wait` to say.
     @ObservationIgnored public var automationSetupProblems: [UUID: String] = [:]
-    let installGuestTools: @MainActor (VirtualMachine, String) async throws -> Void
-    let allowAutomation: @MainActor (VirtualMachine, String, Duration) async throws -> Void
+    /// Machines whose guest is being asked to let the guest tools read its screen right now. The app
+    /// uses the guest's mouse and keyboard for that, which two askers would do across each other.
+    @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
+    /// What remembers each machine's desktop between one `swiftvm control` and the next.
+    @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
+    /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what
+    /// to do with machines. See ``quitUnattended(cancellingCreations:)``.
+    @ObservationIgnored public internal(set) var isQuittingUnattended = false
+    /// Set once the user has said how to quit with machines running, and those are being suspended or
+    /// shut down. See ``closeDown()``.
+    @ObservationIgnored public internal(set) var isClosingDown = false
+
+    let guestAgentProgram: URL?
 
     @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
+    @ObservationIgnored public var showMachine: (@MainActor (VirtualMachine, Bool) -> Bool)?
+    @ObservationIgnored public var isShowingModal: (@MainActor () -> Bool)?
+    @ObservationIgnored public var onQuitUnattended: (@MainActor () -> Void)?
 
     public init(
-        qemuInstallation: QEMUInstallation?, ownership: LibraryOwnership? = nil,
-        installGuestTools: @escaping @MainActor (VirtualMachine, String) async throws -> Void,
-        allowAutomation: @escaping @MainActor (VirtualMachine, String, Duration) async throws -> Void
+        qemuInstallation: QEMUInstallation?, guestAgentProgram: URL?, ownership: LibraryOwnership? = nil,
+        defaultsDomain: String? = AppIdentity.current.bundleIdentifier
     ) throws {
-        self.installGuestTools = installGuestTools
-        self.allowAutomation = allowAutomation
+        self.guestAgentProgram = guestAgentProgram
         libraryOwnership = try ownership ?? LibraryOwnership()
         library = VMLibrary(rootDirectory: libraryOwnership.directory)
         templates = VMTemplateLibrary(rootDirectory: libraryOwnership.directory)
-        downloader = ImageDownloader(
-            cacheDirectory: UserDefaults.standard.string(forKey: Self.downloadsDirectoryKey)
-                .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? ImageDownloader.defaultCacheDirectory
-        )
+        settings = try HostSettings(directory: libraryOwnership.directory, defaultsDomain: defaultsDomain)
+        downloader = ImageDownloader(cacheDirectory: settings.downloadsDirectory)
         sshWriter = SSHConfigWriter(generatedConfigURL: library.rootDirectory.appending(path: "ssh_config"))
-        windowsGraphics = WindowsGraphics(directory: library.rootDirectory.appending(path: "D3DMetal", directoryHint: .isDirectory))
+        windowsGraphics = WindowsGraphics(
+            directory: library.rootDirectory.appending(path: "D3DMetal", directoryHint: .isDirectory), settings: settings
+        )
         isSSHIncludeInstalled = sshWriter.isIncludeInstalled
 
         do {

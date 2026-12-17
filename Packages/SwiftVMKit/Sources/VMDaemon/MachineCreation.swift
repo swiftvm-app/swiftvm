@@ -36,7 +36,7 @@ public final class MachineCreation: Identifiable {
 
 extension MachineHost {
     /// Creations that are still working (not failed and waiting to be dismissed).
-    public var creationsInProgress: [MachineCreation] {
+    var creationsInProgress: [MachineCreation] {
         creations.filter { $0.errorMessage == nil }
     }
 
@@ -474,7 +474,7 @@ extension MachineHost {
     /// up without the tools works as macOS guests did before there were any, and says so.
     private func installGuestTools(afterSetupOf machine: VirtualMachine, password: String) async {
         do {
-            try await installGuestTools(machine, password)
+            try await installGuestTools(on: machine, password: password)
             // From here on the machine sees to the rest by itself, through the agent.
         } catch {
             automationSetupProblems[machine.id] = "The guest tools couldn't be installed: \(error.localizedDescription) `swiftvm install-tools \(machine.configuration.ssh.alias) --password <password>` tries again."
@@ -484,7 +484,7 @@ extension MachineHost {
         // Knowing what is on the guest's screen needs macOS to let the guest tools read it. Only now
         // does the app still have the password for that.
         do {
-            try await allowAutomation(machine, password, .seconds(120))
+            try await allowAutomation(on: machine, password: password, sessionPatience: .seconds(120))
         } catch {
             guard machine.state.isActive else { return }
             automationSetupProblems[machine.id] = "\(error.localizedDescription) `swiftvm control \(machine.configuration.ssh.alias) allow --password <password>` tries again."

@@ -13,14 +13,10 @@ public final class WindowsGraphics {
     public private(set) var d3dMetal: URL?
     public private(set) var hasRosetta = false
 
-    private static let prefersDXMTKey = "windowsGraphics.prefersDXMT"
+    private let settings: HostSettings
 
-    /// Every Windows machine draws with DXMT, which has Direct3D 11 only, even where D3DMetal could run.
-    public var prefersDXMT = UserDefaults.standard.bool(forKey: WindowsGraphics.prefersDXMTKey) {
-        didSet { UserDefaults.standard.set(prefersDXMT, forKey: Self.prefersDXMTKey) }
-    }
-
-    init(directory: URL) {
+    init(directory: URL, settings: HostSettings) {
+        self.settings = settings
         self.directory = directory
         refresh()
     }
@@ -33,7 +29,7 @@ public final class WindowsGraphics {
 
     /// What Windows machines go by, as it was when the app last looked.
     public var host: DirectXHost {
-        DirectXHost(d3dMetalFramework: d3dMetal, hasRosetta: hasRosetta, prefersDXMT: prefersDXMT)
+        DirectXHost(d3dMetalFramework: d3dMetal, hasRosetta: hasRosetta, prefersDXMT: settings.prefersDXMT)
     }
 
     /// What a Windows machine that starts now goes by, as this Mac is at this moment. Looks again first,

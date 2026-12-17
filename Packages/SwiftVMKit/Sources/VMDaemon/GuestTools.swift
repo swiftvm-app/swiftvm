@@ -2,24 +2,23 @@ import Foundation
 import GuestChannel
 import Installers
 import VMCore
-import VMDaemon
 
 /// Getting the guest tools into a guest.
-extension AppModel {
+extension MachineHost {
     /// Where the guest tools discs are kept.
-    var guestToolsDirectory: URL {
-        host.library.rootDirectory.appending(path: "Guest Tools", directoryHint: .isDirectory)
+    private var guestToolsDirectory: URL {
+        library.rootDirectory.appending(path: "Guest Tools", directoryHint: .isDirectory)
     }
 
     /// The guest agent for macOS guests that ships inside the app, if this build has one.
-    var macGuestAgentURL: URL? {
-        let url = Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm-agent")
+    private var macGuestAgentURL: URL? {
+        guard let url = guestAgentProgram else { return nil }
         return FileManager.default.isExecutableFile(atPath: url.path) ? url : nil
     }
 
     /// The version of the guest tools this copy of the app brings for `machine`'s kind of guest, as
     /// their agent reports it once it runs. `nil` if it brings none.
-    func guestToolsVersion(for machine: VirtualMachine) -> String? {
+    private func guestToolsVersion(for machine: VirtualMachine) -> String? {
         switch machine.configuration.os.family {
         case .linux: LinuxGuestAgent.version
         case .macOS: macGuestAgentURL == nil ? nil : MacGuestAgent.version
@@ -28,7 +27,7 @@ extension AppModel {
     }
 
     /// What a person runs in `machine`'s guest to install from the guest tools disc.
-    func guestToolsInstallCommand(for machine: VirtualMachine) -> String {
+    public func guestToolsInstallCommand(for machine: VirtualMachine) -> String {
         switch machine.configuration.os.family {
         case .macOS: MacGuestAgent.toolsInstallCommand
         case .linux: LinuxGuestAgent.toolsInstallCommand
@@ -37,15 +36,15 @@ extension AppModel {
     }
 
     /// Current tools can be installed again too: their version alone doesn't say they need no repair.
-    func offersGuestTools(for machine: VirtualMachine) -> Bool {
+    public func offersGuestTools(for machine: VirtualMachine) -> Bool {
         machine.state == .running && machine.activity == nil && guestToolsVersion(for: machine) != nil
     }
 
-    func isInstallingGuestTools(on machine: VirtualMachine) -> Bool {
-        host.guestToolsInstallation.machineIDs.contains(machine.id)
+    public func isInstallingGuestTools(on machine: VirtualMachine) -> Bool {
+        guestToolsInstallation.machineIDs.contains(machine.id)
     }
 
-    func guestToolsActionTitle(for machine: VirtualMachine) -> String {
+    public func guestToolsActionTitle(for machine: VirtualMachine) -> String {
         if isInstallingGuestTools(on: machine) { return "Installing Guest Tools…" }
         return machine.agent.version == nil ? "Install Guest Tools…" : "Reinstall Guest Tools"
     }
@@ -56,8 +55,8 @@ extension AppModel {
 
     /// Uses connected tools to replace themselves, or SSH for a guest that has none. The latter takes
     /// key sign-in and root: passwordless sudo on Linux, or the account's password on macOS.
-    func installGuestTools(on machine: VirtualMachine, password: String? = nil) async throws {
-        try await host.guestToolsInstallation.perform(for: machine.id, named: machine.name) {
+    public func installGuestTools(on machine: VirtualMachine, password: String? = nil) async throws {
+        try await guestToolsInstallation.perform(for: machine.id, named: machine.name) {
             try await installGuestToolsUnchecked(on: machine, password: password)
         }
     }
@@ -101,7 +100,7 @@ extension AppModel {
             )
         }
         let alias = machine.configuration.ssh.alias
-        let configURL = host.sshWriter.generatedConfigURL
+        let configURL = sshWriter.generatedConfigURL
         let isMac = machine.configuration.os.family == .macOS
         let program = macGuestAgentURL
         try await Task.detached(priority: .userInitiated) {
@@ -130,12 +129,12 @@ extension AppModel {
     /// Plugs the guest tools disc into a running guest, for someone to install from inside it with
     /// ``guestToolsInstallCommand(for:)``. Returns the disc, which may have been plugged in already.
     @discardableResult
-    func attachGuestToolsDisc(to machine: VirtualMachine) async throws -> RemovableImage {
+    public func attachGuestToolsDisc(to machine: VirtualMachine) async throws -> RemovableImage {
         try requireRunningGuest(machine)
         let directory = guestToolsDirectory
         // A disc of an earlier version may still be plugged into a machine, or into one of its snapshots,
         // which would not come back without it.
-        let attached = Set(host.library.machines.flatMap { machine in
+        let attached = Set(library.machines.flatMap { machine in
             ([machine.configuration] + machine.snapshots.map(\.configuration)).flatMap { $0.removableImages.map(\.path) }
         })
         let family = machine.configuration.os.family
@@ -160,7 +159,7 @@ extension AppModel {
         }
         // Windows has no drivers of its own for the machine's devices: they come from a disc of their own.
         if family == .windows {
-            let drivers = try await host.downloader.fetch(WindowsDownloads.drivers) { _ in }
+            let drivers = try await downloader.fetch(WindowsDownloads.drivers) { _ in }
             if !machine.configuration.removableImages.contains(where: { $0.path == drivers.standardizedFileURL.path }) {
                 try await machine.attachImage(RemovableImage(url: drivers, readOnly: true))
             }
@@ -175,7 +174,7 @@ extension AppModel {
 
     /// Whether there is anything to try an SSH sign-in with.
     private func canSignIn(to machine: VirtualMachine) -> Bool {
-        !machine.configuration.ssh.alias.isEmpty && host.address(for: machine) != nil
+        !machine.configuration.ssh.alias.isEmpty && address(for: machine) != nil
     }
 
     private func requireRunningGuest(_ machine: VirtualMachine) throws {
@@ -189,7 +188,7 @@ extension AppModel {
 
     /// Uses the agent, then SSH where that works, and otherwise offers the disc. A running installer
     /// that fails is reported, never followed by a second attempt over another transport.
-    func installGuestToolsReportingResult(on machine: VirtualMachine) {
+    public func installGuestToolsReportingResult(on machine: VirtualMachine) {
         Task {
             guard !isInstallingGuestTools(on: machine) else { return }
             let failureTitle = "Couldn't install the guest tools in “\(machine.name)”"
@@ -197,7 +196,7 @@ extension AppModel {
             let isWindows = machine.configuration.os.family == .windows
             let isReinstall = machine.agent.version != nil
             do {
-                try await host.guestToolsInstallation.perform(for: machine.id, named: machine.name) {
+                try await guestToolsInstallation.perform(for: machine.id, named: machine.name) {
                     try requireRunningGuest(machine)
                     machine.lastError = nil
                     machine.notice = nil

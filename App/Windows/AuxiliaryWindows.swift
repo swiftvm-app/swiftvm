@@ -99,12 +99,9 @@ struct NewMachineWindow: View {
         var didAccept = false
         var didAddMachine = false
         for url in urls where url.pathExtension == VMBundle.pathExtension {
-            do {
-                try model.host.library.add(VMBundle(url: url))
+            if model.host.openMachine(at: url) != nil {
                 didAccept = true
                 didAddMachine = true
-            } catch {
-                model.host.generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
             }
         }
         // One form at a time: the first file a machine can be made from.

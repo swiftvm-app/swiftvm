@@ -13,7 +13,7 @@ struct MenuBarItem: View {
 
     var body: some View {
         Label(AppIdentity.current.name, systemImage: model.needsAttention ? "exclamationmark.triangle.fill" : "macwindow.on.rectangle")
-            .help("\(AppIdentity.current.name): \(MachineListing.headline(running: model.activeMachines.count, total: model.host.library.machines.count))")
+            .help("\(AppIdentity.current.name): \(MachineListing.headline(running: model.host.activeMachines.count, total: model.host.library.machines.count))")
             // Nothing else happens when the app opens: no window comes up that nobody asked for.
             .onAppear { model.windows.open = openWindow }
     }

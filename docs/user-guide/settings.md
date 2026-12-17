@@ -81,6 +81,7 @@ for Windows guests.
 | --- | --- |
 | `~/Library/Application Support/SwiftVM/Machines/` | One `<name>.swiftvm` package per machine, unless you [keep them elsewhere](#storage) |
 | `~/Library/Application Support/SwiftVM/library.json` | The list of your machines and where each one is |
+| `~/Library/Application Support/SwiftVM/settings.json` | The downloads folder, whether to delete machines immediately, and whether Windows machines always use DXMT |
 | `~/Library/Application Support/SwiftVM/library.lock` | Keeps two copies of SwiftVM from using the same data folder. Leave it in place, even after quitting |
 | `~/Library/Application Support/SwiftVM/Templates/` | One `<name>.swiftvmtemplate` package per [template](../features/templates.md), unless you [keep them elsewhere](#storage) |
 | `~/Library/Application Support/SwiftVM/templates.json` | Where templates are kept, once you have chosen another folder for them |

@@ -122,13 +122,21 @@ struct AppSettingsView: View {
     private var deletingSection: some View {
         Section {
             Toggle("Delete virtual machines immediately", isOn: Binding(
-                get: { model.deletesMachinesPermanently },
-                set: { model.deletesMachinesPermanently = $0 }
+                get: { model.host.settings.deletesMachinesPermanently },
+                set: { saveSetting(model.host.settings.setDeletesMachinesPermanently, $0) }
             ))
         } header: {
             Text("Deleting")
         } footer: {
             Text("A virtual machine that is deleted, here or with “swiftvm delete”, is removed with its disks and snapshots at once instead of moved to the Trash. Their space is free right away, and they can't be brought back.")
+        }
+    }
+
+    private func saveSetting(_ change: (Bool) throws -> Void, _ enabled: Bool) {
+        do {
+            try change(enabled)
+        } catch {
+            model.host.generalError = VMErrorInfo(title: "Couldn't save settings", message: error.localizedDescription)
         }
     }
 
@@ -204,8 +212,8 @@ struct AppSettingsView: View {
         Section {
             LabeledContent("Windows Machines Use", value: backendDescription)
             Toggle("Always use DXMT", isOn: Binding(
-                get: { graphics.prefersDXMT },
-                set: { graphics.prefersDXMT = $0 }
+                get: { model.host.settings.prefersDXMT },
+                set: { saveSetting(model.host.settings.setPrefersDXMT, $0) }
             ))
         } header: {
             Text("Direct3D")

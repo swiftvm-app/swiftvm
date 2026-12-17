@@ -41,9 +41,9 @@ struct MachineMenu: View {
         if machine.configuration.hasSerialConsole, model.commandLineToolURL != nil {
             Button("Open Serial Console", systemImage: "cable.connector") { model.openSerialConsole(for: machine) }
         }
-        if model.offersGuestTools(for: machine) || model.isInstallingGuestTools(on: machine) {
-            Button(model.guestToolsActionTitle(for: machine), systemImage: "shippingbox") { model.installGuestToolsReportingResult(on: machine) }
-                .disabled(!model.offersGuestTools(for: machine) || model.isInstallingGuestTools(on: machine))
+        if model.host.offersGuestTools(for: machine) || model.host.isInstallingGuestTools(on: machine) {
+            Button(model.host.guestToolsActionTitle(for: machine), systemImage: "shippingbox") { model.host.installGuestToolsReportingResult(on: machine) }
+                .disabled(!model.host.offersGuestTools(for: machine) || model.host.isInstallingGuestTools(on: machine))
         }
         Button("Copy IP Address", systemImage: "network") {
             guard let address = model.host.address(for: machine) else { return }
@@ -103,10 +103,10 @@ struct MachineMenu: View {
             // A guest that asks for confirmation on its screen has its window brought forward, also
             // when the request came from the menu bar.
             Button("Restart", systemImage: "arrow.clockwise") {
-                Task { await model.shutDown(machine, thenRestart: true, activatingApp: true) }
+                Task { await model.host.shutDown(machine, thenRestart: true, activatingApp: true) }
             }
             Button("Shut Down", systemImage: "power") {
-                Task { await model.shutDown(machine, activatingApp: true) }
+                Task { await model.host.shutDown(machine, activatingApp: true) }
             }
             Button("Force Stop", systemImage: "xmark.octagon", role: .destructive) { Task { await machine.forceStop() } }
         case .paused:

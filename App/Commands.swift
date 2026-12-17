@@ -62,13 +62,13 @@ struct MachineCommands: Commands {
 
             Button("Restart") {
                 guard let machine else { return }
-                Task { await AppModel.shared.shutDown(machine, thenRestart: true) }
+                Task { await AppModel.shared.host.shutDown(machine, thenRestart: true) }
             }
             .disabled(state != .running)
 
             Button("Shut Down") {
                 guard let machine else { return }
-                Task { await AppModel.shared.shutDown(machine) }
+                Task { await AppModel.shared.host.shutDown(machine) }
             }
             .disabled(state != .running)
 
@@ -136,11 +136,11 @@ struct MachineCommands: Commands {
             }
             .disabled(machine?.configuration.hasSerialConsole != true || AppModel.shared.commandLineToolURL == nil)
 
-            Button(machine.map { AppModel.shared.guestToolsActionTitle(for: $0) } ?? "Install Guest Tools…") {
+            Button(machine.map { AppModel.shared.host.guestToolsActionTitle(for: $0) } ?? "Install Guest Tools…") {
                 guard let machine else { return }
-                AppModel.shared.installGuestToolsReportingResult(on: machine)
+                AppModel.shared.host.installGuestToolsReportingResult(on: machine)
             }
-            .disabled(machine.map { AppModel.shared.offersGuestTools(for: $0) && !AppModel.shared.isInstallingGuestTools(on: $0) } != true)
+            .disabled(machine.map { AppModel.shared.host.offersGuestTools(for: $0) && !AppModel.shared.host.isInstallingGuestTools(on: $0) } != true)
         }
     }
 }

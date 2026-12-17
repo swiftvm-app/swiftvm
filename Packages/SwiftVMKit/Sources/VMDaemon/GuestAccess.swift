@@ -11,7 +11,7 @@ import VMCore
 /// keyboard, and the guest tools, which can't see the screen yet, know where the settings' window is.
 /// So the app reads the list for the line that names the guest tools, clicks the switch at its end, and
 /// types the password where macOS asks for it.
-extension AppModel {
+extension MachineHost {
     enum AccessError: Error, LocalizedError {
         case failed(String)
 
@@ -27,7 +27,7 @@ extension AppModel {
     ///
     /// - Parameter sessionPatience: How long the guest tools in the session of whoever is logged in get
     ///   to answer. They start with a login, which a guest that has only just come up is still at.
-    func allowAutomation(on machine: VirtualMachine, password: String, sessionPatience: Duration = .seconds(20)) async throws {
+    public func allowAutomation(on machine: VirtualMachine, password: String, sessionPatience: Duration = .seconds(20)) async throws {
         let name = machine.name
         guard machine.configuration.os.family == .macOS else {
             throw AccessError.failed("Only a macOS guest asks before its screen is read as a tree. “\(name)” needs nothing allowed.")
@@ -59,7 +59,7 @@ extension AppModel {
             }
             _ = try? await permission(.finish, on: machine)
         }
-        host.automationSetupProblems[machine.id] = nil
+        automationSetupProblems[machine.id] = nil
     }
 
     // MARK: Private

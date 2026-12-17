@@ -3,6 +3,7 @@ import Foundation
 import Installers
 import SwiftVMProtocol
 import Testing
+import VMControl
 import VMCore
 import VMDaemon
 @testable import SwiftVM
@@ -13,17 +14,11 @@ import VMDaemon
         // Short enough for the app's Unix socket, which is kept in its data folder.
         let directory = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appending(path: "swiftvm-app-tests-\(UUID().uuidString)", directoryHint: .isDirectory).standardizedFileURL
-        let previousHome = ProcessInfo.processInfo.environment["SWIFTVM_HOME"]
-        setenv("SWIFTVM_HOME", directory.path, 1)
-        defer {
-            if let previousHome {
-                setenv("SWIFTVM_HOME", previousHome, 1)
-            } else {
-                unsetenv("SWIFTVM_HOME")
-            }
-            try? FileManager.default.removeItem(at: directory)
-        }
-        let model = AppModel.shared
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = try AppModel(host: MachineHost(
+            qemuInstallation: nil, guestAgentProgram: nil,
+            ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil
+        ))
         try #require(model.host.library.rootDirectory == directory)
         model.stopControlServer()
         model.host.library.onChange = nil

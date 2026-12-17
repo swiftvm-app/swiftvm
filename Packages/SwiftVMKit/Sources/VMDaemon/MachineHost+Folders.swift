@@ -3,9 +3,6 @@ import Installers
 import VMCore
 
 extension MachineHost {
-    /// Where the folder for downloads is kept when it isn't the default one.
-    static let downloadsDirectoryKey = "downloadsDirectory"
-
     /// Looks at the library again whenever a disk is connected, taken away or renamed: machines and
     /// templates that are kept on it come and go with it.
     func watchVolumes() {
@@ -34,11 +31,9 @@ extension MachineHost {
             } catch {
                 throw VMError.invalidConfiguration("Downloads can't be kept in “\((folder.path as NSString).abbreviatingWithTildeInPath)”: \(error.localizedDescription)")
             }
-            UserDefaults.standard.set(folder.standardizedFileURL.path, forKey: Self.downloadsDirectoryKey)
-        } else {
-            UserDefaults.standard.removeObject(forKey: Self.downloadsDirectoryKey)
         }
-        downloader.cacheDirectory = folder?.standardizedFileURL ?? ImageDownloader.defaultCacheDirectory
+        try settings.setDownloadsDirectory(folder)
+        downloader.cacheDirectory = settings.downloadsDirectory
     }
 
     public var isUsingDefaultDownloadsDirectory: Bool {
