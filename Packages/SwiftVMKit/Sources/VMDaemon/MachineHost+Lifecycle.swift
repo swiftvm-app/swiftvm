@@ -56,7 +56,7 @@ extension MachineHost {
     }
 
     /// Takes the machine out of the library and its files to the Trash or away for good, as set in Settings.
-    private func remove(_ machine: VirtualMachine) throws {
+    func remove(_ machine: VirtualMachine) throws {
         let alias = machine.configuration.ssh.alias
         try library.remove(machine, movingToTrash: !settings.deletesMachinesPermanently)
         if !alias.isEmpty {

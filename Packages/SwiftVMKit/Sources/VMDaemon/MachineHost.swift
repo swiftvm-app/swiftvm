@@ -14,7 +14,8 @@ import VZEngine
 /// Owns the machine library and the services its machines share.
 @MainActor @Observable
 public final class MachineHost {
-    public let libraryOwnership: LibraryOwnership
+    let libraryOwnership: LibraryOwnership
+    @ObservationIgnored var controlServer: ControlServer?
     public let library: VMLibrary
     public let settings: HostSettings
     /// The machines that were saved to make new machines from.
@@ -75,9 +76,9 @@ public final class MachineHost {
     @ObservationIgnored var templateSaves: [UUID: Task<VMTemplate, any Error>] = [:]
     /// macOS machines whose first setup, from the SSH key to letting automation work the desktop, the
     /// app is still carrying out. `swiftvm wait` waits for it, so nothing else works the guest meanwhile.
-    @ObservationIgnored public internal(set) var machinesBeingSetUp: Set<UUID> = []
+    @ObservationIgnored var machinesBeingSetUp: Set<UUID> = []
     /// Why a new macOS machine's setup didn't let automation work its desktop, for `swiftvm wait` to say.
-    @ObservationIgnored public var automationSetupProblems: [UUID: String] = [:]
+    @ObservationIgnored var automationSetupProblems: [UUID: String] = [:]
     /// Machines whose guest is being asked to let the guest tools read its screen right now. The app
     /// uses the guest's mouse and keyboard for that, which two askers would do across each other.
     @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
@@ -85,14 +86,15 @@ public final class MachineHost {
     @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
     /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what
     /// to do with machines. See ``quitUnattended(cancellingCreations:)``.
-    @ObservationIgnored public internal(set) var isQuittingUnattended = false
+    @ObservationIgnored var isQuittingUnattended = false
     /// Set once the user has said how to quit with machines running, and those are being suspended or
     /// shut down. See ``closeDown()``.
-    @ObservationIgnored public internal(set) var isClosingDown = false
+    @ObservationIgnored var isClosingDown = false
 
     let guestAgentProgram: URL?
 
     @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
+    @ObservationIgnored public var initialWindowsDisplay: (@MainActor () -> DisplayConfiguration)?
     @ObservationIgnored public var showMachine: (@MainActor (VirtualMachine, Bool) -> Bool)?
     @ObservationIgnored public var isShowingModal: (@MainActor () -> Bool)?
     @ObservationIgnored public var onQuitUnattended: (@MainActor () -> Void)?

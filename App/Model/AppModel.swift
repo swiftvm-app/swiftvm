@@ -2,7 +2,6 @@ import AppKit
 import Observation
 import QEMUEngine
 import SwiftVMProtocol
-import VMControl
 import VMCore
 import VMDaemon
 
@@ -43,7 +42,6 @@ final class AppModel {
     @ObservationIgnored var isShowingTemplates = false
     /// Opens the app's windows.
     @ObservationIgnored let windows = AppWindows()
-    @ObservationIgnored private var controlServer: ControlServer?
 
     init(host: MachineHost) {
         self.host = host
@@ -51,30 +49,13 @@ final class AppModel {
         host.showMachine = { [windows] machine, activatingApp in windows.showMachine(machine.id, activatingApp: activatingApp) }
         host.isShowingModal = { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
         host.onQuitUnattended = { AppDelegate.quitUnattended() }
-        startControlServer()
-    }
-
-    /// Lets the `swiftvm` command-line tool drive the app.
-    private func startControlServer() {
+        host.initialWindowsDisplay = { SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()) }
         do {
-            controlServer = try ControlServer(
-                ownership: host.libraryOwnership,
-                handler: { [weak self] request in
-                    await self?.handle(request) ?? .failure("\(AppIdentity.current.name) is shutting down.")
-                },
-                streamHandler: { [weak self] request in
-                    await self?.openStream(request) ?? (.failure("\(AppIdentity.current.name) is shutting down."), nil)
-                }
-            )
+            try host.startControlServer()
         } catch {
             // The app works without the command-line tool; don't interrupt launch for this.
             NSLog("SwiftVM: control socket unavailable: \(error.localizedDescription)")
         }
-    }
-
-    func stopControlServer() {
-        controlServer?.invalidate()
-        controlServer = nil
     }
 
     // MARK: Terminal

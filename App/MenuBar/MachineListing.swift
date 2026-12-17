@@ -89,18 +89,6 @@ extension UnavailableMachine {
         }
     }
 
-    /// Why it can't be used and what would change that, in a sentence or two.
-    var explanation: String {
-        switch reason {
-        case .diskNotConnected(let volumeName?):
-            "“\(name)” is kept on “\(volumeName)”, which isn't connected. Connect the disk to use it."
-        case .diskNotConnected(nil):
-            "“\(name)” is kept on a disk that isn't connected. Connect the disk to use it."
-        case .unreadable(let reason):
-            "“\(name)” can't be opened: \(reason)"
-        }
-    }
-
     var symbol: String {
         switch reason {
         case .diskNotConnected: "externaldrive.badge.xmark"

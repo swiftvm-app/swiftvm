@@ -61,7 +61,13 @@ let package = Package(
         .testTarget(name: "GuestChannelTests", dependencies: ["GuestChannel"]),
         .testTarget(name: "GuestAgentMacTests", dependencies: ["GuestAgentMac", "GuestChannel"]),
         .testTarget(name: "VMCoreTests", dependencies: ["VMCore", "GuestChannel"]),
-        .testTarget(name: "VMDaemonTests", dependencies: ["VMDaemon", "VMCore", "VMControl", "SSHIntegration", "VZEngine", "AgentControl"]),
+        .testTarget(
+            name: "VMDaemonTests",
+            dependencies: [
+                "VMDaemon", "VMCore", "VMControl", "SSHIntegration", "VZEngine", "AgentControl",
+                "DiskTools", "Installers", "SwiftVMProtocol",
+            ]
+        ),
         .testTarget(name: "DiskToolsTests", dependencies: ["DiskTools"]),
         .testTarget(name: "SSHIntegrationTests", dependencies: ["SSHIntegration"]),
         .testTarget(name: "InstallersTests", dependencies: ["Installers", "DiskTools", "GuestChannel"]),

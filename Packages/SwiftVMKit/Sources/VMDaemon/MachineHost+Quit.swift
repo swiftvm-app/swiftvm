@@ -86,6 +86,19 @@ extension MachineHost {
         downloader.waitForDownloadsToWindUp(timeout: 3)
     }
 
+    /// Without an app there is no termination delegate. Once the quit reply has gone out, keep the
+    /// main actor free while cancelled downloads save their progress.
+    func finishQuitWithoutApp() async {
+        guard onQuitUnattended == nil, isQuittingUnattended else { return }
+        await waitForWorkOnMachineFiles()
+        stopControlServer()
+        cancelCreations()
+        DispatchQueue.global(qos: .utility).async { [downloader] in
+            downloader.waitForDownloadsToWindUp(timeout: 3)
+            exit(EXIT_SUCCESS)
+        }
+    }
+
     /// The user has said how to quit with machines running. From here until the app is gone nothing
     /// starts and the command-line tool is turned down: a machine that came up now, or a snapshot that
     /// began, would be cut off by the quit.

@@ -151,9 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        let model = AppModel.shared
-        model.stopControlServer()
-        model.host.finishQuit()
+        let host = AppModel.shared.host
+        host.stopControlServer()
+        host.finishQuit()
     }
 
     /// Opening a `.swiftvm` bundle from Finder adds it to the library, and shows its window: the panel in

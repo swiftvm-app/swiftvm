@@ -1,14 +1,7 @@
 import SwiftUI
 import SwiftVMProtocol
 import VMCore
-
-/// What to tell someone who is looking for a USB device that isn't in the list.
-enum USBDevicesHint {
-    /// macOS decides which app a USB device is used with, and asks the person at the Mac.
-    static var howToGiveOne: String {
-        "To use a USB device in a virtual machine, plug it in and choose “Use with \(AppIdentity.current.name)” for it in the Virtual Machine Accessories menu, in the menu bar."
-    }
-}
+import VMDaemon
 
 /// The USB devices this Mac has given the app, each with a switch that hands it to this machine's guest
 /// or takes it back, and the devices the machine takes by itself whenever they are there.

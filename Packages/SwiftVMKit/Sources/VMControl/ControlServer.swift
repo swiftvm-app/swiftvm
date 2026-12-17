@@ -37,7 +37,10 @@ public final class ControlServer: Sendable {
         try self.init(ownership: LibraryOwnership(socketURL: socketURL), handler: handler, streamHandler: streamHandler)
     }
 
-    public init(ownership: LibraryOwnership, handler: @escaping Handler, streamHandler: StreamHandler? = nil) throws {
+    public init(
+        ownership: LibraryOwnership, handler: @escaping Handler, streamHandler: StreamHandler? = nil,
+        afterQuit: (@Sendable () -> Void)? = nil
+    ) throws {
         self.ownership = ownership
         let descriptor = try ControlSocket.listen(at: ownership.socketURL)
         guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 else {
@@ -61,7 +64,7 @@ public final class ControlServer: Sendable {
             Task.detached {
                 // A request can still be changing the library after the server stops accepting.
                 defer { withExtendedLifetime(ownership) {} }
-                await Self.serve(connection, handler: handler, streamHandler: streamHandler)
+                await Self.serve(connection, handler: handler, streamHandler: streamHandler, afterQuit: afterQuit)
             }
         }
         // Closing before the last accept returns can let it take a connection from another library
@@ -116,7 +119,9 @@ public final class ControlServer: Sendable {
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
-    private static func serve(_ connection: Int32, handler: @escaping Handler, streamHandler: StreamHandler?) async {
+    private static func serve(
+        _ connection: Int32, handler: @escaping Handler, streamHandler: StreamHandler?, afterQuit: (@Sendable () -> Void)?
+    ) async {
         defer { close(connection) }
         while let line = ControlSocket.readLine(from: connection) {
             let request = try? JSONDecoder().decode(ControlRequest.self, from: line)
@@ -136,6 +141,10 @@ public final class ControlServer: Sendable {
                 }
             } else if let request {
                 response = await handler(request)
+            }
+            // Let the tool receive its answer before the host exits. A tool that hung up can't undo an agreed quit.
+            defer {
+                if request?.command == .quit, response.ok { afterQuit?() }
             }
             guard let data = try? JSONEncoder().encode(response) else { return }
             do {
