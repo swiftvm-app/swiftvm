@@ -1,7 +1,7 @@
 import Foundation
 import GuestChannel
 import Synchronization
-import VMControl
+import SwiftVMProtocol
 
 /// Separate from the guest's byte streams and the CLI's exit status, which can have the same values.
 struct ExecCompletion: Encodable {

@@ -1,5 +1,6 @@
 import QEMUEngine
 import SwiftUI
+import SwiftVMProtocol
 import VMControl
 import VMCore
 

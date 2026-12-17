@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 import Testing
 import VMControl
 

@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import VMControl
 
 /// `swiftvm mcp`: the Model Context Protocol, over standard input and output, for agents that take their
@@ -337,7 +338,7 @@ enum MCP {
             guard let command = arguments["command"] as? [String], !command.isEmpty else { throw Problem("Say which command.") }
             let user = arguments["root"] as? Bool == true ? "root" : arguments["user"] as? String
             let job = GuestJob.exec(.init(arguments: command, user: user, directory: arguments["cwd"] as? String, environment: arguments["env"] as? [String: String]))
-            let (response, opened) = try client.openStream(ControlRequest(command: .job, machine: machine, job: job))
+            let (response, opened) = try client.openStream(GuestJobs.request(job, in: machine))
             guard let descriptor = opened else { return result(response.error ?? "The guest tools didn't take that on.", isError: true) }
             defer { close(descriptor) }
             // On a thread of its own: a command can fill its output before it has read all its input.

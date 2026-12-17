@@ -15,6 +15,7 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "Packages/SwiftVMKit"),
+        .package(path: "Packages/SwiftVMProtocol"),
         // Updates of the app. `scripts/bundle-app.sh` puts the framework into the app.
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.0"),
     ],
@@ -31,6 +32,7 @@ let package = Package(
                 .product(name: "DiskTools", package: "SwiftVMKit"),
                 .product(name: "Installers", package: "SwiftVMKit"),
                 .product(name: "VMControl", package: "SwiftVMKit"),
+                .product(name: "SwiftVMProtocol", package: "SwiftVMProtocol"),
                 .product(name: "GuestChannel", package: "SwiftVMKit"),
                 .product(name: "AgentControl", package: "SwiftVMKit"),
                 .product(name: "Sparkle", package: "Sparkle"),
@@ -52,6 +54,7 @@ let package = Package(
                 "SwiftVM",
                 .product(name: "VMCore", package: "SwiftVMKit"),
                 .product(name: "VMControl", package: "SwiftVMKit"),
+                .product(name: "SwiftVMProtocol", package: "SwiftVMProtocol"),
                 .product(name: "AgentControl", package: "SwiftVMKit"),
                 .product(name: "DiskTools", package: "SwiftVMKit"),
                 .product(name: "Installers", package: "SwiftVMKit"),

@@ -4,15 +4,24 @@ import GuestChannel
 import Installers
 import QEMUEngine
 import SSHIntegration
+import SwiftVMProtocol
 import VMControl
 import VMCore
 import VMNetworking
 import VZEngine
 import Virtualization
 
+private extension JSONValue {
+    @concurrent func guestJob() async -> GuestJob? {
+        try? JSONDecoder().decode(GuestJob.self, from: JSONEncoder().encode(self))
+    }
+}
+
 /// Handles requests from the `swiftvm` command-line tool.
 extension AppModel {
     func handle(_ request: ControlRequest) async -> ControlResponse {
+        // A malformed job invalidates the whole request, even when the command doesn't use it.
+        if let value = request.job, await value.guestJob() == nil { return .failure("The request couldn't be understood.") }
         guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
         switch request.command {
         case .list:
@@ -591,6 +600,8 @@ extension AppModel {
     /// Answers a request that turns its connection into a byte stream. With a yes comes what serves the
     /// stream once the answer has gone out.
     func openStream(_ request: ControlRequest) async -> (response: ControlResponse, stream: ControlServer.Stream?) {
+        let job = await request.job?.guestJob()
+        if request.job != nil, job == nil { return (.failure("The request couldn't be understood."), nil) }
         guard !isQuittingUnattended, !isClosingDown else { return (.failure("\(AppIdentity.current.name) is quitting."), nil) }
         guard let identifier = request.machine else { return (.failure("Missing machine name."), nil) }
         guard let machine = findMachine(identifier) else { return (notFound(identifier), nil) }
@@ -617,7 +628,7 @@ extension AppModel {
                 return (.failure("Nothing in “\(machine.name)” answers on port \(port) of its socket device. (\(error.localizedDescription))"), nil)
             }
         case .job:
-            guard var job = request.job else { return (.failure("Missing what to do in the guest."), nil) }
+            guard var job else { return (.failure("Missing what to do in the guest."), nil) }
             // A command runs as the machine's own account unless another is named. Without either, the
             // guest tools take whoever is logged in at the guest's screen.
             if case .exec(var exec) = job, exec.user == nil, !machine.configuration.ssh.user.isEmpty {

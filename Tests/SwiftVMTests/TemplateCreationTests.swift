@@ -1,8 +1,8 @@
 import DiskTools
 import Foundation
 import Installers
+import SwiftVMProtocol
 import Testing
-import VMControl
 import VMCore
 @testable import SwiftVM
 

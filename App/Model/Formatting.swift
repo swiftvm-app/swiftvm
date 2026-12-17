@@ -1,5 +1,5 @@
 import Foundation
-import VMControl
+import SwiftVMProtocol
 import VMCore
 
 /// Text formatting shared by the menu bar panel and the machine windows.

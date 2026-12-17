@@ -1,6 +1,6 @@
 import GuestChannel
 import SwiftUI
-import VMControl
+import SwiftVMProtocol
 
 /// Where the program starts: as the app, unless it was started outside of one.
 @main

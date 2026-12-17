@@ -33,6 +33,7 @@ in `Packages/SwiftVMKit`.
 | `FileSharing` | WebDAV shared folders for Windows guests |
 | `Installers` | Downloads, distribution catalog, setup scripts, and guest installation |
 | `SSHIntegration` | SSH names, keys, and generated configuration |
+| `SwiftVMProtocol` | Control messages, socket framing, and client in the separate `Packages/SwiftVMProtocol` package |
 | `VMControl` | Communication between the app and `swiftvm` |
 | `GuestChannel` | Messages and streaming jobs between the app and guest tools |
 | `AgentControl` | What `swiftvm control` and `swiftvm mcp` ask of a machine's desktop |

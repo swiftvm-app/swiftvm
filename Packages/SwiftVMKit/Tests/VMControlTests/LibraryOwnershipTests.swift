@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import SwiftVMProtocol
 @testable import VMControl
 
 @Suite struct LibraryOwnershipTests {
@@ -38,8 +39,8 @@ import Testing
             }
         }
         try #require(bound == 0)
-        #expect(throws: LibraryOwnership.Problem.inUse) { try LibraryOwnership(socketURL: socket) }
-        #expect(throws: LibraryOwnership.Problem.inUse) { try ControlSocket.listen(at: socket) }
+        #expect(throws: ControlSocketError.inUse) { try LibraryOwnership(socketURL: socket) }
+        #expect(throws: ControlSocketError.inUse) { try ControlSocket.listen(at: socket) }
         #expect(FileManager.default.fileExists(atPath: socket.path))
     }
 
@@ -64,7 +65,7 @@ import Testing
         #expect(throws: LibraryOwnership.Problem.unsafeFile) { try LibraryOwnership(socketURL: socket) }
         try files.removeItem(at: lock)
         try files.moveItem(at: target, to: socket)
-        #expect(throws: LibraryOwnership.Problem.unsafeSocket) { try LibraryOwnership(socketURL: socket) }
+        #expect(throws: ControlSocketError.unsafeSocket) { try LibraryOwnership(socketURL: socket) }
         #expect(try String(contentsOf: socket, encoding: .utf8) == "keep")
     }
 
@@ -104,7 +105,7 @@ import Testing
         withExtendedLifetime(server) {}
         server = nil
         #expect(!FileManager.default.fileExists(atPath: socket.path))
-        #expect(throws: LibraryOwnership.Problem.inUse) { try LibraryOwnership(socketURL: socket) }
+        #expect(throws: ControlSocketError.inUse) { try LibraryOwnership(socketURL: socket) }
         finish.continuation.finish()
         #expect(try await steps.next() == true)
 
@@ -113,7 +114,7 @@ import Testing
             do {
                 _ = try LibraryOwnership(socketURL: socket)
                 return
-            } catch LibraryOwnership.Problem.inUse where .now < deadline {
+            } catch ControlSocketError.inUse where .now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
         }

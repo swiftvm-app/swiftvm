@@ -1,6 +1,6 @@
 import Foundation
 import GuestChannel
-import VMControl
+import SwiftVMProtocol
 
 enum Stop {
     struct ParseError: Error, LocalizedError {

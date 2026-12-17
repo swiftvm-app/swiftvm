@@ -1,5 +1,5 @@
 import SwiftUI
-import VMControl
+import SwiftVMProtocol
 import VMCore
 
 /// The button that shows what a running machine takes of this Mac, in the window's toolbar and on the

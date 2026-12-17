@@ -37,6 +37,7 @@ jobs:
 
       - name: Build tests
         run: |
+          swift build --build-tests --package-path Packages/SwiftVMProtocol
           swift build --build-tests --package-path Packages/SwiftVMKit
           swift build --build-tests
 

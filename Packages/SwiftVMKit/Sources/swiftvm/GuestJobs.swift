@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import VMControl
 
 /// `swiftvm exec` and `cp`: what the guest tools do in a guest when asked from here.
@@ -20,13 +21,18 @@ enum GuestJobs {
 
     // MARK: Running a job
 
+    static func request(_ job: GuestJob, in machine: String) throws -> ControlRequest {
+        let value = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(job))
+        return ControlRequest(command: .job, machine: machine, job: value)
+    }
+
     /// Has the guest tools of `machine` take on `job` and returns the connection that carries it. Stops
     /// with the reason when the app or the guest tools say no.
     static func open(_ job: GuestJob, in machine: String, failureStatus: Int32 = 1) -> Int32 {
         // A line that has gone shows as a write that fails, not as the end of this tool.
         signal(SIGPIPE, SIG_IGN)
         do {
-            let (response, descriptor) = try ControlClient().openStream(ControlRequest(command: .job, machine: machine, job: job))
+            let (response, descriptor) = try ControlClient().openStream(request(job, in: machine))
             guard let descriptor else { fail(response.error ?? "The guest tools didn't take that on.", status: failureStatus) }
             return descriptor
         } catch {
@@ -192,7 +198,7 @@ enum GuestJobs {
             let client = ControlClient()
             descriptor = try ControlSocket.connect(to: client.socketURL)
             completion.connected(to: descriptor)
-            let response = try client.exchange(ControlRequest(command: .job, machine: machine, job: job), over: descriptor)
+            let response = try client.exchange(request(job, in: machine), over: descriptor)
             guard response.ok else {
                 completion.finish(ExecCompletion(machine: machine, machineID: nil, end: nil), status: failedStatus,
                                   diagnostic: response.error ?? "The guest tools didn't take that on.")

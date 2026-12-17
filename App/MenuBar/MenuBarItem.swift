@@ -1,5 +1,5 @@
 import SwiftUI
-import VMControl
+import SwiftVMProtocol
 import VMCore
 
 /// The app's item in the menu bar, from which the panel with the machines drops down.

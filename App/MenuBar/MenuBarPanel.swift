@@ -1,5 +1,5 @@
 import SwiftUI
-import VMControl
+import SwiftVMProtocol
 import VMCore
 
 /// What drops down from the app's menu bar item: every virtual machine with its state and its actions,

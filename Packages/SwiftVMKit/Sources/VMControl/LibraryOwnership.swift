@@ -1,17 +1,16 @@
 import Darwin.membership
 import Foundation
+import SwiftVMProtocol
 
 /// Held before opening either index: startup cleanup would otherwise discard another app's work.
 public final class LibraryOwnership: Sendable {
     enum Problem: Error, LocalizedError {
-        case inUse, unsafeDirectory, unsafeFile, unsafeSocket
+        case unsafeDirectory, unsafeFile
 
         var errorDescription: String? {
             switch self {
-            case .inUse: "Another copy of SwiftVM is using this data folder. Use that copy or quit it first. To keep separate libraries, set SWIFTVM_HOME to another folder."
             case .unsafeDirectory: "In the Finder, choose Get Info for the data folder. Make sure you own it and only you have write access."
             case .unsafeFile: "SwiftVM can't safely lock library.lock. Check that it is a regular file owned by you, with no other links or write access for others."
-            case .unsafeSocket: "SwiftVM can't replace control.sock. Check that it is a socket owned by you."
             }
         }
     }
@@ -41,7 +40,7 @@ public final class LibraryOwnership: Sendable {
                   info.st_mode & 0o022 == 0 else { throw Problem.unsafeFile }
             try Self.checkAccess(acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED), refusing: .unsafeFile)
             guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-                if errno == EWOULDBLOCK { throw Problem.inUse }
+                if errno == EWOULDBLOCK { throw ControlSocketError.inUse }
                 throw ControlSocketError.system("lock library.lock", errno)
             }
             var named = stat()

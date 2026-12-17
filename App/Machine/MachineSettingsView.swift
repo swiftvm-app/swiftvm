@@ -1,7 +1,7 @@
 import GuestChannel
 import SwiftUI
 import Virtualization
-import VMControl
+import SwiftVMProtocol
 import VMCore
 import VMNetworking
 

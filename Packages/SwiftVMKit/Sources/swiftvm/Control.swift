@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import VMControl
 
 /// `swiftvm control`: sees and works a machine's desktop, for scripts and agents.

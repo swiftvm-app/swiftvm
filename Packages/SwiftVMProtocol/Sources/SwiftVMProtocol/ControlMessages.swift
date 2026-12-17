@@ -1,5 +1,4 @@
 import Foundation
-import GuestChannel
 
 /// A request sent to the running app over its control socket (one JSON document per line).
 public struct ControlRequest: Codable, Sendable, Equatable {
@@ -281,7 +280,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     /// For `scripts`: the Linux image to list them for, by its catalog identifier.
     public var system: String?
     /// For `job`: what the guest tools are to do.
-    public var job: GuestJob?
+    public var job: JSONValue?
     /// For `control`: what to do on the machine's desktop.
     public var control: ControlCall?
     /// For `wait` and `shutdown-once`: how many seconds to wait at most.
@@ -300,7 +299,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         command: Command, machine: String? = nil, create: CreateParameters? = nil, share: ShareParameters? = nil,
         drive: DriveParameters? = nil, name: String? = nil, snapshot: String? = nil, diskGigabytes: Int? = nil,
         forward: ForwardParameters? = nil, cancelsCreations: Bool? = nil, port: UInt32? = nil, usesDisc: Bool? = nil,
-        password: String? = nil, isOn: Bool? = nil, usbDevice: String? = nil, system: String? = nil, job: GuestJob? = nil,
+        password: String? = nil, isOn: Bool? = nil, usbDevice: String? = nil, system: String? = nil, job: JSONValue? = nil,
         control: ControlCall? = nil, timeout: Double? = nil, location: String? = nil, template: String? = nil,
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
         shutdownMechanism: String? = nil

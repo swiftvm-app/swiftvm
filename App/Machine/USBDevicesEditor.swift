@@ -1,5 +1,5 @@
 import SwiftUI
-import VMControl
+import SwiftVMProtocol
 import VMCore
 
 /// What to tell someone who is looking for a USB device that isn't in the list.

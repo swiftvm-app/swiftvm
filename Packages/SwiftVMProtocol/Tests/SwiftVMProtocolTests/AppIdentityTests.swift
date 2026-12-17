@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VMControl
+@testable import SwiftVMProtocol
 
 @Suite struct AppIdentityTests {
     /// A folder with stand-ins for the app and its development copy.

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 import VMControl
 import VMCore
 

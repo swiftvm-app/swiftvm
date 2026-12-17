@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 import VMControl
 
 // swiftvm: control the running SwiftVM app from the command line.

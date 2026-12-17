@@ -5,6 +5,7 @@ import Installers
 import Observation
 import QEMUEngine
 import SSHIntegration
+import SwiftVMProtocol
 import VMControl
 import VMCore
 import VMNetworking
