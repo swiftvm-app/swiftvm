@@ -19,14 +19,23 @@ public final class HostSettings {
 
     private let file: URL
     private var values: Values
+    let readError: VMErrorInfo?
 
     init(directory: URL, defaultsDomain: String?) throws {
         file = directory.appending(path: "settings.json")
         let saved: Values
         do {
             saved = try JSONDecoder().decode(Values.self, from: Data(contentsOf: file))
+            readError = nil
         } catch CocoaError.fileReadNoSuchFile {
             saved = Values()
+            readError = nil
+        } catch is DecodingError {
+            saved = Values()
+            readError = VMErrorInfo(
+                title: "Settings couldn't be read",
+                message: "settings.json is damaged. SwiftVM will use your previous preferences or defaults until you change a setting."
+            )
         } catch {
             throw VMError.invalidConfiguration("Couldn't read settings.json. \(error.localizedDescription)")
         }

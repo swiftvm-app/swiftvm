@@ -112,6 +112,7 @@ public final class MachineHost {
             directory: library.rootDirectory.appending(path: "D3DMetal", directoryHint: .isDirectory), settings: settings
         )
         isSSHIncludeInstalled = sshWriter.isIncludeInstalled
+        generalError = settings.readError
 
         do {
             let networkManager = try NetworkManager(rootDirectory: library.rootDirectory)
