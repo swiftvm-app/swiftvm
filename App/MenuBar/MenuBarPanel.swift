@@ -34,7 +34,7 @@ struct MenuBarPanel: View {
                 }
                 .disabled(!UpdateService.shared.canCheckForUpdates)
             }
-            if model.library.machines.isEmpty, model.library.unavailableMachines.isEmpty, model.creations.isEmpty {
+            if model.host.library.machines.isEmpty, model.host.library.unavailableMachines.isEmpty, model.creations.isEmpty {
                 emptyState
             } else {
                 PanelScrollArea(maximumHeight: Self.maximumListHeight, scrollTarget: highlight) {
@@ -60,7 +60,7 @@ struct MenuBarPanel: View {
     }
 
     private var groups: MachineListing.Groups {
-        MachineListing.groups(of: model.library.machines, sortedBy: sortOrder, showing: familyFilter)
+        MachineListing.groups(of: model.host.library.machines, sortedBy: sortOrder, showing: familyFilter)
     }
 
     // MARK: Header and footer
@@ -70,7 +70,7 @@ struct MenuBarPanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(AppIdentity.current.name)
                     .font(.headline)
-                Text(MachineListing.headline(running: model.activeMachines.count, total: model.library.machines.count))
+                Text(MachineListing.headline(running: model.activeMachines.count, total: model.host.library.machines.count))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -106,7 +106,7 @@ struct MenuBarPanel: View {
                 }
                 Divider()
                 Button("Delete All Virtual Machines…", role: .destructive, action: confirmDeletingAll)
-                    .disabled(model.library.removableMachines.isEmpty)
+                    .disabled(model.host.library.removableMachines.isEmpty)
                 Divider()
                 if UpdateService.shared.isAvailable {
                     Button("Check for Updates…") {
@@ -164,14 +164,14 @@ struct MenuBarPanel: View {
                     CreationPanelRow(creation: creation) { model.dismiss(creation) }
                 }
             }
-            if !model.library.unavailableMachines.isEmpty {
+            if !model.host.library.unavailableMachines.isEmpty {
                 // Whatever the filter: nothing is known of their system while they can't be read.
                 sectionTitle("Not Available")
-                ForEach(model.library.unavailableMachines) { machine in
+                ForEach(model.host.library.unavailableMachines) { machine in
                     UnavailablePanelRow(machine: machine)
                 }
             }
-            if groups.isEmpty, model.creations.isEmpty, !model.library.machines.isEmpty {
+            if groups.isEmpty, model.creations.isEmpty, !model.host.library.machines.isEmpty {
                 noMatch
             }
         }
@@ -252,12 +252,12 @@ struct MenuBarPanel: View {
         dismiss()
         // Once the panel is gone, which a dialog that waits for an answer would otherwise hold up.
         Task { @MainActor in
-            let machines = model.library.removableMachines
+            let machines = model.host.library.removableMachines
             guard !machines.isEmpty else { return }
             let permanently = model.deletesMachinesPermanently
             let alert = NSAlert()
             alert.alertStyle = .warning
-            let others = model.library.machines.count - machines.count
+            let others = model.host.library.machines.count - machines.count
             alert.messageText = machines.count == 1
                 ? "Delete “\(machines[0].name)”?"
                 : others > 0 ? "Delete \(machines.count) virtual machines?" : "Delete all \(machines.count) virtual machines?"

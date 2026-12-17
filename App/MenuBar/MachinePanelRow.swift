@@ -86,9 +86,9 @@ struct MachinePanelRow: View {
     private var statusLine: String {
         MachineListing.statusLine(
             for: machine,
-            address: model.address(for: machine),
+            address: model.host.address(for: machine),
             // Without the Include line the command names a file, which is too long to read here.
-            sshCommand: model.isSSHIncludeInstalled ? model.sshCommand(for: machine) : nil
+            sshCommand: model.host.isSSHIncludeInstalled ? model.host.sshCommand(for: machine) : nil
         )
     }
 
@@ -229,7 +229,7 @@ struct UnavailablePanelRow: View {
             Spacer(minLength: 8)
 
             Menu {
-                Button("Remove from List", systemImage: "minus.circle") { model.library.forget(machine) }
+                Button("Remove from List", systemImage: "minus.circle") { model.host.library.forget(machine) }
             } label: {
                 Label("More Actions", systemImage: "ellipsis")
                     .labelStyle(PanelSymbolLabelStyle())

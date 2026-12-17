@@ -62,7 +62,7 @@ struct PortForwardsEditor: View {
     }
 
     private func row(for forward: PortForward) -> some View {
-        let status = model.portForwarder.statuses[forward.id]
+        let status = model.host.portForwarder.statuses[forward.id]
         return HStack(spacing: 10) {
             Circle()
                 .fill(color(for: status))
@@ -135,7 +135,7 @@ struct PortForwardsEditor: View {
             allowsOtherDevices: allowsOtherDevices
         )
         do {
-            try model.addPortForward(forward, to: machine)
+            try model.host.addPortForward(forward, to: machine)
             hostPort = ""
             guestPort = ""
             problem = nil
@@ -146,7 +146,7 @@ struct PortForwardsEditor: View {
 
     private func remove(_ forward: PortForward) {
         do {
-            try model.removePortForward(forward.id, from: machine)
+            try model.host.removePortForward(forward.id, from: machine)
         } catch {
             problem = error.localizedDescription
         }

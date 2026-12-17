@@ -5,7 +5,7 @@ import VMNetworking
 
 /// The shared folders of machines on QEMU, which have no device to share folders through: the app
 /// serves them over WebDAV on the virtual network, and the guest's agent maps them as a drive.
-extension AppModel {
+extension MachineHost {
     /// Where `machine`'s agent finds its shared folders, for a machine that has none through a device.
     /// Starts the server the first time a machine needs it, on the Mac's address on the network.
     func sharedFoldersPlace(for machine: VirtualMachine) -> SharedFoldersPlace? {

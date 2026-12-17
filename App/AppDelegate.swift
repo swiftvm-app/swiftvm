@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A download that is cut short here puts away what has arrived, to carry on from there the next
         // time. That happens off the main thread and takes a moment, so wait for it.
         cancelCreations()
-        model.downloader.waitForDownloadsToWindUp(timeout: 3)
+        model.host.downloader.waitForDownloadsToWindUp(timeout: 3)
     }
 
     private func cancelCreations() {
@@ -212,11 +212,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let model = AppModel.shared
         for url in urls where url.pathExtension == VMBundle.pathExtension {
             do {
-                let machine = try model.library.add(VMBundle(url: url))
+                let machine = try model.host.library.add(VMBundle(url: url))
                 // The app may have been opened with the machine, and then can't open a window yet.
                 model.windows.whenReady { model.windows.showMachine(machine.id) }
             } catch {
-                model.generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
+                model.host.generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
             }
         }
     }

@@ -17,7 +17,7 @@ struct USBDevicesEditor: View {
 
     @Environment(AppModel.self) private var model
 
-    private var usb: USBPassthrough { model.usb }
+    private var usb: USBPassthrough { model.host.usb }
 
     /// Devices the machine takes by itself that aren't here right now.
     private var absentRules: [USBConfiguration.DeviceRule] {

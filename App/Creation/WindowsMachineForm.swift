@@ -134,7 +134,7 @@ struct WindowsMachineForm: View {
 
     /// Whether this copy of the app can give a Windows machine the Mac's GPU to draw with.
     private var canAccelerateGraphics: Bool {
-        model.qemuProvider?.canAccelerateWindowsGraphics == true
+        model.host.qemuProvider?.canAccelerateWindowsGraphics == true
     }
 
     private var graphicsSection: some View {
@@ -223,7 +223,7 @@ struct WindowsMachineForm: View {
     // MARK: Validation
 
     private var isEngineAvailable: Bool {
-        model.qemuProvider?.isAvailable == true
+        model.host.qemuProvider?.isAvailable == true
     }
 
     private var maximumMemoryGigabytes: Double {
@@ -243,7 +243,7 @@ struct WindowsMachineForm: View {
 
     private var nameProblem: String? {
         if trimmedName.isEmpty { return nil }
-        return model.isNameTaken(trimmedName) ? "That name is already in use." : nil
+        return model.host.isNameTaken(trimmedName) ? "That name is already in use." : nil
     }
 
     private var accountProblem: String? {
@@ -263,7 +263,7 @@ struct WindowsMachineForm: View {
         guard !hasEditedName else { return }
         var candidate = "Windows 11"
         var counter = 2
-        while model.isNameTaken(candidate) {
+        while model.host.isNameTaken(candidate) {
             candidate = "Windows 11 \(counter)"
             counter += 1
         }

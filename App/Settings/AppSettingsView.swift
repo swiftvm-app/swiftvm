@@ -3,6 +3,7 @@ import SwiftUI
 import SwiftVMProtocol
 import VMControl
 import VMCore
+import VMDaemon
 
 /// The panes of the app's settings.
 nonisolated enum AppSettingsPane: String, SettingsPane {
@@ -66,7 +67,7 @@ struct AppSettingsView: View {
 
     private var panes: [AppSettingsPane] {
         var panes: [AppSettingsPane] = [.general, .storage, .network]
-        if model.qemuProvider?.canAccelerateWindowsGraphics == true {
+        if model.host.qemuProvider?.canAccelerateWindowsGraphics == true {
             panes.append(.graphics)
         }
         if model.commandLineToolLink != nil {
@@ -84,12 +85,12 @@ struct AppSettingsView: View {
         .frame(width: 720, height: 500)
         .onAppear {
             toolStatus = model.commandLineToolLink?.status ?? .notInstalled
-            model.windowsGraphics.refresh()
+            model.host.windowsGraphics.refresh()
         }
         // The link may have been changed from Terminal in the meantime, and Rosetta installed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             toolStatus = model.commandLineToolLink?.status ?? .notInstalled
-            model.windowsGraphics.refresh()
+            model.host.windowsGraphics.refresh()
         }
     }
 
@@ -135,16 +136,16 @@ struct AppSettingsView: View {
 
     private var networkSection: some View {
         Section("Shared Network") {
-            LabeledContent("Address Range", value: model.networkManager?.defaultSubnet.description ?? "Unavailable")
-            LabeledContent("This Mac", value: model.networkManager?.defaultSubnet.hostAddress.description ?? "Unavailable")
+            LabeledContent("Address Range", value: model.host.networkManager?.defaultSubnet.description ?? "Unavailable")
+            LabeledContent("This Mac", value: model.host.networkManager?.defaultSubnet.hostAddress.description ?? "Unavailable")
         }
     }
 
     private var sshSection: some View {
         Section {
             Toggle("Add machines to ~/.ssh/config", isOn: Binding(
-                get: { model.isSSHIncludeInstalled },
-                set: { model.setSSHIncludeInstalled($0) }
+                get: { model.host.isSSHIncludeInstalled },
+                set: { model.host.setSSHIncludeInstalled($0) }
             ))
         } header: {
             Text("SSH")
@@ -155,9 +156,9 @@ struct AppSettingsView: View {
 
     // MARK: Graphics
 
-    private var graphics: WindowsGraphics { model.windowsGraphics }
+    private var graphics: WindowsGraphics { model.host.windowsGraphics }
     /// Whether this copy of the app's QEMU can run D3DMetal at all.
-    private var canUseD3DMetal: Bool { model.qemuProvider?.canUseD3DMetal == true }
+    private var canUseD3DMetal: Bool { model.host.qemuProvider?.canUseD3DMetal == true }
 
     private var direct3D12Section: some View {
         Section {
@@ -219,7 +220,7 @@ struct AppSettingsView: View {
     }
 
     private var backendDescription: String {
-        switch model.qemuProvider?.directXBackend(on: graphics.host) {
+        switch model.host.qemuProvider?.directXBackend(on: graphics.host) {
         case .d3dMetal?: "D3DMetal: Direct3D 11 and 12"
         case .dxmt?: "DXMT: Direct3D 11"
         case nil: "No Direct3D"
@@ -262,22 +263,22 @@ struct AppSettingsView: View {
     private var storageSection: some View {
         Section {
             folderRow(
-                "New Virtual Machines", folder: model.library.machinesDirectory,
-                isDefault: model.library.machinesDirectory.path == model.library.defaultMachinesDirectory.path,
+                "New Virtual Machines", folder: model.host.library.machinesDirectory,
+                isDefault: model.host.library.machinesDirectory.path == model.host.library.defaultMachinesDirectory.path,
                 message: "Choose the folder that new virtual machines are created in.",
-                change: model.setMachinesDirectory
+                change: model.host.setMachinesDirectory
             )
             folderRow(
-                "Templates", folder: model.templates.directory,
-                isDefault: model.templates.directory.path == model.templates.defaultDirectory.path,
+                "Templates", folder: model.host.templates.directory,
+                isDefault: model.host.templates.directory.path == model.host.templates.defaultDirectory.path,
                 message: "Choose the folder that templates are kept in.",
                 change: model.setTemplatesDirectory
             )
             folderRow(
-                "Downloaded Images", folder: model.downloader.cacheDirectory,
-                isDefault: model.isUsingDefaultDownloadsDirectory,
+                "Downloaded Images", folder: model.host.downloader.cacheDirectory,
+                isDefault: model.host.isUsingDefaultDownloadsDirectory,
                 message: "Choose the folder that downloaded Linux images and macOS restore images are kept in.",
-                change: model.setDownloadsDirectory
+                change: model.host.setDownloadsDirectory
             )
         } header: {
             Text("Folders")

@@ -121,7 +121,7 @@ struct MachineCommands: Commands {
                 AppModel.shared.copySSHCommand(for: machine)
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(machine.flatMap { AppModel.shared.sshCommand(for: $0) } == nil)
+            .disabled(machine.flatMap { AppModel.shared.host.sshCommand(for: $0) } == nil)
 
             Button("Open in Terminal") {
                 guard let machine else { return }

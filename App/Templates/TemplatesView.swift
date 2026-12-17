@@ -11,10 +11,10 @@ struct TemplatesView: View {
     @State private var templateBeingRenamed: VMTemplate?
     @State private var editedName = ""
 
-    private var templates: [VMTemplate] { model.templates.templates }
+    private var templates: [VMTemplate] { model.host.templates.templates }
     /// The machines that are being saved as templates right now. Each is listed until it is one.
     private var machinesBeingSaved: [VirtualMachine] {
-        model.library.machines.filter { $0.activity == .savingTemplate }
+        model.host.library.machines.filter { $0.activity == .savingTemplate }
     }
 
     var body: some View {
@@ -37,13 +37,13 @@ struct TemplatesView: View {
 
             HStack(spacing: 10) {
                 Menu("Save as Template") {
-                    ForEach(model.library.machines) { machine in
+                    ForEach(model.host.library.machines) { machine in
                         Button(machine.name) { model.saveTemplateReportingErrors(of: machine) }
                             .disabled(machine.state != .stopped || machine.activity != nil)
                     }
                 }
                 .fixedSize()
-                .disabled(model.library.machines.isEmpty)
+                .disabled(model.host.library.machines.isEmpty)
                 .help("Save a virtual machine that is shut down as a template")
                 Spacer(minLength: 12)
                 Button("Done") { dismiss() }
@@ -80,26 +80,26 @@ struct TemplatesView: View {
             Button("Cancel", role: .cancel) {}
         }
         .alert(
-            model.templateProblem?.title ?? "",
-            isPresented: Binding(get: { model.templateProblem != nil }, set: { if !$0 { model.templateProblem = nil } }),
-            presenting: model.templateProblem
+            model.host.templateProblem?.title ?? "",
+            isPresented: Binding(get: { model.host.templateProblem != nil }, set: { if !$0 { model.host.templateProblem = nil } }),
+            presenting: model.host.templateProblem
         ) { _ in
-            Button("OK") { model.templateProblem = nil }
+            Button("OK") { model.host.templateProblem = nil }
         } message: { problem in
             Text(problem.message)
         }
         // One may have been put in the folder by hand, or saved from the command line.
         .onAppear {
             model.isShowingTemplates = true
-            model.templates.load()
+            model.host.templates.load()
         }
         .onDisappear {
             model.isShowingTemplates = false
             // What it had to say went with the window.
-            model.templateProblem = nil
+            model.host.templateProblem = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.templates.load()
+            model.host.templates.load()
         }
     }
 
@@ -109,8 +109,8 @@ struct TemplatesView: View {
             ContentUnavailableView {
                 Label("No Templates", systemImage: "square.on.square.dashed")
             } description: {
-                Text(model.templates.isDirectoryMissing
-                    ? "The folder for templates, \(model.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
+                Text(model.host.templates.isDirectoryMissing
+                    ? "The folder for templates, \(model.host.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
                     : "Set a virtual machine up the way new ones should start out, shut it down, and choose Save as Template in its menu.")
             }
             .frame(maxHeight: .infinity)
@@ -198,17 +198,17 @@ struct TemplatesView: View {
 
     private func rename(_ template: VMTemplate) {
         do {
-            try model.templates.rename(template, to: editedName)
+            try model.host.templates.rename(template, to: editedName)
         } catch {
-            model.templateProblem = VMErrorInfo(title: "Couldn't rename “\(template.name)”", message: error.localizedDescription)
+            model.host.templateProblem = VMErrorInfo(title: "Couldn't rename “\(template.name)”", message: error.localizedDescription)
         }
     }
 
     private func delete(_ template: VMTemplate) {
         do {
-            try model.templates.remove(template, movingToTrash: true)
+            try model.host.templates.remove(template, movingToTrash: true)
         } catch {
-            model.templateProblem = VMErrorInfo(title: "Couldn't delete “\(template.name)”", message: error.localizedDescription)
+            model.host.templateProblem = VMErrorInfo(title: "Couldn't delete “\(template.name)”", message: error.localizedDescription)
         }
     }
 }

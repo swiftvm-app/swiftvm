@@ -82,7 +82,7 @@ struct MachineToolbar: ToolbarContent {
             }
 
             // A copy that isn't signed for USB devices has none to show, ever.
-            if model.usb.availability != .notSigned {
+            if model.host.usb.availability != .notSigned {
                 Button("USB Devices", systemImage: "cable.connector.horizontal") {
                     isShowingUSB.toggle()
                 }
@@ -189,10 +189,10 @@ private struct NetworkPopover: View {
             Divider()
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                if let address = model.address(for: machine) {
+                if let address = model.host.address(for: machine) {
                     valueRow("IP Address", value: address)
                 }
-                if let command = model.sshCommand(for: machine) {
+                if let command = model.host.sshCommand(for: machine) {
                     valueRow("SSH", value: command)
                 }
                 if let interface = machine.configuration.networkInterfaces.first {
@@ -200,7 +200,7 @@ private struct NetworkPopover: View {
                 }
             }
 
-            if model.sshCommand(for: machine) != nil {
+            if model.host.sshCommand(for: machine) != nil {
                 Button("Open in Terminal", systemImage: "apple.terminal") {
                     model.openTerminal(for: machine)
                 }

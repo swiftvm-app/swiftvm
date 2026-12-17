@@ -191,7 +191,7 @@ struct LocationRow: View {
     }
 
     private var folder: URL {
-        location ?? model.library.machinesDirectory
+        location ?? model.host.library.machinesDirectory
     }
 }
 
@@ -449,7 +449,7 @@ private struct LinuxMachineForm: View {
 
     /// Whether this copy of the app can give a Linux machine the Mac's GPU to draw with.
     private var canAccelerateGraphics: Bool {
-        model.qemuProvider?.canAccelerateGraphics == true
+        model.host.qemuProvider?.canAccelerateGraphics == true
     }
 
     private var graphicsNote: String {
@@ -700,7 +700,7 @@ private struct LinuxMachineForm: View {
 
     private var nameProblem: String? {
         if trimmedName.isEmpty { return nil }
-        return model.isNameTaken(trimmedName) ? "That name is already in use." : nil
+        return model.host.isNameTaken(trimmedName) ? "That name is already in use." : nil
     }
 
     /// Whether the account can't do without a password: a desktop asks for it at its login screen,
@@ -746,7 +746,7 @@ private struct LinuxMachineForm: View {
         }
         var candidate = base
         var counter = 2
-        while model.isNameTaken(candidate) {
+        while model.host.isNameTaken(candidate) {
             candidate = "\(base) \(counter)"
             counter += 1
         }
@@ -1543,7 +1543,7 @@ private struct MacMachineForm: View {
         if usesLocalImage {
             return "Installs \(image.guestOS.summary) from the chosen file. This takes several minutes."
         }
-        if model.downloader.isCached(RemoteImage(url: image.url)) {
+        if model.host.downloader.isCached(RemoteImage(url: image.url)) {
             return "\(image.guestOS.summary) is already downloaded. Installing it takes several minutes."
         }
         if let latestDownloadSize {
@@ -1558,8 +1558,8 @@ private struct MacMachineForm: View {
             let image = try await MacRestoreImage.latestSupported()
             latest = .available(image)
             let remote = RemoteImage(url: image.url)
-            if image.isRemote, !model.downloader.isCached(remote) {
-                latestDownloadSize = await model.downloader.remoteSize(of: remote)
+            if image.isRemote, !model.host.downloader.isCached(remote) {
+                latestDownloadSize = await model.host.downloader.remoteSize(of: remote)
             }
         } catch {
             guard !Task.isCancelled else { return }
@@ -1620,7 +1620,7 @@ private struct MacMachineForm: View {
 
     private var nameProblem: String? {
         if trimmedName.isEmpty { return nil }
-        return model.isNameTaken(trimmedName) ? "That name is already in use." : nil
+        return model.host.isNameTaken(trimmedName) ? "That name is already in use." : nil
     }
 
     /// What is wrong with the account, once the user has started filling it in.
@@ -1654,7 +1654,7 @@ private struct MacMachineForm: View {
         let base = selectedImage.map { "macOS \($0.majorVersion)" } ?? "macOS"
         var candidate = base
         var counter = 2
-        while model.isNameTaken(candidate) {
+        while model.host.isNameTaken(candidate) {
             candidate = "\(base) \(counter)"
             counter += 1
         }

@@ -7,7 +7,7 @@ import VMCore
 extension AppModel {
     /// Where the guest tools discs are kept.
     var guestToolsDirectory: URL {
-        library.rootDirectory.appending(path: "Guest Tools", directoryHint: .isDirectory)
+        host.library.rootDirectory.appending(path: "Guest Tools", directoryHint: .isDirectory)
     }
 
     /// The guest agent for macOS guests that ships inside the app, if this build has one.
@@ -41,7 +41,7 @@ extension AppModel {
     }
 
     func isInstallingGuestTools(on machine: VirtualMachine) -> Bool {
-        guestToolsInstallation.machineIDs.contains(machine.id)
+        host.guestToolsInstallation.machineIDs.contains(machine.id)
     }
 
     func guestToolsActionTitle(for machine: VirtualMachine) -> String {
@@ -56,7 +56,7 @@ extension AppModel {
     /// Uses connected tools to replace themselves, or SSH for a guest that has none. The latter takes
     /// key sign-in and root: passwordless sudo on Linux, or the account's password on macOS.
     func installGuestTools(on machine: VirtualMachine, password: String? = nil) async throws {
-        try await guestToolsInstallation.perform(for: machine.id, named: machine.name) {
+        try await host.guestToolsInstallation.perform(for: machine.id, named: machine.name) {
             try await installGuestToolsUnchecked(on: machine, password: password)
         }
     }
@@ -100,7 +100,7 @@ extension AppModel {
             )
         }
         let alias = machine.configuration.ssh.alias
-        let configURL = sshWriter.generatedConfigURL
+        let configURL = host.sshWriter.generatedConfigURL
         let isMac = machine.configuration.os.family == .macOS
         let program = macGuestAgentURL
         try await Task.detached(priority: .userInitiated) {
@@ -134,7 +134,7 @@ extension AppModel {
         let directory = guestToolsDirectory
         // A disc of an earlier version may still be plugged into a machine, or into one of its snapshots,
         // which would not come back without it.
-        let attached = Set(library.machines.flatMap { machine in
+        let attached = Set(host.library.machines.flatMap { machine in
             ([machine.configuration] + machine.snapshots.map(\.configuration)).flatMap { $0.removableImages.map(\.path) }
         })
         let family = machine.configuration.os.family
@@ -159,7 +159,7 @@ extension AppModel {
         }
         // Windows has no drivers of its own for the machine's devices: they come from a disc of their own.
         if family == .windows {
-            let drivers = try await downloader.fetch(WindowsDownloads.drivers) { _ in }
+            let drivers = try await host.downloader.fetch(WindowsDownloads.drivers) { _ in }
             if !machine.configuration.removableImages.contains(where: { $0.path == drivers.standardizedFileURL.path }) {
                 try await machine.attachImage(RemovableImage(url: drivers, readOnly: true))
             }
@@ -174,7 +174,7 @@ extension AppModel {
 
     /// Whether there is anything to try an SSH sign-in with.
     private func canSignIn(to machine: VirtualMachine) -> Bool {
-        !machine.configuration.ssh.alias.isEmpty && address(for: machine) != nil
+        !machine.configuration.ssh.alias.isEmpty && host.address(for: machine) != nil
     }
 
     private func requireRunningGuest(_ machine: VirtualMachine) throws {
@@ -196,7 +196,7 @@ extension AppModel {
             let isWindows = machine.configuration.os.family == .windows
             let isReinstall = machine.agent.version != nil
             do {
-                try await guestToolsInstallation.perform(for: machine.id, named: machine.name) {
+                try await host.guestToolsInstallation.perform(for: machine.id, named: machine.name) {
                     try requireRunningGuest(machine)
                     machine.lastError = nil
                     machine.notice = nil

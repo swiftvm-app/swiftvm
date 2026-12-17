@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS("27.0")],
     products: [
         .library(name: "VMCore", targets: ["VMCore"]),
+        .library(name: "VMDaemon", targets: ["VMDaemon"]),
         .library(name: "VZEngine", targets: ["VZEngine"]),
         .library(name: "QEMUEngine", targets: ["QEMUEngine"]),
         .library(name: "FileSharing", targets: ["FileSharing"]),
@@ -44,6 +45,13 @@ let package = Package(
         .target(name: "GuestDisplayBridge"),
         .target(name: "QEMUEngine", dependencies: ["VMCore", "VMNetworking", "DiskTools", "GuestChannel", "GuestDisplayBridge"]),
         .target(name: "VMControl", dependencies: ["SwiftVMProtocol", "GuestChannel"]),
+        .target(
+            name: "VMDaemon",
+            dependencies: [
+                "VMCore", "VZEngine", "QEMUEngine", "VMNetworking", "SSHIntegration",
+                "Installers", "FileSharing", "VMControl",
+            ]
+        ),
         // What `swiftvm control` and `swiftvm mcp` ask of a machine's desktop, done in the app.
         .target(name: "AgentControl", dependencies: ["VMCore", "SwiftVMProtocol", "GuestChannel"]),
         // Not named `swiftvm`: a target's build folder is named after it, and on a disk that doesn't tell

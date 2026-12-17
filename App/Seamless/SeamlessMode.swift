@@ -13,7 +13,7 @@ extension AppModel {
 
     /// The machine whose Start menu the app's Dock icon opens: the one in Seamless Mode used last.
     var seamlessMachineForDock: VirtualMachine? {
-        seamlessMachineIDs.last.flatMap { library.machine(id: $0) }
+        seamlessMachineIDs.last.flatMap { host.library.machine(id: $0) }
     }
 
     /// Shows the guest's windows one by one on the Mac, instead of its whole screen in the machine's

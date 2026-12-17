@@ -31,7 +31,7 @@ extension AppModel {
             }
             // A machine being created holds its name, so it is listed too, with how far it has got.
             return ControlResponse(
-                ok: true, machines: library.machines.map { summary(of: $0) }, creations: creations.map { summary(of: $0) }
+                ok: true, machines: host.library.machines.map { summary(of: $0) }, creations: creations.map { summary(of: $0) }
             )
         case .info:
             guard let identifier = request.machine else { return .failure("Missing machine name.") }
@@ -51,10 +51,10 @@ extension AppModel {
             }
             return await createMachine(parameters)
         case .usbList:
-            guard usb.availability == .available else {
-                return .failure(USBPassthrough.Failure.unavailable(usb.availability).localizedDescription)
+            guard host.usb.availability == .available else {
+                return .failure(USBPassthrough.Failure.unavailable(host.usb.availability).localizedDescription)
             }
-            let devices = usb.devices.map { summary(of: $0) }
+            let devices = host.usb.devices.map { summary(of: $0) }
             return ControlResponse(ok: true, note: devices.isEmpty ? USBDevicesHint.howToGiveOne : nil, usbDevices: devices)
         case .scripts:
             var distribution: LinuxDistribution?
@@ -80,7 +80,7 @@ extension AppModel {
             return ControlResponse(ok: true, note: note, setupScripts: scripts)
         case .templates:
             // One may have been put in the folder by hand since it was last read.
-            templates.load()
+            host.templates.load()
             return templatesResponse()
         case .deleteTemplate, .renameTemplate:
             guard let identifier = request.template else { return .failure("Missing template name.") }
@@ -88,13 +88,13 @@ extension AppModel {
             guard request.command != .renameTemplate || !newName.isEmpty else {
                 return .failure("Missing the template's new name.")
             }
-            templates.load()
+            host.templates.load()
             do {
                 let template = try findTemplate(identifier)
                 if request.command == .renameTemplate {
-                    try templates.rename(template, to: newName)
+                    try host.templates.rename(template, to: newName)
                 } else {
-                    try templates.remove(template, movingToTrash: true)
+                    try host.templates.remove(template, movingToTrash: true)
                 }
             } catch {
                 return .failure(error.localizedDescription)
@@ -225,8 +225,8 @@ extension AppModel {
             guard !machine.state.isActive else { return .failure("Stop “\(machine.name)” before deleting it.") }
             let summary = summary(of: machine)
             delete(machine)
-            if let error = generalError {
-                generalError = nil
+            if let error = host.generalError {
+                host.generalError = nil
                 return .failure(error.message)
             }
             return ControlResponse(ok: true, machines: [summary])
@@ -284,17 +284,17 @@ extension AppModel {
                 guestPort: parameters.guestPort ?? parameters.hostPort, allowsOtherDevices: parameters.allowsOtherDevices
             )
             do {
-                try addPortForward(forward, to: machine)
+                try host.addPortForward(forward, to: machine)
             } catch {
                 return .failure(error.localizedDescription)
             }
             // For a running machine the port is opened right away; say so if that didn't work.
             if machine.state == .running {
                 let deadline = ContinuousClock.now + .seconds(3)
-                while portForwarder.statuses[forward.id] ?? .starting == .starting, ContinuousClock.now < deadline {
+                while host.portForwarder.statuses[forward.id] ?? .starting == .starting, ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
-                if case .failed(let reason) = portForwarder.statuses[forward.id] {
+                if case .failed(let reason) = host.portForwarder.statuses[forward.id] {
                     return .failure("The forward was added, but the port isn't open: \(reason) SwiftVM keeps trying while “\(machine.name)” runs.")
                 }
             }
@@ -307,7 +307,7 @@ extension AppModel {
                 return .failure("“\(machine.name)” doesn't forward \(transport.rawValue.uppercased()) port \(parameters.hostPort).")
             }
             do {
-                try removePortForward(forward.id, from: machine)
+                try host.removePortForward(forward.id, from: machine)
             } catch {
                 return .failure(error.localizedDescription)
             }
@@ -322,17 +322,17 @@ extension AppModel {
                     guard request.bridgedInterfaceIdentifier == nil else {
                         return .failure("Shared networking doesn't take a host interface.")
                     }
-                    try setNetwork(of: machine, bridgedTo: nil)
+                    try host.setNetwork(of: machine, bridgedTo: nil)
                 case "bridged":
-                    guard let host = request.bridgedInterfaceIdentifier, !host.isEmpty else {
+                    guard let identifier = request.bridgedInterfaceIdentifier, !identifier.isEmpty else {
                         return .failure("Choose a host interface from swiftvm network-interfaces.")
                     }
-                    try setNetwork(of: machine, bridgedTo: host)
+                    try host.setNetwork(of: machine, bridgedTo: identifier)
                 case "mac":
                     guard let address = request.macAddress, request.bridgedInterfaceIdentifier == nil else {
                         return .failure("Give a MAC address, without a host interface.")
                     }
-                    try setMACAddress(address, for: machine)
+                    try host.setMACAddress(address, for: machine)
                 default:
                     return .failure("Choose shared or bridged networking, or mac to set the MAC address.")
                 }
@@ -352,7 +352,7 @@ extension AppModel {
         case .installTools:
             do {
                 if request.usesDisc == true {
-                    let disc = try await guestToolsInstallation.perform(for: machine.id, named: machine.name) {
+                    let disc = try await host.guestToolsInstallation.perform(for: machine.id, named: machine.name) {
                         try await attachGuestToolsDisc(to: machine)
                     }
                     var response = details(machine)
@@ -423,13 +423,13 @@ extension AppModel {
                 switch request.command {
                 case .usbAttach:
                     // In a copy that has no USB devices at all, that says more than "no such device".
-                    guard usb.availability == .available else { throw USBPassthrough.Failure.unavailable(usb.availability) }
-                    try await usb.attach(try findUSBDevice(wanted, among: usb.devices, preferringFree: true), to: machine)
+                    guard host.usb.availability == .available else { throw USBPassthrough.Failure.unavailable(host.usb.availability) }
+                    try await host.usb.attach(try findUSBDevice(wanted, among: host.usb.devices, preferringFree: true), to: machine)
                 case .usbDetach:
                     guard !machine.usbDevices.matching(wanted).isEmpty else {
                         return .failure("“\(wanted)” isn't attached to “\(machine.name)”.")
                     }
-                    try await usb.detach(try findUSBDevice(wanted, among: machine.usbDevices), from: machine)
+                    try await host.usb.detach(try findUSBDevice(wanted, among: machine.usbDevices), from: machine)
                 default:
                     guard let isOn = request.isOn else { return .failure("Missing on or off.") }
                     let rules = machine.configuration.usb.autoConnect
@@ -437,14 +437,14 @@ extension AppModel {
                         // A rule can be taken back while its device is somewhere else.
                         try machine.updateConfiguration { $0.usb.autoConnect.removeAll { $0.id == rule.id } }
                     } else {
-                        guard usb.availability == .available else { throw USBPassthrough.Failure.unavailable(usb.availability) }
-                        let device = try findUSBDevice(wanted, among: usb.devices, anyOfOneMake: true)
-                        try usb.setConnectsAutomatically(isOn, device, to: machine)
+                        guard host.usb.availability == .available else { throw USBPassthrough.Failure.unavailable(host.usb.availability) }
+                        let device = try findUSBDevice(wanted, among: host.usb.devices, anyOfOneMake: true)
+                        try host.usb.setConnectsAutomatically(isOn, device, to: machine)
                         if isOn, machine.state == .running {
                             // The machine takes a device that is free a moment from now. Wait for that,
                             // so that the answer shows it.
                             let deadline = ContinuousClock.now + .seconds(2)
-                            while usb.devices.contains(where: { $0.id == device.id }), usb.holder(of: device.id) == nil,
+                            while host.usb.devices.contains(where: { $0.id == device.id }), host.usb.holder(of: device.id) == nil,
                                   ContinuousClock.now < deadline {
                                 try? await Task.sleep(for: .milliseconds(50))
                             }
@@ -702,7 +702,7 @@ extension AppModel {
     /// anew. Nothing is remembered of machines that aren't there any more.
     private func controller(of machine: VirtualMachine) -> MachineController {
         if let known = machineControllers[machine.id], known.run == machine.startCount { return known.controller }
-        machineControllers = machineControllers.filter { library.machine(id: $0.key) != nil }
+        machineControllers = machineControllers.filter { host.library.machine(id: $0.key) != nil }
         let controller = MachineController(machine: machine)
         machineControllers[machine.id] = (machine.startCount, controller)
         return controller
@@ -884,7 +884,7 @@ extension AppModel {
 
     private func selectedSSHKey(for parameters: ControlRequest.CreateParameters) async throws -> SSHKeyManager.KeyPair? {
         guard parameters.hasExplicitSSHIdentity else { return nil }
-        let root = library.rootDirectory
+        let root = host.library.rootDirectory
         // Both paths wait for ssh-keygen, even when reusing an existing key.
         return try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { [path = parameters.sshIdentityPath] in
@@ -933,11 +933,11 @@ extension AppModel {
         if parameters.name == nil {
             let base = name
             var counter = 2
-            while isNameTaken(name) {
+            while host.isNameTaken(name) {
                 name = "\(base) \(counter)"
                 counter += 1
             }
-        } else if isNameTaken(name) {
+        } else if host.isNameTaken(name) {
             return .failure(nameTakenProblem(name))
         }
         // Sizes are in GB. One typed in bytes would overflow further down.
@@ -986,7 +986,7 @@ extension AppModel {
         if acceleratesGraphics {
             guard !usesRosetta else { return .failure("A machine with --gpu runs on QEMU, which has no Rosetta. Use --no-gpu to use Rosetta, or leave out --rosetta to use the GPU.") }
             guard !usesNestedVirtualization else { return .failure("A machine with --gpu runs on QEMU, which can't run virtual machines inside it. Use --no-gpu with --nested-virt, or leave out --nested-virt to use the GPU.") }
-            guard qemuProvider?.canAccelerateGraphics == true else {
+            guard host.qemuProvider?.canAccelerateGraphics == true else {
                 return .failure("Graphics acceleration needs QEMU with OpenGL, which this copy of SwiftVM was built without.")
             }
         }
@@ -1087,8 +1087,8 @@ extension AppModel {
         guard parameters.rosetta == nil else { return .failure("Rosetta is for Linux guests. Windows on Arm runs x86-64 programs by itself.") }
         guard parameters.nestedVirtualization == nil else { return .failure("--nested-virt is for Linux guests.") }
         guard parameters.restoreImagePath == nil else { return .failure("--ipsw is for macOS. Windows installs from an ISO, with --iso.") }
-        guard qemuProvider?.isAvailable == true else { return .failure(QEMUError.notInstalled.localizedDescription) }
-        let canAccelerateGraphics = qemuProvider?.canAccelerateWindowsGraphics == true
+        guard host.qemuProvider?.isAvailable == true else { return .failure(QEMUError.notInstalled.localizedDescription) }
+        let canAccelerateGraphics = host.qemuProvider?.canAccelerateWindowsGraphics == true
         if parameters.acceleratesGraphics == true, !canAccelerateGraphics {
             return .failure("This copy of SwiftVM can't give Windows the Mac's GPU: its QEMU was built without Direct3D. Leave out --gpu.")
         }
@@ -1096,11 +1096,11 @@ extension AppModel {
         if parameters.name == nil {
             let base = name
             var counter = 2
-            while isNameTaken(name) {
+            while host.isNameTaken(name) {
                 name = "\(base) \(counter)"
                 counter += 1
             }
-        } else if isNameTaken(name) {
+        } else if host.isNameTaken(name) {
             return .failure(nameTakenProblem(name))
         }
         if let memory = parameters.memoryGigabytes, !(4...Int(HostResources.memorySize / HostResources.gibibyte)).contains(memory) {
@@ -1163,7 +1163,7 @@ extension AppModel {
         else {
             return .failure("A machine made from a template keeps the template's system and account. Only its name, processors, memory, disk size and folder can be set.")
         }
-        templates.load()
+        host.templates.load()
         let template: VMTemplate
         do {
             template = try findTemplate(identifier)
@@ -1171,7 +1171,7 @@ extension AppModel {
             return .failure(error.localizedDescription)
         }
         let name = parameters.name ?? nameForMachine(from: template)
-        if parameters.name != nil, isNameTaken(name) {
+        if parameters.name != nil, host.isNameTaken(name) {
             return .failure(nameTakenProblem(name))
         }
         // Sizes are in GB. One typed in bytes would overflow further down.
@@ -1212,7 +1212,7 @@ extension AppModel {
             throw VMError.invalidConfiguration("The folder to keep the machine in has to be given from the root.")
         }
         let folder = URL(fileURLWithPath: path, isDirectory: true)
-        try library.prepareFolder(folder)
+        try host.library.prepareFolder(folder)
         return folder
     }
 
@@ -1221,7 +1221,7 @@ extension AppModel {
     private func finishCreating(named name: String, starting startsMachine: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
         // The app could quit or another request could claim the name while checking an image or key.
         guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
-        guard !isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
+        guard !host.isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
         let result: Result<VirtualMachine, any Error> = await withCheckedContinuation { continuation in
             let creation = start()
             creation.onFinish = { continuation.resume(returning: $0) }
@@ -1282,15 +1282,14 @@ extension AppModel {
     /// `swiftvm delete` of the new one mustn't delete the old.
     private func creationRatherThanMachine(_ identifier: String) -> MachineCreation? {
         let lowered = identifier.lowercased()
-        if let id = UUID(uuidString: identifier), library.machine(id: id) != nil { return nil }
-        if library.machines.contains(where: { $0.name.lowercased() == lowered }) { return nil }
+        if let id = UUID(uuidString: identifier), host.library.machine(id: id) != nil { return nil }
+        if host.library.machines.contains(where: { $0.name.lowercased() == lowered }) { return nil }
         if let creation = creations.first(where: { $0.name.lowercased() == lowered }) { return creation }
-        if library.machines.contains(where: { $0.configuration.ssh.alias == lowered }) { return nil }
+        if host.library.machines.contains(where: { $0.configuration.ssh.alias == lowered }) { return nil }
         return creations.first { SSHAlias.slug(from: $0.name) == lowered }
     }
 
-    /// Why `name`, which ``isNameTaken(_:)``, can't be given to a new machine, and what frees it when a
-    /// creation holds it.
+    /// Why a new machine can't have this name, and what frees it when a creation holds it.
     private func nameTakenProblem(_ name: String) -> String {
         guard let creation = creation(named: name), creation.name.lowercased() == name.lowercased() else {
             return "A virtual machine named “\(name)” already exists."
@@ -1332,12 +1331,12 @@ extension AppModel {
 
     /// Finds a machine by UUID, name or SSH alias (case-insensitive).
     func findMachine(_ identifier: String) -> VirtualMachine? {
-        if let id = UUID(uuidString: identifier), let machine = library.machine(id: id) {
+        if let id = UUID(uuidString: identifier), let machine = host.library.machine(id: id) {
             return machine
         }
         let lowered = identifier.lowercased()
-        return library.machines.first { $0.name.lowercased() == lowered }
-            ?? library.machines.first { $0.configuration.ssh.alias == lowered }
+        return host.library.machines.first { $0.name.lowercased() == lowered }
+            ?? host.library.machines.first { $0.configuration.ssh.alias == lowered }
     }
 
     private struct SnapshotLookupProblem: Error {
@@ -1361,10 +1360,10 @@ extension AppModel {
 
     /// Finds a template by UUID or by name (case-insensitive).
     private func findTemplate(_ identifier: String) throws -> VMTemplate {
-        if let id = UUID(uuidString: identifier), let template = templates.templates.first(where: { $0.id == id }) {
+        if let id = UUID(uuidString: identifier), let template = host.templates.templates.first(where: { $0.id == id }) {
             return template
         }
-        let matches = templates.templates.filter { $0.name.lowercased() == identifier.lowercased() }
+        let matches = host.templates.templates.filter { $0.name.lowercased() == identifier.lowercased() }
         guard let template = matches.first else {
             throw VMError.invalidConfiguration(["No template named “\(identifier)”.", missingTemplatesFolderNote].compactMap { $0 }.joined(separator: " "))
         }
@@ -1376,16 +1375,16 @@ extension AppModel {
 
     /// What to say when the folder that was chosen for templates isn't there, and none of them is listed.
     private var missingTemplatesFolderNote: String? {
-        guard templates.isDirectoryMissing else { return nil }
-        return "The folder for templates, \(templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
+        guard host.templates.isDirectoryMissing else { return nil }
+        return "The folder for templates, \(host.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
     }
 
     private func templatesResponse() -> ControlResponse {
-        ControlResponse(ok: true, note: missingTemplatesFolderNote, templates: templates.templates.map { template in
+        ControlResponse(ok: true, note: missingTemplatesFolderNote, templates: host.templates.templates.map { template in
             TemplateSummary(
                 id: template.id, name: template.name, createdAt: template.createdAt, system: template.configuration.os.summary,
                 cpuCount: template.configuration.cpuCount, memorySize: template.configuration.memorySize,
-                diskAllocated: templates.allocatedSize(of: template), diskCapacity: template.configuration.totalDiskCapacity
+                diskAllocated: host.templates.allocatedSize(of: template), diskCapacity: template.configuration.totalDiskCapacity
             )
         })
     }
@@ -1401,7 +1400,7 @@ extension AppModel {
     ) throws -> USBDevice {
         var matches = devices.matching(text)
         if matches.count > 1, preferringFree {
-            let free = matches.filter { usb.holder(of: $0.id) == nil }
+            let free = matches.filter { host.usb.holder(of: $0.id) == nil }
             if free.count == 1 {
                 matches = free
             }
@@ -1421,7 +1420,7 @@ extension AppModel {
     private func summary(of device: USBDevice) -> USBDeviceSummary {
         USBDeviceSummary(
             id: device.id, name: device.name, identifier: device.identifier, manufacturer: device.manufacturer,
-            serialNumber: device.serialNumber, machine: usb.holder(of: device.id)?.name
+            serialNumber: device.serialNumber, machine: host.usb.holder(of: device.id)?.name
         )
     }
 
@@ -1440,7 +1439,7 @@ extension AppModel {
             drives: configuration.removableImages.map { .init(path: $0.path, readOnly: $0.readOnly) },
             sharedFolders: configuration.sharedFolders.map { .init(name: $0.name, path: $0.path, readOnly: $0.readOnly) },
             forwards: configuration.networkInterfaces.flatMap(\.portForwards).map { forward in
-                let status: String? = switch portForwarder.statuses[forward.id] {
+                let status: String? = switch host.portForwarder.statuses[forward.id] {
                 case .listening: "listening"
                 case .starting: "starting"
                 case .failed(let reason): reason
@@ -1497,7 +1496,7 @@ extension AppModel {
             state: machine.state.rawValue,
             system: configuration.os.summary,
             family: configuration.os.family.rawValue,
-            address: address(for: machine),
+            address: host.address(for: machine),
             sshAlias: configuration.ssh.alias.isEmpty ? nil : configuration.ssh.alias,
             cpuCount: configuration.cpuCount,
             memorySize: configuration.memorySize,
@@ -1520,7 +1519,7 @@ extension AppModel {
             }
             return .failure("“\(creation.name)” couldn't be created: \(Self.sentence(error)) `swiftvm delete \(name)` clears it, so that the name can be used again.")
         }
-        if let away = library.unavailableMachines.first(where: { $0.name.lowercased() == lowered || $0.sshAlias == lowered }) {
+        if let away = host.library.unavailableMachines.first(where: { $0.name.lowercased() == lowered || $0.sshAlias == lowered }) {
             return .failure(away.explanation)
         }
         return .failure("No virtual machine named “\(identifier)”.")

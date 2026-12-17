@@ -12,7 +12,7 @@ extension AppModel {
         let base = "\(machine.name) copy"
         var candidate = base
         var counter = 2
-        while isNameTaken(candidate) {
+        while host.isNameTaken(candidate) {
             candidate = "\(base) \(counter)"
             counter += 1
         }
@@ -37,13 +37,13 @@ extension AppModel {
 
     private func performDuplicate(_ machine: VirtualMachine, named requestedName: String?, requiresCopyOnWrite: Bool) async throws -> VirtualMachine {
         let name = requestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !name.isEmpty, isNameTaken(name) {
+        if !name.isEmpty, host.isNameTaken(name) {
             throw VMError.invalidConfiguration("A virtual machine named “\(name)” already exists.")
         }
         return try await machine.whileStopped(.duplicating) {
             let copyName = name.isEmpty ? nameForCopy(of: machine) : name
-            let alias = reserveAlias(for: copyName)
-            defer { reservedAliases.remove(alias) }
+            let alias = host.reserveAlias(for: copyName)
+            defer { host.releaseAlias(alias) }
             let configuration = machine.configuration.duplicated(name: copyName, sshAlias: alias)
             // Next to the original, wherever that is: on its disk the copy shares the original's space,
             // and on another one it would be written out in full.
@@ -65,7 +65,7 @@ extension AppModel {
         requiresCopyOnWrite: Bool = false, progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> VirtualMachine {
         let alias = configuration.ssh.alias
-        let destination = try library.makeStagingBundleURL(in: folder)
+        let destination = try host.library.makeStagingBundleURL(in: folder)
 
         // On APFS this takes no time; on another file system it copies every byte of the disks.
         let copying = Task.detached(priority: .userInitiated) {
@@ -108,15 +108,15 @@ extension AppModel {
             }
             try Task.checkCancellation()
         } catch {
-            library.discard(staged: VMBundle(url: destination))
+            host.library.discard(staged: VMBundle(url: destination))
             throw error
         }
 
-        sshWriter.forgetHostKey(for: alias)
+        host.sshWriter.forgetHostKey(for: alias)
         do {
             return try addToLibrary(staged: copy)
         } catch {
-            library.discard(staged: copy)
+            host.library.discard(staged: copy)
             throw error
         }
     }
@@ -140,7 +140,7 @@ extension AppModel {
             throw VMError.busy(name: machine.name, .moving)
         }
         // A task of its own, so that the move can be called off whoever is waiting for it.
-        let task = Task { try await library.move(machine, to: folder) }
+        let task = Task { try await host.library.move(machine, to: folder) }
         moves[machine.id] = task
         defer { moves[machine.id] = nil }
         try await task.value
@@ -247,7 +247,7 @@ extension AppModel {
 
     /// The machines whose disk is being converted, which like a move can take a long time.
     var machinesBeingConverted: [VirtualMachine] {
-        library.machines.filter { conversions[$0.id] != nil }
+        host.library.machines.filter { conversions[$0.id] != nil }
     }
 
     private func convertDisk(of machine: VirtualMachine, compressed: Bool) async throws {

@@ -35,9 +35,9 @@ struct MachineMenu: View {
 
         Divider()
         Button("Copy SSH Command", systemImage: "terminal") { model.copySSHCommand(for: machine) }
-            .disabled(model.sshCommand(for: machine) == nil)
+            .disabled(model.host.sshCommand(for: machine) == nil)
         Button("Open in Terminal", systemImage: "apple.terminal") { model.openTerminal(for: machine) }
-            .disabled(model.sshCommand(for: machine) == nil || machine.state != .running)
+            .disabled(model.host.sshCommand(for: machine) == nil || machine.state != .running)
         if machine.configuration.hasSerialConsole, model.commandLineToolURL != nil {
             Button("Open Serial Console", systemImage: "cable.connector") { model.openSerialConsole(for: machine) }
         }
@@ -46,11 +46,11 @@ struct MachineMenu: View {
                 .disabled(!model.offersGuestTools(for: machine) || model.isInstallingGuestTools(on: machine))
         }
         Button("Copy IP Address", systemImage: "network") {
-            guard let address = model.address(for: machine) else { return }
+            guard let address = model.host.address(for: machine) else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(address, forType: .string)
         }
-        .disabled(model.address(for: machine) == nil)
+        .disabled(model.host.address(for: machine) == nil)
 
         Divider()
         Button("Show in Finder", systemImage: "folder") { model.revealInFinder(machine) }

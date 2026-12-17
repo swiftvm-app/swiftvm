@@ -129,7 +129,7 @@ struct MachineSettingsView: View {
     private var isActive: Bool { machine.state != .stopped }
 
     private var panes: [MachineSettingsPane] {
-        MachineSettingsPane.panes(for: configuration, usb: model.usb.availability)
+        MachineSettingsPane.panes(for: configuration, usb: model.host.usb.availability)
     }
 
     var body: some View {
@@ -482,7 +482,7 @@ struct MachineSettingsView: View {
                         .onAppear { bridgeInterfaces = BridgedNetworking.interfaces }
                 }
                 Toggle("Connected", isOn: binding(\.networkInterfaces[0].isConnected))
-                LabeledContent("IP Address", value: model.address(for: machine)
+                LabeledContent("IP Address", value: model.host.address(for: machine)
                     ?? (interface.usesSharedNetwork ? "Assigned when the machine starts" : "Assigned by your LAN"))
                 if isActive || machine.activity != nil {
                     LabeledContent("MAC Address", value: interface.macAddress)
@@ -515,7 +515,7 @@ struct MachineSettingsView: View {
             get: { configuration.networkInterfaces.first?.bridgedInterfaceIdentifier ?? "" },
             set: { identifier in
                 do {
-                    try model.setNetwork(of: machine, bridgedTo: identifier.isEmpty ? nil : identifier)
+                    try model.host.setNetwork(of: machine, bridgedTo: identifier.isEmpty ? nil : identifier)
                 } catch {
                     machine.lastError = VMErrorInfo(title: "Couldn't change the network", message: error.localizedDescription)
                 }
@@ -544,7 +544,7 @@ struct MachineSettingsView: View {
                 .onSubmit { commitTextFields() }
             TextField("Port", text: $sshPort, prompt: Text("22"))
                 .onSubmit { commitTextFields() }
-            if let command = model.sshCommand(for: machine) {
+            if let command = model.host.sshCommand(for: machine) {
                 LabeledContent("Connect") {
                     Text(command)
                         .font(.body.monospaced())
@@ -554,7 +554,7 @@ struct MachineSettingsView: View {
         } footer: {
             if let sshProblem {
                 Text(sshProblem).foregroundStyle(.red)
-            } else if !model.isSSHIncludeInstalled {
+            } else if !model.host.isSSHIncludeInstalled {
                 Text("Turn on “Add machines to ~/.ssh/config” in the Network pane of \(AppIdentity.current.name) Settings to connect with just “ssh \(configuration.ssh.alias)”.")
             }
         }
@@ -714,7 +714,7 @@ struct MachineSettingsView: View {
             // Only a name that was changed here is made to fit: one that came with a machine from
             // elsewhere stays as it is for as long as nobody touches it.
             do {
-                sshAlias = try model.setSSHAlias(typedAlias, for: machine)
+                sshAlias = try model.host.setSSHAlias(typedAlias, for: machine)
             } catch {
                 sshProblem = error.localizedDescription
             }
@@ -722,7 +722,7 @@ struct MachineSettingsView: View {
         macAddressProblem = nil
         if let current = configuration.networkInterfaces.first?.macAddress, macAddress != current {
             do {
-                try model.setMACAddress(macAddress, for: machine)
+                try model.host.setMACAddress(macAddress, for: machine)
                 macAddress = machine.configuration.networkInterfaces[0].macAddress
             } catch {
                 macAddressProblem = error.localizedDescription

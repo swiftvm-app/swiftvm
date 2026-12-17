@@ -12,7 +12,7 @@ extension AppModel {
             throw VMError.busy(name: machine.name, .savingTemplate)
         }
         // A task of its own, so that the save can be called off whoever is waiting for it.
-        let task = Task { try await templates.save(machine, at: snapshot, named: name) }
+        let task = Task { try await host.templates.save(machine, at: snapshot, named: name) }
         templateSaves[machine.id] = task
         defer { templateSaves[machine.id] = nil }
         return try await task.value
@@ -29,7 +29,7 @@ extension AppModel {
 
     /// The machines that are being saved as templates, which to another disk can take a long time.
     var machinesBeingSavedAsTemplates: [VirtualMachine] {
-        library.machines.filter { templateSaves[$0.id] != nil }
+        host.library.machines.filter { templateSaves[$0.id] != nil }
     }
 
     /// Saves a machine as a template for a menu command, under the next free name, and shows the
@@ -47,7 +47,7 @@ extension AppModel {
             } catch {
                 let problem = VMErrorInfo(title: "Couldn't save “\(machine.name)” as a template", message: error.localizedDescription)
                 if isShowingTemplates {
-                    templateProblem = problem
+                    host.templateProblem = problem
                 } else {
                     machine.lastError = problem
                 }
@@ -60,7 +60,7 @@ extension AppModel {
     func nameForMachine(from template: VMTemplate) -> String {
         var candidate = template.name
         var counter = 2
-        while isNameTaken(candidate) {
+        while host.isNameTaken(candidate) {
             candidate = "\(template.name) \(counter)"
             counter += 1
         }
@@ -70,11 +70,11 @@ extension AppModel {
     /// Keeps templates in `folder` from now on, or in the default folder again with `nil`. Those that
     /// were saved before stay where they are.
     func setTemplatesDirectory(_ folder: URL?) throws {
-        try templates.setDirectory(folder)
+        try host.templates.setDirectory(folder)
     }
 
     func revealInFinder(_ template: VMTemplate) {
-        guard let bundle = templates.bundle(of: template) else { return }
+        guard let bundle = host.templates.bundle(of: template) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([bundle.url])
     }
 }

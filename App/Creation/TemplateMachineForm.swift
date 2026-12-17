@@ -27,10 +27,10 @@ struct TemplateSourceForm: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                     ContentUnavailableView(
-                        model.templates.isDirectoryMissing ? "Templates Folder Unavailable" : "No Templates Yet",
+                        model.host.templates.isDirectoryMissing ? "Templates Folder Unavailable" : "No Templates Yet",
                         systemImage: "square.stack.3d.up",
-                        description: Text(model.templates.isDirectoryMissing
-                            ? "The folder for templates, \(model.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
+                        description: Text(model.host.templates.isDirectoryMissing
+                            ? "The folder for templates, \(model.host.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
                             : "Set up a virtual machine, shut it down, and choose Save as Template in its menu. Your saved templates will appear here.")
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -42,15 +42,15 @@ struct TemplateSourceForm: View {
         }
         .frame(height: mode.formHeight)
         // One may have been saved, or put in the folder by hand, since the folder was last read.
-        .onAppear { model.templates.load() }
+        .onAppear { model.host.templates.load() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.templates.load()
+            model.host.templates.load()
         }
     }
 
     /// The template that was picked, for as long as it is there, and otherwise the first there is.
     private var template: VMTemplate? {
-        let templates = model.templates.templates
+        let templates = model.host.templates.templates
         return templates.first { $0.id == templateID } ?? templates.first
     }
 
@@ -107,7 +107,7 @@ struct TemplateMachineForm: View {
                     }
                     if let selection {
                         Picker("Template", selection: selection) {
-                            ForEach(model.templates.templates) { template in
+                            ForEach(model.host.templates.templates) { template in
                                 Text(template.name).tag(template.id)
                             }
                         }
@@ -203,7 +203,7 @@ struct TemplateMachineForm: View {
 
     private var nameProblem: String? {
         if trimmedName.isEmpty { return nil }
-        return model.isNameTaken(trimmedName) ? "That name is already in use." : nil
+        return model.host.isNameTaken(trimmedName) ? "That name is already in use." : nil
     }
 
     private var diskProblem: String? {

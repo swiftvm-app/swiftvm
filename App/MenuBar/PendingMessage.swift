@@ -41,15 +41,15 @@ enum PendingMessage {
     }
 
     static func next(in model: AppModel) -> PendingMessage? {
-        next(general: model.generalError, machines: model.library.machines, openWindows: model.openMachineWindows)
+        next(general: model.host.generalError, machines: model.host.library.machines, openWindows: model.openMachineWindows)
     }
 
     /// The user has seen the message. Something newer that has taken its place stays to be seen.
     func dismiss(in model: AppModel) {
         switch self {
         case .general(let info):
-            if model.generalError?.id == info.id {
-                model.generalError = nil
+            if model.host.generalError?.id == info.id {
+                model.host.generalError = nil
             }
         case .machine(let machine, let info):
             if machine.message?.id == info.id {
