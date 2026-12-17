@@ -289,7 +289,7 @@ struct MachineSettingsView: View {
                             .controlSize(.small)
                             .frame(width: 64)
                             .accessibilityLabel("Moving the virtual machine")
-                        Button("Cancel") { model.cancelMove(of: machine) }
+                        Button("Cancel") { model.host.cancelMove(of: machine) }
                     } else {
                         Button("Move…", action: chooseLocation)
                             .disabled(machine.state != .stopped || machine.activity != nil)
@@ -309,7 +309,7 @@ struct MachineSettingsView: View {
             message: "Choose the folder to move “\(machine.name)” into. On another disk this copies the virtual machine, which can take a while.",
             prompt: "Move", startingAt: current
         ) else { return }
-        model.moveReportingErrors(machine, to: folder)
+        model.host.moveReportingErrors(machine, to: folder)
     }
 
     // MARK: Hardware
@@ -384,7 +384,7 @@ struct MachineSettingsView: View {
                                 .controlSize(.small)
                                 .frame(width: 64)
                                 .accessibilityLabel("Converting the disk")
-                            Button("Cancel") { model.cancelConversion(of: machine) }
+                            Button("Cancel") { model.host.cancelConversion(of: machine) }
                                 .accessibilityLabel("Cancel converting the disk")
                         } else {
                             Button(isDiskCompressed ? "Turn Off…" : "Turn On…") { isChangingCompression = true }

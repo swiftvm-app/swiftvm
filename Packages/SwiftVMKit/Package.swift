@@ -49,7 +49,7 @@ let package = Package(
             name: "VMDaemon",
             dependencies: [
                 "VMCore", "VZEngine", "QEMUEngine", "VMNetworking", "SSHIntegration",
-                "Installers", "FileSharing", "VMControl",
+                "Installers", "FileSharing", "VMControl", "DiskTools",
             ]
         ),
         // What `swiftvm control` and `swiftvm mcp` ask of a machine's desktop, done in the app.
@@ -61,6 +61,7 @@ let package = Package(
         .testTarget(name: "GuestChannelTests", dependencies: ["GuestChannel"]),
         .testTarget(name: "GuestAgentMacTests", dependencies: ["GuestAgentMac", "GuestChannel"]),
         .testTarget(name: "VMCoreTests", dependencies: ["VMCore", "GuestChannel"]),
+        .testTarget(name: "VMDaemonTests", dependencies: ["VMDaemon", "VMCore", "VMControl", "SSHIntegration", "VZEngine"]),
         .testTarget(name: "DiskToolsTests", dependencies: ["DiskTools"]),
         .testTarget(name: "SSHIntegrationTests", dependencies: ["SSHIntegration"]),
         .testTarget(name: "InstallersTests", dependencies: ["Installers", "DiskTools", "GuestChannel"]),

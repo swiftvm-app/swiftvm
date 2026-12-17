@@ -83,7 +83,7 @@ struct ResizeDiskView: View {
         let capacity = UInt64(gigabytes) * HostResources.gibibyte
         Task {
             do {
-                try await model.resizeDisk(of: machine, to: capacity)
+                try await model.host.resizeDisk(of: machine, to: capacity)
                 dismiss()
             } catch {
                 problem = error.localizedDescription

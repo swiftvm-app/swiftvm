@@ -177,7 +177,7 @@ struct TemplatesView: View {
                     .accessibilityLabel("Saving \(machine.name) as a template")
             }
             Spacer(minLength: 8)
-            Button("Cancel") { model.cancelTemplateSave(of: machine) }
+            Button("Cancel") { model.host.cancelTemplateSave(of: machine) }
                 .accessibilityLabel("Cancel saving \(machine.name) as a template")
         }
         .padding(.vertical, 4)

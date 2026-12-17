@@ -4,11 +4,12 @@ import Installers
 import SwiftVMProtocol
 import Testing
 import VMCore
+import VMDaemon
 @testable import SwiftVM
 
 @MainActor
-@Suite struct TemplateCreationTests {
-    @Test func concurrentCreationsKeepTheirSSHNamesAndUnfinishedOnesReleaseThem() async throws {
+@Suite struct ControlServiceTests {
+    @Test func commandsUseTheSharedMachineLibrary() async throws {
         // Short enough for the app's Unix socket, which is kept in its data folder.
         let directory = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appending(path: "swiftvm-app-tests-\(UUID().uuidString)", directoryHint: .isDirectory).standardizedFileURL
@@ -36,44 +37,6 @@ import VMCore
         try Data("disk".utf8).write(to: bundle.diskURL(for: disk))
         let original = try model.host.library.add(staged: bundle)
         let template = try await model.host.templates.save(original, named: "Base")
-
-        // The first name needs a suffix because the original holds "base"; the second already has it.
-        let first = model.create(TemplateCreateRequest(name: "Base", template: template))
-        let second = model.create(TemplateCreateRequest(name: "Base 2", template: template))
-        await first.task?.value
-        await second.task?.value
-        try #require(first.errorMessage == nil)
-        try #require(second.errorMessage == nil)
-        let copies = model.host.library.machines.filter { $0.id != original.id }
-        #expect(copies.count == 2)
-        #expect(Set(model.host.library.machines.map(\.configuration.ssh.alias)).count == 3)
-
-        // Once the copies are forgotten their aliases are free, not still reserved by their creation.
-        for copy in copies {
-            try model.host.library.remove(copy, movingToTrash: false)
-        }
-        #expect(model.host.uniqueAlias(for: "Base") == "base-2")
-
-        // A file blocks the staging directory, so creation fails after choosing an alias.
-        let staging = VMLibrary.stagingDirectory(in: model.host.library.machinesDirectory)
-        try Data().write(to: staging)
-        let failed = model.create(TemplateCreateRequest(name: "Retry", template: template))
-        await failed.task?.value
-        #expect(failed.errorMessage != nil)
-        #expect(model.host.uniqueAlias(for: "Retry") == "retry")
-        model.dismiss(failed)
-        try FileManager.default.removeItem(at: staging)
-
-        let cancelled = model.create(TemplateCreateRequest(name: "Retry", template: template))
-        model.dismiss(cancelled)
-        await cancelled.task?.value
-        #expect(!model.host.library.machines.contains { $0.name == "Retry" })
-        #expect(model.host.uniqueAlias(for: "Retry") == "retry")
-
-        let retry = model.create(TemplateCreateRequest(name: "Retry", template: template))
-        await retry.task?.value
-        try #require(retry.errorMessage == nil)
-        #expect(model.host.library.machines.first { $0.name == "Retry" }?.configuration.ssh.alias == "retry")
 
         try await theCommandLineSeesAndFreesTheNamesThatCreationsHold(model: model, template: template)
         try await bridgedMachinesKeepLANAddressesSeparateFromSharedReservations(model: model)
@@ -103,7 +66,7 @@ import VMCore
             ssh: SSHConfiguration(alias: "bridged", user: "username")
         )
         let staged = try VMBundle.create(at: model.host.library.makeStagingBundleURL(), configuration: configuration)
-        let machine = try model.addToLibrary(staged: staged)
+        let machine = try model.host.addToLibrary(staged: staged)
         defer { try? model.host.library.remove(machine, movingToTrash: false) }
         // Cloning a bridged template must not allocate an address from the shared subnet.
         #expect(machine.configuration.networkInterfaces[0].ipv4Address == nil)
@@ -164,7 +127,7 @@ import VMCore
             macAddress: configuration.networkInterfaces[0].macAddress, guestAgentInstaller: nil
         )
         try seed.writeImage(to: staged.seedImageURL)
-        let machine = try model.addToLibrary(staged: staged)
+        let machine = try model.host.addToLibrary(staged: staged)
         defer { try? model.host.library.remove(machine, movingToTrash: false) }
         let before = machine.configuration.networkInterfaces[0]
         let snapshot = try await machine.takeSnapshot(named: "Before first boot")
@@ -247,7 +210,7 @@ import VMCore
     private func theCommandLineSeesAndFreesTheNamesThatCreationsHold(model: AppModel, template: VMTemplate) async throws {
         let staging = VMLibrary.stagingDirectory(in: model.host.library.machinesDirectory)
         try Data().write(to: staging)
-        let failed = model.create(TemplateCreateRequest(name: "Broken One", template: template))
+        let failed = model.host.create(TemplateCreateRequest(name: "Broken One", template: template))
         await failed.task?.value
         try #require(failed.errorMessage != nil)
         try FileManager.default.removeItem(at: staging)
@@ -265,7 +228,7 @@ import VMCore
 
         // Nothing runs on the main actor until this test waits, so the creation hasn't got anywhere. Its
         // name is the SSH name of "Original", which is the machine that mustn't be deleted for it.
-        let pending = model.create(TemplateCreateRequest(name: "Base", template: template))
+        let pending = model.host.create(TemplateCreateRequest(name: "Base", template: template))
         let cancelled = await model.handle(ControlRequest(command: .delete, machine: "base"))
         #expect(cancelled.ok)
         #expect(cancelled.note?.hasPrefix("Cancelled") == true)

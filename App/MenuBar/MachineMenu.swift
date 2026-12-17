@@ -28,7 +28,7 @@ struct MachineMenu: View {
         seamlessItems
         Button("Settings…", systemImage: "slider.horizontal.3", action: onSettings)
         Button("Snapshots…", systemImage: "clock.arrow.circlepath", action: onSnapshots)
-        Button("Duplicate", systemImage: "plus.square.on.square") { model.duplicateReportingErrors(machine) }
+        Button("Duplicate", systemImage: "plus.square.on.square") { model.host.duplicateReportingErrors(machine) }
             .disabled(machine.state != .stopped || machine.activity != nil)
         Button("Save as Template", systemImage: "square.on.square.dashed", action: onSaveTemplate)
             .disabled(machine.state != .stopped || machine.activity != nil)

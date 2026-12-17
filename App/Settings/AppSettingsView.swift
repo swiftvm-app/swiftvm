@@ -272,7 +272,7 @@ struct AppSettingsView: View {
                 "Templates", folder: model.host.templates.directory,
                 isDefault: model.host.templates.directory.path == model.host.templates.defaultDirectory.path,
                 message: "Choose the folder that templates are kept in.",
-                change: model.setTemplatesDirectory
+                change: model.host.setTemplatesDirectory
             )
             folderRow(
                 "Downloaded Images", folder: model.host.downloader.cacheDirectory,

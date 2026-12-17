@@ -71,7 +71,7 @@ struct CompressDiskView: View {
         guard !hasBegun else { return }
         hasBegun = true
         // The settings show how far it has come and can call it off, so nothing waits here.
-        model.setDiskCompressionReportingErrors(of: machine, enabled: !isCompressed)
+        model.host.setDiskCompressionReportingErrors(of: machine, enabled: !isCompressed)
         dismiss()
     }
 }

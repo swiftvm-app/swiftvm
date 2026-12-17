@@ -6,13 +6,19 @@ import VZEngine
 
 /// Operations on a machine's disks: making a copy of the machine, moving it, growing its disk and
 /// keeping it compressed.
-extension AppModel {
+extension MachineHost {
+    /// The machines that are on their way to another disk, which unlike the rest of the work on a
+    /// machine's files can take a long time.
+    public var machinesBeingMoved: [VirtualMachine] {
+        library.machines.filter { moves[$0.id] != nil }
+    }
+
     /// A name for a copy of `machine` that nothing else uses: `Name copy`, `Name copy 2`, …
     func nameForCopy(of machine: VirtualMachine) -> String {
         let base = "\(machine.name) copy"
         var candidate = base
         var counter = 2
-        while host.isNameTaken(candidate) {
+        while isNameTaken(candidate) {
             candidate = "\(base) \(counter)"
             counter += 1
         }
@@ -23,7 +29,7 @@ extension AppModel {
     /// identifier, network card, address and SSH name, and shares disk space with the original for as long
     /// as their contents are the same.
     @discardableResult
-    func duplicate(_ machine: VirtualMachine, named requestedName: String? = nil, requiresCopyOnWrite: Bool = false) async throws -> VirtualMachine {
+    public func duplicate(_ machine: VirtualMachine, named requestedName: String? = nil, requiresCopyOnWrite: Bool = false) async throws -> VirtualMachine {
         // One copy at a time. Each picks a name and an SSH alias that are free when it starts, and two
         // running side by side could pick the same.
         let previous = lastDuplication
@@ -37,13 +43,13 @@ extension AppModel {
 
     private func performDuplicate(_ machine: VirtualMachine, named requestedName: String?, requiresCopyOnWrite: Bool) async throws -> VirtualMachine {
         let name = requestedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !name.isEmpty, host.isNameTaken(name) {
+        if !name.isEmpty, isNameTaken(name) {
             throw VMError.invalidConfiguration("A virtual machine named “\(name)” already exists.")
         }
         return try await machine.whileStopped(.duplicating) {
             let copyName = name.isEmpty ? nameForCopy(of: machine) : name
-            let alias = host.reserveAlias(for: copyName)
-            defer { host.releaseAlias(alias) }
+            let alias = reserveAlias(for: copyName)
+            defer { releaseAlias(alias) }
             let configuration = machine.configuration.duplicated(name: copyName, sshAlias: alias)
             // Next to the original, wherever that is: on its disk the copy shares the original's space,
             // and on another one it would be written out in full.
@@ -65,7 +71,7 @@ extension AppModel {
         requiresCopyOnWrite: Bool = false, progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> VirtualMachine {
         let alias = configuration.ssh.alias
-        let destination = try host.library.makeStagingBundleURL(in: folder)
+        let destination = try library.makeStagingBundleURL(in: folder)
 
         // On APFS this takes no time; on another file system it copies every byte of the disks.
         let copying = Task.detached(priority: .userInitiated) {
@@ -108,22 +114,22 @@ extension AppModel {
             }
             try Task.checkCancellation()
         } catch {
-            host.library.discard(staged: VMBundle(url: destination))
+            library.discard(staged: VMBundle(url: destination))
             throw error
         }
 
-        host.sshWriter.forgetHostKey(for: alias)
+        sshWriter.forgetHostKey(for: alias)
         do {
             return try addToLibrary(staged: copy)
         } catch {
-            host.library.discard(staged: copy)
+            library.discard(staged: copy)
             throw error
         }
     }
 
     /// Duplicates a machine for a menu command. A failure is shown wherever the machine's errors are: in
     /// its own window if that is open, otherwise in the menu bar panel.
-    func duplicateReportingErrors(_ machine: VirtualMachine) {
+    public func duplicateReportingErrors(_ machine: VirtualMachine) {
         Task {
             do {
                 try await duplicate(machine)
@@ -135,28 +141,28 @@ extension AppModel {
 
     /// Moves a machine that is shut down into `folder`, which may be on another disk: then its files
     /// are copied there, which takes a while, and can be called off with ``cancelMove(of:)``.
-    func move(_ machine: VirtualMachine, to folder: URL) async throws {
+    public func move(_ machine: VirtualMachine, to folder: URL) async throws {
         if moves[machine.id] != nil {
             throw VMError.busy(name: machine.name, .moving)
         }
         // A task of its own, so that the move can be called off whoever is waiting for it.
-        let task = Task { try await host.library.move(machine, to: folder) }
+        let task = Task { try await library.move(machine, to: folder) }
         moves[machine.id] = task
         defer { moves[machine.id] = nil }
         try await task.value
     }
 
     /// Calls off a move that is still copying. The machine stays where it was.
-    func cancelMove(of machine: VirtualMachine) {
+    public func cancelMove(of machine: VirtualMachine) {
         moves[machine.id]?.cancel()
     }
 
-    func cancelMoves() {
+    public func cancelMoves() {
         moves.values.forEach { $0.cancel() }
     }
 
     /// Moves a machine for a button in its settings. A failure is shown wherever the machine's errors are.
-    func moveReportingErrors(_ machine: VirtualMachine, to folder: URL) {
+    public func moveReportingErrors(_ machine: VirtualMachine, to folder: URL) {
         Task {
             do {
                 try await move(machine, to: folder)
@@ -169,7 +175,7 @@ extension AppModel {
     }
 
     /// Takes a snapshot for a menu command, under the next free name.
-    func takeSnapshotReportingErrors(of machine: VirtualMachine) {
+    public func takeSnapshotReportingErrors(of machine: VirtualMachine) {
         Task {
             do {
                 try await machine.takeSnapshot()
@@ -181,14 +187,16 @@ extension AppModel {
 
     /// Grows the disk of a machine that is shut down. The guest has to grow its own partition into the new
     /// space; systems set up by SwiftVM from a cloud image do that at their next start.
-    func resizeDisk(of machine: VirtualMachine, to capacity: UInt64) async throws {
+    public func resizeDisk(of machine: VirtualMachine, to capacity: UInt64) async throws {
         try await machine.whileStopped(.resizingDisk) {
             guard let disk = machine.configuration.systemDisk else {
                 throw VMError.invalidConfiguration("“\(machine.name)” has no disk.")
             }
             guard capacity > disk.capacity else {
+                let formatter = ByteCountFormatter()
+                formatter.countStyle = .binary
                 throw VMError.invalidConfiguration(
-                    "The disk is \(Formatting.bytes(disk.capacity)) already. A disk can grow, but it can't shrink."
+                    "The disk is \(formatter.string(fromByteCount: Int64(clamping: disk.capacity))) already. A disk can grow, but it can't shrink."
                 )
             }
             let url = machine.bundle.diskURL(for: disk)
@@ -207,7 +215,7 @@ extension AppModel {
     /// ``cancelConversions()``: the machine goes by its old disk until the new one is whole. The
     /// machine's snapshots stay as they are: going back to one brings back the disk it was taken with,
     /// in the format it had.
-    func setDiskCompression(of machine: VirtualMachine, enabled: Bool) async throws {
+    public func setDiskCompression(of machine: VirtualMachine, enabled: Bool) async throws {
         if conversions[machine.id] != nil {
             throw VMError.busy(name: machine.name, .convertingDisk)
         }
@@ -219,18 +227,18 @@ extension AppModel {
     }
 
     /// Calls off the conversions that are still writing. Each machine keeps the disk it had.
-    func cancelConversions() {
+    public func cancelConversions() {
         conversions.values.forEach { $0.cancel() }
     }
 
     /// Calls off the conversion of one machine's disk.
-    func cancelConversion(of machine: VirtualMachine) {
+    public func cancelConversion(of machine: VirtualMachine) {
         conversions[machine.id]?.cancel()
     }
 
     /// Converts a machine's disk for a button in its settings. A failure is shown wherever the machine's
     /// errors are.
-    func setDiskCompressionReportingErrors(of machine: VirtualMachine, enabled: Bool) {
+    public func setDiskCompressionReportingErrors(of machine: VirtualMachine, enabled: Bool) {
         Task {
             do {
                 try await setDiskCompression(of: machine, enabled: enabled)
@@ -246,8 +254,8 @@ extension AppModel {
     }
 
     /// The machines whose disk is being converted, which like a move can take a long time.
-    var machinesBeingConverted: [VirtualMachine] {
-        host.library.machines.filter { conversions[$0.id] != nil }
+    public var machinesBeingConverted: [VirtualMachine] {
+        library.machines.filter { conversions[$0.id] != nil }
     }
 
     private func convertDisk(of machine: VirtualMachine, compressed: Bool) async throws {

@@ -2,6 +2,7 @@ import Foundation
 import GuestChannel
 import Installers
 import VMCore
+import VMDaemon
 
 /// Getting the guest tools into a guest.
 extension AppModel {
@@ -214,7 +215,7 @@ extension AppModel {
                         } catch let failure as ProcessRunner.Failure {
                             guard !throughAgent else { throw failure }
                             if let complaint = LinuxGuestAgent.installerComplaint(in: failure) {
-                                machine.lastError = VMErrorInfo(title: failureTitle, message: Self.sentence(complaint))
+                                machine.lastError = VMErrorInfo(title: failureTitle, message: MachineHost.sentence(complaint))
                                 return
                             }
                             // No way in over SSH, or none to become root there. Whoever is at the guest's
@@ -241,11 +242,5 @@ extension AppModel {
                 machine.lastError = VMErrorInfo(title: failureTitle, message: error.localizedDescription)
             }
         }
-    }
-
-    /// What the installer said, as a sentence of its own: with a capital letter and a full stop.
-    static func sentence(_ complaint: String) -> String {
-        let text = complaint.prefix(1).uppercased() + complaint.dropFirst()
-        return text.hasSuffix(".") ? text : text + "."
     }
 }

@@ -57,15 +57,37 @@ public final class MachineHost {
     @ObservationIgnored var addressMonitorPause: CheckedContinuation<Void, Never>?
     /// Someone asked for another round while one was under way.
     @ObservationIgnored var isAddressRefreshDue = false
+    /// Machines that are still being downloaded or prepared.
+    public internal(set) var creations: [MachineCreation] = []
     /// A machine being prepared keeps its SSH alias until its task finishes, even if its row is dismissed.
     @ObservationIgnored var reservedAliases: Set<String> = []
+    /// The last duplication that was started. Each waits for the one before it, so that two of them can't
+    /// pick the same name or SSH alias for their copies.
+    @ObservationIgnored var lastDuplication: Task<Void, Never>?
+    /// The moves to another folder that are under way, by machine, for calling one off.
+    @ObservationIgnored var moves: [UUID: Task<Void, any Error>] = [:]
+    /// The disks that are being converted, by machine, for calling one off.
+    @ObservationIgnored var conversions: [UUID: Task<Void, any Error>] = [:]
+    /// The templates that are being saved, by the machine each is saved from, for calling one off.
+    @ObservationIgnored var templateSaves: [UUID: Task<VMTemplate, any Error>] = [:]
+    /// macOS machines whose first setup, from the SSH key to letting automation work the desktop, the
+    /// app is still carrying out. `swiftvm wait` waits for it, so nothing else works the guest meanwhile.
+    @ObservationIgnored public internal(set) var machinesBeingSetUp: Set<UUID> = []
+    /// Why a new macOS machine's setup didn't let automation work its desktop, for `swiftvm wait` to say.
+    @ObservationIgnored public var automationSetupProblems: [UUID: String] = [:]
+    let installGuestTools: @MainActor (VirtualMachine, String) async throws -> Void
+    let allowAutomation: @MainActor (VirtualMachine, String, Duration) async throws -> Void
 
     @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
-    /// A creation keeps its name until it succeeds or is dismissed, even if it failed.
-    @ObservationIgnored public var creationNames: @MainActor () -> [String] = { [] }
 
-    public init(qemuInstallation: QEMUInstallation?) throws {
-        libraryOwnership = try LibraryOwnership()
+    public init(
+        qemuInstallation: QEMUInstallation?, ownership: LibraryOwnership? = nil,
+        installGuestTools: @escaping @MainActor (VirtualMachine, String) async throws -> Void,
+        allowAutomation: @escaping @MainActor (VirtualMachine, String, Duration) async throws -> Void
+    ) throws {
+        self.installGuestTools = installGuestTools
+        self.allowAutomation = allowAutomation
+        libraryOwnership = try ownership ?? LibraryOwnership()
         library = VMLibrary(rootDirectory: libraryOwnership.directory)
         templates = VMTemplateLibrary(rootDirectory: libraryOwnership.directory)
         downloader = ImageDownloader(

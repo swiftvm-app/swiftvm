@@ -2,6 +2,7 @@ import Installers
 import SwiftUI
 import UniformTypeIdentifiers
 import VMCore
+import VMDaemon
 
 /// Editable Windows settings, independent of which controls are expanded.
 struct WindowsMachineSettings {
@@ -28,6 +29,7 @@ struct WindowsMachineSettings {
             cpuCount: cpuCount,
             memorySize: UInt64(max(memoryGigabytes, 0)) * HostResources.gibibyte,
             diskCapacity: UInt64(max(diskGigabytes, 0)) * HostResources.gibibyte,
+            display: SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()),
             userName: userName.trimmingCharacters(in: .whitespaces),
             fullName: fullName,
             password: password,
@@ -276,7 +278,7 @@ struct WindowsMachineForm: View {
         guard canCreate else { return }
         let media: WindowsInstallRequest.Media = usesLocalDisc ? localDisc.map(WindowsInstallRequest.Media.localFile) ?? .download : .download
         let startsWhenReady = startsWhenReady
-        model.create(settings.request(name: trimmedName, media: media), onReady: { machine in
+        model.host.create(settings.request(name: trimmedName, media: media), onReady: { machine in
             onReady(machine, startsWhenReady)
         })
         dismiss()

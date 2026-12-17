@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import VMCore
 @testable import SSHIntegration
-@testable import SwiftVM
+@testable import VMDaemon
 @testable import VZEngine
 
 @MainActor

@@ -1,5 +1,6 @@
 import SwiftUI
 import VMCore
+import VMDaemon
 
 /// What the New Virtual Machine window shows for a machine that is made from a template: which
 /// template, and then the form for that one. With no template saved yet, it says how one is made.
@@ -95,7 +96,7 @@ struct TemplateMachineForm: View {
 
     var body: some View {
         form
-            .onAppear { name = model.nameForMachine(from: template) }
+            .onAppear { name = model.host.nameForMachine(from: template) }
     }
 
     private var form: some View {
@@ -223,7 +224,7 @@ struct TemplateMachineForm: View {
     private func create() {
         guard canCreate else { return }
         let starts = settings.startsWhenReady
-        model.create(settings.request(name: trimmedName, template: template),
+        model.host.create(settings.request(name: trimmedName, template: template),
             onReady: { machine in onReady(machine, starts) })
         dismiss()
     }

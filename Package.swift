@@ -29,7 +29,6 @@ let package = Package(
                 .product(name: "QEMUEngine", package: "SwiftVMKit"),
                 .product(name: "VMNetworking", package: "SwiftVMKit"),
                 .product(name: "SSHIntegration", package: "SwiftVMKit"),
-                .product(name: "DiskTools", package: "SwiftVMKit"),
                 .product(name: "Installers", package: "SwiftVMKit"),
                 .product(name: "VMControl", package: "SwiftVMKit"),
                 .product(name: "SwiftVMProtocol", package: "SwiftVMProtocol"),
@@ -52,6 +51,7 @@ let package = Package(
             name: "SwiftVMTests",
             dependencies: [
                 "SwiftVM",
+                .product(name: "VMDaemon", package: "SwiftVMKit"),
                 .product(name: "VMCore", package: "SwiftVMKit"),
                 .product(name: "VMControl", package: "SwiftVMKit"),
                 .product(name: "SwiftVMProtocol", package: "SwiftVMProtocol"),

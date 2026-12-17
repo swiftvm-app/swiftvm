@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         Self.wasAskedToTerminate = true
         let model = AppModel.shared
-        let moving = model.machinesBeingMoved
+        let moving = model.host.machinesBeingMoved
         if !moving.isEmpty, !model.isQuittingUnattended {
             // Copying a machine to another disk is work on its files that isn't over in a moment. It
             // can be called off at no cost: the machine is where it was until it has arrived.
@@ -74,9 +74,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
-            model.cancelMoves()
+            model.host.cancelMoves()
         }
-        let converting = model.machinesBeingConverted
+        let converting = model.host.machinesBeingConverted
         if !converting.isEmpty, !model.isQuittingUnattended {
             // Writing a disk out in another format takes as long as there is on it, and can be called
             // off at no cost as well: the machine goes by the disk it had until the new one is whole.
@@ -88,9 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
-            model.cancelConversions()
+            model.host.cancelConversions()
         }
-        let saving = model.machinesBeingSavedAsTemplates
+        let saving = model.host.machinesBeingSavedAsTemplates
         if !saving.isEmpty, !model.isQuittingUnattended {
             // Like a move, a template that is saved on another disk is copied there, and can be called
             // off at no cost: the machine it is saved from isn't touched.
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "Quit")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return stayOpen() }
-            model.cancelTemplateSaves()
+            model.host.cancelTemplateSaves()
         }
         if model.isWorkingOnMachineFiles {
             // A snapshot, a copy or a resize is over in a moment, and so is a move, a conversion or
@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             cancelCreations()
             return .terminateNow
         }
-        let creating = model.creationsInProgress
+        let creating = model.host.creationsInProgress
         if !creating.isEmpty {
             let alert = NSAlert()
             alert.messageText = creating.count == 1
@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func cancelCreations() {
-        for creation in AppModel.shared.creations {
+        for creation in AppModel.shared.host.creations {
             creation.task?.cancel()
         }
     }

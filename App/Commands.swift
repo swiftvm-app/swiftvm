@@ -82,7 +82,7 @@ struct MachineCommands: Commands {
 
             Button("Take Snapshot") {
                 guard let machine else { return }
-                AppModel.shared.takeSnapshotReportingErrors(of: machine)
+                AppModel.shared.host.takeSnapshotReportingErrors(of: machine)
                 // Taking one is over in a moment; the list is where it shows up and can be given a name.
                 actions?.showSnapshots()
             }
@@ -94,7 +94,7 @@ struct MachineCommands: Commands {
 
             Button("Duplicate") {
                 guard let machine else { return }
-                AppModel.shared.duplicateReportingErrors(machine)
+                AppModel.shared.host.duplicateReportingErrors(machine)
             }
             .keyboardShortcut("d")
             .disabled(state != .stopped)

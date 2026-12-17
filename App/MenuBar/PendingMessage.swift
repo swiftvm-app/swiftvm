@@ -63,6 +63,6 @@ extension AppModel {
     /// Whether the item in the menu bar should say that the panel has something to show: a message, or
     /// a machine that couldn't be created. Nothing else of the app is on the screen to say so.
     var needsAttention: Bool {
-        PendingMessage.next(in: self) != nil || creations.contains { $0.errorMessage != nil }
+        PendingMessage.next(in: self) != nil || host.creations.contains { $0.errorMessage != nil }
     }
 }

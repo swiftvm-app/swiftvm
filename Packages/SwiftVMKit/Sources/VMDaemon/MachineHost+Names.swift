@@ -11,18 +11,18 @@ extension MachineHost {
     }
 
     /// An SSH alias derived from `name` that no other machine uses.
-    public func uniqueAlias(for name: String) -> String {
+    func uniqueAlias(for name: String) -> String {
         SSHAlias.unique(SSHAlias.slug(from: name), avoiding: takenAliases())
     }
 
     /// Keeps an alias for a machine that isn't in the library yet, until its caller releases it.
-    public func reserveAlias(for name: String) -> String {
+    func reserveAlias(for name: String) -> String {
         let alias = uniqueAlias(for: name)
         reservedAliases.insert(alias)
         return alias
     }
 
-    public func releaseAlias(_ alias: String) {
+    func releaseAlias(_ alias: String) {
         reservedAliases.remove(alias)
     }
 
@@ -53,6 +53,6 @@ extension MachineHost {
         let lowered = name.lowercased()
         return library.machines.contains { $0.name.lowercased() == lowered }
             || library.unavailableMachines.contains { $0.name.lowercased() == lowered }
-            || creationNames().contains { $0.lowercased() == lowered }
+            || creations.contains { $0.name.lowercased() == lowered }
     }
 }

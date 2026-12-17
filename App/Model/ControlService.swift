@@ -7,6 +7,7 @@ import SSHIntegration
 import SwiftVMProtocol
 import VMControl
 import VMCore
+import VMDaemon
 import VMNetworking
 import VZEngine
 import Virtualization
@@ -31,7 +32,7 @@ extension AppModel {
             }
             // A machine being created holds its name, so it is listed too, with how far it has got.
             return ControlResponse(
-                ok: true, machines: host.library.machines.map { summary(of: $0) }, creations: creations.map { summary(of: $0) }
+                ok: true, machines: host.library.machines.map { summary(of: $0) }, creations: host.creations.map { summary(of: $0) }
             )
         case .info:
             guard let identifier = request.machine else { return .failure("Missing machine name.") }
@@ -105,15 +106,15 @@ extension AppModel {
             guard activeMachines.isEmpty else {
                 return .failure("Stop or suspend the running virtual machines first.")
             }
-            let creating = creationsInProgress
+            let creating = host.creationsInProgress
             guard creating.isEmpty || request.cancelsCreations == true else {
                 let subject = creating.count == 1 ? "“\(creating[0].name)” is" : "\(creating.count) virtual machines are"
                 return .failure("\(subject) still being created. To quit anyway, use `swiftvm quit --cancel-creations`: a download carries on where it stopped the next time, an installation starts over.")
             }
-            if let moving = machinesBeingMoved.first {
+            if let moving = host.machinesBeingMoved.first {
                 return .failure("“\(moving.name)” is being moved to another folder. Wait until it is there, or call the move off in the machine's settings.")
             }
-            if let saving = machinesBeingSavedAsTemplates.first {
+            if let saving = host.machinesBeingSavedAsTemplates.first {
                 return .failure("“\(saving.name)” is being saved as a template. Wait until that is done.")
             }
             guard !isWorkingOnMachineFiles else {
@@ -151,7 +152,7 @@ extension AppModel {
             let note = creation.errorMessage == nil
                 ? "Cancelled creating “\(creation.name)”."
                 : "Cleared “\(creation.name)”, which couldn't be created."
-            dismiss(creation)
+            host.dismiss(creation)
             return ControlResponse(ok: true, note: note)
         }
         guard let machine = findMachine(identifier) else { return notFound(identifier) }
@@ -497,7 +498,7 @@ extension AppModel {
         case .compression:
             guard let isOn = request.isOn else { return .failure("Missing on or off.") }
             do {
-                try await setDiskCompression(of: machine, enabled: isOn)
+                try await host.setDiskCompression(of: machine, enabled: isOn)
             } catch is CancellationError {
                 return .failure("Converting the disk of “\(machine.name)” was called off. It is as it was.")
             } catch {
@@ -509,20 +510,20 @@ extension AppModel {
                 return .failure("\(gigabytes) GB is more than a disk can have (\(HostResources.maximumDiskGigabytes) GB). The size is in GB.")
             }
             do {
-                try await resizeDisk(of: machine, to: UInt64(gigabytes) * HostResources.gibibyte)
+                try await host.resizeDisk(of: machine, to: UInt64(gigabytes) * HostResources.gibibyte)
             } catch {
                 return .failure(error.localizedDescription)
             }
         case .clone, .cloneCopyOnWrite:
             do {
-                return success(try await duplicate(machine, named: request.name, requiresCopyOnWrite: request.command == .cloneCopyOnWrite))
+                return success(try await host.duplicate(machine, named: request.name, requiresCopyOnWrite: request.command == .cloneCopyOnWrite))
             } catch {
                 return .failure(error.localizedDescription)
             }
         case .move:
             guard let location = request.location, location.hasPrefix("/") else { return .failure("Missing the folder to move to.") }
             do {
-                try await move(machine, to: URL(fileURLWithPath: location, isDirectory: true))
+                try await host.move(machine, to: URL(fileURLWithPath: location, isDirectory: true))
             } catch is CancellationError {
                 return .failure("Moving “\(machine.name)” was called off. It is where it was.")
             } catch {
@@ -576,7 +577,7 @@ extension AppModel {
                 }
             }
             do {
-                try await saveTemplate(of: machine, at: snapshot, named: request.name)
+                try await host.saveTemplate(of: machine, at: snapshot, named: request.name)
             } catch is CancellationError {
                 return .failure("Saving “\(machine.name)” as a template was called off.")
             } catch {
@@ -778,7 +779,7 @@ extension AppModel {
         let isWindowsBeingInstalled = machine.configuration.os.family == .windows && machine.configuration.installation.attachesSeedImage
         guard machine.state == .running, machine.agent.isConnected else {
             if isWindowsBeingInstalled { return .waiting("Windows is being installed") }
-            if machinesBeingSetUp.contains(machine.id) { return .waiting("macOS is setting up its account") }
+            if host.machinesBeingSetUp.contains(machine.id) { return .waiting("macOS is setting up its account") }
             return .waiting("its guest tools haven't answered. If they aren't installed, `swiftvm install-tools` installs them")
         }
         if let setup = machine.agent.setup {
@@ -802,11 +803,11 @@ extension AppModel {
         if isWindowsBeingInstalled { return .waiting("Windows is finishing its setup, and restarts") }
         // A new macOS machine is ready once the app has finished setting it up: until then it may still
         // be clicking through the guest's System Settings and typing the password there.
-        if machinesBeingSetUp.contains(machine.id) {
+        if host.machinesBeingSetUp.contains(machine.id) {
             return .waiting("the guest tools are being installed and allowed to read the desktop")
         }
         // Said once: whoever waits next has been told, or has seen to it.
-        if let problem = automationSetupProblems.removeValue(forKey: machine.id) {
+        if let problem = host.automationSetupProblems.removeValue(forKey: machine.id) {
             return .failed("“\(machine.name)” is running, but its setup didn't let the guest tools read its desktop: \(problem)")
         }
         // A locked guest tells nothing of its desktop: it is as ready as it gets.
@@ -1027,7 +1028,7 @@ extension AppModel {
                 setupScripts: setupScripts,
                 location: location
             )
-            start = { self.create(request) }
+            start = { self.host.create(request) }
         } else {
             var image: MacRestoreImage?
             if let path = parameters.restoreImagePath {
@@ -1076,7 +1077,7 @@ extension AppModel {
                 selectedSSHKey: selectedKey,
                 location: location
             )
-            start = { self.create(request) }
+            start = { self.host.create(request) }
         }
         return await finishCreating(named: name, starting: parameters.start, start)
     }
@@ -1141,6 +1142,7 @@ extension AppModel {
             cpuCount: parameters.cpuCount ?? HostResources.recommendedCPUCount(for: .windows),
             memorySize: parameters.memoryGigabytes.map { UInt64($0) * HostResources.gibibyte } ?? HostResources.recommendedMemorySize(for: .windows),
             diskCapacity: parameters.diskGigabytes.map { UInt64($0) * HostResources.gibibyte } ?? HostResources.recommendedDiskCapacity(for: .windows),
+            display: SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()),
             userName: userName,
             fullName: NSFullUserName(),
             password: password,
@@ -1150,7 +1152,7 @@ extension AppModel {
             acceleratesGraphics: parameters.acceleratesGraphics ?? false,
             location: location
         )
-        return await finishCreating(named: name, starting: parameters.start) { self.create(request) }
+        return await finishCreating(named: name, starting: parameters.start) { self.host.create(request) }
     }
 
     /// Makes a machine from a template, which brings its system, its account and whatever was set up
@@ -1170,7 +1172,7 @@ extension AppModel {
         } catch {
             return .failure(error.localizedDescription)
         }
-        let name = parameters.name ?? nameForMachine(from: template)
+        let name = parameters.name ?? host.nameForMachine(from: template)
         if parameters.name != nil, host.isNameTaken(name) {
             return .failure(nameTakenProblem(name))
         }
@@ -1201,7 +1203,7 @@ extension AppModel {
             memorySize: parameters.memoryGigabytes.map { UInt64($0) * HostResources.gibibyte },
             diskCapacity: diskCapacity, location: location
         )
-        return await finishCreating(named: name, starting: parameters.start) { self.create(request) }
+        return await finishCreating(named: name, starting: parameters.start) { self.host.create(request) }
     }
 
     /// The folder a machine is to be created in, made sure that it can be kept there. `nil` is the folder
@@ -1253,7 +1255,7 @@ extension AppModel {
             return response
         case .failure(let error):
             // The caller reports the failure; don't leave a failed row behind in the menu bar panel.
-            creations.removeAll { $0.name == name && $0.errorMessage != nil }
+            host.dismissFailedCreations(named: name)
             // Called off from the menu bar panel, or by `swiftvm delete` in another terminal.
             if error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return .failure("Creating “\(name)” was cancelled.")
@@ -1274,7 +1276,7 @@ extension AppModel {
     /// name it is going to get.
     private func creation(named identifier: String) -> MachineCreation? {
         let lowered = identifier.lowercased()
-        return creations.first { $0.name.lowercased() == lowered } ?? creations.first { SSHAlias.slug(from: $0.name) == lowered }
+        return host.creations.first { $0.name.lowercased() == lowered } ?? host.creations.first { SSHAlias.slug(from: $0.name) == lowered }
     }
 
     /// The creation that `identifier` names, where a machine could be named by it too. A name goes before
@@ -1284,9 +1286,9 @@ extension AppModel {
         let lowered = identifier.lowercased()
         if let id = UUID(uuidString: identifier), host.library.machine(id: id) != nil { return nil }
         if host.library.machines.contains(where: { $0.name.lowercased() == lowered }) { return nil }
-        if let creation = creations.first(where: { $0.name.lowercased() == lowered }) { return creation }
+        if let creation = host.creations.first(where: { $0.name.lowercased() == lowered }) { return creation }
         if host.library.machines.contains(where: { $0.configuration.ssh.alias == lowered }) { return nil }
-        return creations.first { SSHAlias.slug(from: $0.name) == lowered }
+        return host.creations.first { SSHAlias.slug(from: $0.name) == lowered }
     }
 
     /// Why a new machine can't have this name, and what frees it when a creation holds it.
@@ -1298,7 +1300,7 @@ extension AppModel {
         guard let error = creation.errorMessage else {
             return "“\(creation.name)” is being created already: \(progress(of: creation)). `swiftvm wait \(identifier)` waits until it is ready, `swiftvm delete \(identifier)` cancels it."
         }
-        return "“\(creation.name)” couldn't be created: \(Self.sentence(error)) `swiftvm delete \(identifier)` clears it, so that the name can be used again."
+        return "“\(creation.name)” couldn't be created: \(MachineHost.sentence(error)) `swiftvm delete \(identifier)` clears it, so that the name can be used again."
     }
 
     /// `Downloading… (42%)`
@@ -1316,7 +1318,7 @@ extension AppModel {
     /// Waits until `creation` has put its machine in the library. Returns why not, if it doesn't.
     private func waitForCreation(_ creation: MachineCreation, timeout: Duration) async -> String? {
         let deadline = ContinuousClock.now + timeout
-        while creations.contains(where: { $0.id == creation.id }) {
+        while host.creations.contains(where: { $0.id == creation.id }) {
             if let message = creation.errorMessage {
                 return "“\(creation.name)” couldn't be created: \(message)"
             }
@@ -1517,7 +1519,7 @@ extension AppModel {
             guard let error = creation.errorMessage else {
                 return .failure("“\(creation.name)” is still being created: \(progress(of: creation)). `swiftvm wait \(name)` waits until it is ready, `swiftvm delete \(name)` cancels it.")
             }
-            return .failure("“\(creation.name)” couldn't be created: \(Self.sentence(error)) `swiftvm delete \(name)` clears it, so that the name can be used again.")
+            return .failure("“\(creation.name)” couldn't be created: \(MachineHost.sentence(error)) `swiftvm delete \(name)` clears it, so that the name can be used again.")
         }
         if let away = host.library.unavailableMachines.first(where: { $0.name.lowercased() == lowered || $0.sshAlias == lowered }) {
             return .failure(away.explanation)

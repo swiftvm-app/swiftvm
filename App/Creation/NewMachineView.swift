@@ -2,6 +2,7 @@ import Installers
 import SwiftUI
 import UniformTypeIdentifiers
 import VMCore
+import VMDaemon
 import VZEngine
 import Virtualization
 
@@ -759,11 +760,11 @@ private struct LinuxMachineForm: View {
         let memorySize = UInt64(chosenMemoryGigabytes) * HostResources.gibibyte
         let diskCapacity = UInt64(chosenDiskGigabytes) * HostResources.gibibyte
         let starts = startsWhenReady
-        let ready: (VirtualMachine) -> Void = { machine in onReady(machine, starts) }
+        let ready: @MainActor (VirtualMachine) -> Void = { machine in onReady(machine, starts) }
 
         if isQuickCreate {
             guard let distribution = selectedDistribution else { return }
-            model.create(LinuxQuickCreateRequest(
+            model.host.create(LinuxQuickCreateRequest(
                 name: trimmedName,
                 distribution: distribution,
                 cpuCount: chosenCPUCount,
@@ -788,7 +789,7 @@ private struct LinuxMachineForm: View {
             } else {
                 media = .localFile(installerURL)
             }
-            model.create(LinuxInstallerRequest(
+            model.host.create(LinuxInstallerRequest(
                 name: trimmedName,
                 media: media,
                 cpuCount: cpuCount,
@@ -1665,7 +1666,7 @@ private struct MacMachineForm: View {
 
     private func create() {
         guard canCreate else { return }
-        model.create(request, onReady: { machine in
+        model.host.create(request, onReady: { machine in
             // The account is set up on the first start, which has to happen while the app still knows it.
             onReady(machine, true)
         })

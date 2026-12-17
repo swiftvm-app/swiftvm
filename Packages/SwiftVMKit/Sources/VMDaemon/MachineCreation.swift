@@ -9,19 +9,19 @@ import VMNetworking
 import VZEngine
 
 /// A machine that is still being downloaded and prepared; shown in the menu bar panel with its progress.
-@Observable
-final class MachineCreation: Identifiable {
-    let id = UUID()
-    let name: String
-    let os: GuestOS
-    var status = "Preparing…"
+@MainActor @Observable
+public final class MachineCreation: Identifiable {
+    public let id = UUID()
+    public let name: String
+    public let os: GuestOS
+    public fileprivate(set) var status = "Preparing…"
     /// Progress of the current step, or `nil` when it can't be measured.
-    var fraction: Double?
+    public fileprivate(set) var fraction: Double?
     /// Set when creation failed; the row stays until the user dismisses it.
-    var errorMessage: String?
-    @ObservationIgnored var task: Task<Void, Never>?
+    public fileprivate(set) var errorMessage: String?
+    @ObservationIgnored public fileprivate(set) var task: Task<Void, Never>?
     /// Called once with the outcome, for callers that wait for creation to finish.
-    @ObservationIgnored var onFinish: ((Result<VirtualMachine, any Error>) -> Void)?
+    @ObservationIgnored public var onFinish: ((Result<VirtualMachine, any Error>) -> Void)?
 
     init(name: String, os: GuestOS) {
         self.name = name
@@ -34,131 +34,15 @@ final class MachineCreation: Identifiable {
     }
 }
 
-/// Everything needed to create a Linux machine from a cloud image without running an installer.
-struct LinuxQuickCreateRequest {
-    var name: String
-    var distribution: LinuxDistribution
-    var cpuCount: Int
-    var memorySize: UInt64
-    var diskCapacity: UInt64
-    var userName: String
-    var fullName: String
-    /// Empty means key-only login.
-    var password: String
-    var installsSSHKey: Bool
-    var selectedSSHKey: SSHKeyManager.KeyPair? = nil
-    var rosetta: Bool
-    /// Let the guest run virtual machines of its own. See ``BootConfiguration/nestedVirtualization``.
-    var nestedVirtualization = false
-    /// Keep the machine's disk compressed from the start.
-    var compressesDisk = false
-    /// Draw with the Mac's GPU, on QEMU. Without Rosetta and without suspending: see
-    /// ``DisplayConfiguration/acceleratesGraphics``.
-    var acceleratesGraphics = false
-    /// What to set the system up with on its first start, such as a desktop.
-    var setupScripts: [SetupScript] = []
-    /// The folder to keep the machine in. `nil` is the folder for new machines.
-    var location: URL?
-}
-
-/// Everything needed to create an empty Linux machine that boots an installer ISO.
-struct LinuxInstallerRequest {
-    enum Media {
-        case localFile(URL)
-        case download(LinuxDistribution, LinuxDistribution.Installer)
+extension MachineHost {
+    /// Creations that are still working (not failed and waiting to be dismissed).
+    public var creationsInProgress: [MachineCreation] {
+        creations.filter { $0.errorMessage == nil }
     }
 
-    var name: String
-    var media: Media
-    var cpuCount: Int
-    var memorySize: UInt64
-    var diskCapacity: UInt64
-    /// Let the guest run virtual machines of its own. See ``BootConfiguration/nestedVirtualization``.
-    var nestedVirtualization = false
-    /// Keep the machine's disk compressed from the start.
-    var compressesDisk = false
-    /// Draw with the Mac's GPU, on QEMU.
-    var acceleratesGraphics = false
-    /// The folder to keep the machine in. `nil` is the folder for new machines.
-    var location: URL?
-}
-
-/// Everything needed to install macOS from a restore image.
-struct MacInstallRequest {
-    var name: String
-    /// The restore image to install. `nil` looks up the newest macOS this Mac can run and downloads it.
-    var image: MacRestoreImage?
-    var cpuCount: Int
-    var memorySize: UInt64
-    var diskCapacity: UInt64
-    /// The account macOS creates on its first start. `nil` leaves setup to the guest's own assistant, as
-    /// do images older than macOS 27.
-    var account: GuestProvisioning?
-    /// Add the host's SSH key to the account once the guest is up.
-    var installsSSHKey: Bool
-    var selectedSSHKey: SSHKeyManager.KeyPair? = nil
-    /// The folder to keep the machine in. `nil` is the folder for new machines.
-    var location: URL?
-
-    func account(for image: MacRestoreImage) throws -> GuestProvisioning? {
-        // The downloaded image can differ from the one requested. Never drop a selected key silently.
-        let provisioned = image.supportsProvisioning ? account : nil
-        if selectedSSHKey != nil, !installsSSHKey || provisioned?.enablesRemoteLogin != true {
-            throw VMError.invalidConfiguration("An explicit SSH identity needs a macOS image that provisions an account with Remote Login.")
-        }
-        try provisioned?.validateForMacOS()
-        return provisioned
-    }
-}
-
-/// Everything needed to install Windows, from Microsoft's download or a disc of the user's, without
-/// anyone sitting through its setup.
-struct WindowsInstallRequest {
-    enum Media: Equatable {
-        /// Asks Microsoft for today's Windows 11 for Arm.
-        case download
-        /// A Windows installer disc image for Arm.
-        case localFile(URL)
-    }
-
-    var name: String
-    var media: Media
-    var cpuCount: Int
-    var memorySize: UInt64
-    var diskCapacity: UInt64
-    var userName: String
-    var fullName: String
-    var password: String
-    /// Let this Mac's key sign in over SSH, once Windows has set SSH up.
-    var installsSSHKey: Bool
-    var selectedSSHKey: SSHKeyManager.KeyPair? = nil
-    /// Keep the machine's disk compressed from the start.
-    var compressesDisk = false
-    /// Draw with this Mac's GPU, through the 3D display driver. Without it, Windows has a driver for a
-    /// display only, which takes any size of window as it changes.
-    var acceleratesGraphics = false
-    /// The folder to keep the machine in. `nil` is the folder for new machines.
-    var location: URL?
-}
-
-/// Everything needed to make a machine from a template.
-struct TemplateCreateRequest {
-    var name: String
-    var template: VMTemplate
-    /// `nil` is as many processors as the template has.
-    var cpuCount: Int?
-    /// `nil` is as much memory as the template has.
-    var memorySize: UInt64?
-    /// The size to grow the disk to. `nil` leaves it as large as the template's.
-    var diskCapacity: UInt64?
-    /// The folder to keep the machine in. `nil` is the folder for new machines.
-    var location: URL?
-}
-
-extension AppModel {
     /// Starts creating a machine from a cloud image. `onReady` runs once it is in the library.
     @discardableResult
-    func create(_ request: LinuxQuickCreateRequest, onReady: @escaping (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: LinuxQuickCreateRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
         let os = GuestOS(family: .linux, distribution: request.distribution.distribution, productName: request.distribution.name)
         return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
             try await self.performQuickCreate(request, os: os, creation: creation)
@@ -167,7 +51,7 @@ extension AppModel {
 
     /// Starts creating an empty machine with an installer ISO attached.
     @discardableResult
-    func create(_ request: LinuxInstallerRequest, onReady: @escaping (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: LinuxInstallerRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
         var os = GuestOS(family: .linux)
         if case .download(let distribution, _) = request.media {
             os = GuestOS(family: .linux, distribution: distribution.distribution, productName: distribution.name)
@@ -179,7 +63,7 @@ extension AppModel {
 
     /// Starts installing macOS into a new machine.
     @discardableResult
-    func create(_ request: MacInstallRequest, onReady: @escaping (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: MacInstallRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
         let os = request.image?.guestOS ?? GuestOS(family: .macOS)
         return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
             try await self.performMacInstall(request, creation: creation)
@@ -188,7 +72,7 @@ extension AppModel {
 
     /// Starts installing Windows into a new machine.
     @discardableResult
-    func create(_ request: WindowsInstallRequest, onReady: @escaping (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: WindowsInstallRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
         let os = GuestOS(family: .windows, productName: "Windows 11")
         return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
             try await self.performWindowsInstall(request, os: os, creation: creation)
@@ -197,23 +81,27 @@ extension AppModel {
 
     /// Starts making a machine from a template.
     @discardableResult
-    func create(_ request: TemplateCreateRequest, onReady: @escaping (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: TemplateCreateRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
         run(MachineCreation(name: request.name, os: request.template.configuration.os), onReady: onReady) { creation in
             try await self.performTemplateCreate(request, creation: creation)
         }
     }
 
-    func dismiss(_ creation: MachineCreation) {
+    public func dismiss(_ creation: MachineCreation) {
         creation.task?.cancel()
         creations.removeAll { $0.id == creation.id }
+    }
+
+    public func dismissFailedCreations(named name: String) {
+        creations.removeAll { $0.name == name && $0.errorMessage != nil }
     }
 
     // MARK: Steps
 
     private func run(
         _ creation: MachineCreation,
-        onReady: @escaping (VirtualMachine) -> Void,
-        operation: @escaping (MachineCreation) async throws -> VirtualMachine
+        onReady: @escaping @MainActor (VirtualMachine) -> Void,
+        operation: @escaping @MainActor (MachineCreation) async throws -> VirtualMachine
     ) -> MachineCreation {
         creations.append(creation)
         creation.task = Task {
@@ -247,9 +135,9 @@ extension AppModel {
         let imageURL = try await download(image, named: request.distribution.name, creation: creation)
         try Task.checkCancellation()
 
-        let alias = host.reserveAlias(for: request.name)
-        defer { host.releaseAlias(alias) }
-        let keyPair = request.installsSSHKey ? try request.selectedSSHKey ?? host.keyManager.preferredKeyPair() : nil
+        let alias = reserveAlias(for: request.name)
+        defer { releaseAlias(alias) }
+        let keyPair = request.installsSSHKey ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         let disk = request.compressesDisk
             ? DiskConfiguration(fileName: "disk.\(CompressedDisk.fileExtension)", capacity: request.diskCapacity, bus: .virtio, format: .compressed)
             : DiskConfiguration(fileName: "disk.img", capacity: request.diskCapacity, bus: .virtio, format: .raw)
@@ -285,7 +173,7 @@ extension AppModel {
         )
 
         creation.update("Preparing disk…", fraction: 0)
-        let bundle = try VMBundle.create(at: host.library.makeStagingBundleURL(in: request.location), configuration: configuration)
+        let bundle = try VMBundle.create(at: library.makeStagingBundleURL(in: request.location), configuration: configuration)
         do {
             let diskURL = bundle.diskURL(for: disk)
             let progress = ProgressRelay { fraction in creation.fraction = fraction }
@@ -306,17 +194,17 @@ extension AppModel {
                 }.value
                 try Task.checkCancellation()
             }
-            host.sshWriter.forgetHostKey(for: alias)
+            sshWriter.forgetHostKey(for: alias)
             return try addToLibrary(staged: bundle)
         } catch {
-            host.library.discard(staged: bundle)
+            library.discard(staged: bundle)
             throw error
         }
     }
 
     /// Stops a machine that is to draw with the Mac's GPU from being made where it can't start.
     private func requireGraphicsAcceleration(_ wanted: Bool) throws {
-        guard wanted, host.qemuProvider?.canAccelerateGraphics != true else { return }
+        guard wanted, qemuProvider?.canAccelerateGraphics != true else { return }
         throw VMError.invalidConfiguration("Graphics acceleration needs QEMU with OpenGL, which this copy of SwiftVM was built without.")
     }
 
@@ -351,14 +239,14 @@ extension AppModel {
             networkInterfaces: [NetworkInterfaceConfiguration()],
             clipboard: ClipboardConfiguration(isShared: !request.acceleratesGraphics),
             boot: BootConfiguration(nestedVirtualization: request.nestedVirtualization && !request.acceleratesGraphics),
-            ssh: SSHConfiguration(alias: host.uniqueAlias(for: request.name))
+            ssh: SSHConfiguration(alias: uniqueAlias(for: request.name))
         )
-        let bundle = try VMBundle.create(at: host.library.makeStagingBundleURL(in: request.location), configuration: configuration)
+        let bundle = try VMBundle.create(at: library.makeStagingBundleURL(in: request.location), configuration: configuration)
         do {
             try DiskService.createBlankDisk(at: bundle.diskURL(for: disk), capacity: disk.capacity, format: disk.format)
             return try addToLibrary(staged: bundle)
         } catch {
-            host.library.discard(staged: bundle)
+            library.discard(staged: bundle)
             throw error
         }
     }
@@ -393,10 +281,10 @@ extension AppModel {
         }
         try Task.checkCancellation()
 
-        let alias = host.reserveAlias(for: request.name)
-        defer { host.releaseAlias(alias) }
+        let alias = reserveAlias(for: request.name)
+        defer { releaseAlias(alias) }
         let account = try request.account(for: image)
-        let keyPair = request.installsSSHKey && account?.enablesRemoteLogin == true ? try request.selectedSSHKey ?? host.keyManager.preferredKeyPair() : nil
+        let keyPair = request.installsSSHKey && account?.enablesRemoteLogin == true ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         let disk = DiskConfiguration(fileName: "disk.asif", capacity: request.diskCapacity, bus: .virtio, format: .asif)
         let configuration = VMConfiguration(
             name: request.name,
@@ -410,7 +298,7 @@ extension AppModel {
         )
 
         creation.update("Creating disk…")
-        let bundle = try VMBundle.create(at: host.library.makeStagingBundleURL(in: request.location), configuration: configuration)
+        let bundle = try VMBundle.create(at: library.makeStagingBundleURL(in: request.location), configuration: configuration)
         do {
             try MacOSInstaller.prepare(bundle, for: requirements)
             try DiskService.createBlankDisk(at: bundle.diskURL(for: disk), capacity: disk.capacity, format: disk.format)
@@ -418,7 +306,7 @@ extension AppModel {
             try await MacOSInstaller.install(image, into: bundle, configuration: configuration) { fraction in
                 creation.fraction = fraction
             }
-            host.sshWriter.forgetHostKey(for: alias)
+            sshWriter.forgetHostKey(for: alias)
             let machine = try addToLibrary(staged: bundle)
             machine.pendingProvisioning = account
             if let account, let keyPair {
@@ -426,13 +314,13 @@ extension AppModel {
             }
             return machine
         } catch {
-            host.library.discard(staged: bundle)
+            library.discard(staged: bundle)
             throw error
         }
     }
 
     private func performWindowsInstall(_ request: WindowsInstallRequest, os: GuestOS, creation: MachineCreation) async throws -> VirtualMachine {
-        guard host.qemuProvider?.isAvailable == true else { throw QEMUError.notInstalled }
+        guard qemuProvider?.isAvailable == true else { throw QEMUError.notInstalled }
         try prepareLocation(request.location)
         if let problem = WindowsSetup.problem(withUserName: request.userName) ?? WindowsSetup.problem(withPassword: request.password) {
             throw VMError.invalidConfiguration(problem)
@@ -453,9 +341,9 @@ extension AppModel {
         let drivers = try await download(WindowsDownloads.drivers, named: "drivers for Windows", creation: creation)
         try Task.checkCancellation()
 
-        let alias = host.reserveAlias(for: request.name)
-        defer { host.releaseAlias(alias) }
-        let keyPair = request.installsSSHKey ? try request.selectedSSHKey ?? host.keyManager.preferredKeyPair() : nil
+        let alias = reserveAlias(for: request.name)
+        defer { releaseAlias(alias) }
+        let keyPair = request.installsSSHKey ? try request.selectedSSHKey ?? keyManager.preferredKeyPair() : nil
         // NVMe, which Windows Setup has a driver for. Windows doesn't read Apple's sparse format.
         let disk = request.compressesDisk
             ? DiskConfiguration(fileName: "disk.\(CompressedDisk.fileExtension)", capacity: request.diskCapacity, bus: .nvme, format: .compressed)
@@ -470,7 +358,7 @@ extension AppModel {
             disks: [disk],
             removableImages: [installerDisc, driversDisc],
             // A machine with the 3D driver keeps the size it starts at: one whose window fits this screen.
-            display: SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()),
+            display: request.display,
             networkInterfaces: [NetworkInterfaceConfiguration()],
             ssh: SSHConfiguration(alias: alias, user: request.userName, identityFile: keyPair?.privateKeyPath),
             installation: InstallationConfiguration(attachesSeedImage: true, setupMedia: [installerDisc.id, driversDisc.id])
@@ -480,18 +368,18 @@ extension AppModel {
             computerName: WindowsSetup.computerName(from: alias), userName: request.userName,
             fullName: fullName.isEmpty ? nil : fullName, password: request.password, language: language,
             authorizedKeys: keyPair.map { [$0.publicKey] } ?? [],
-            acceleratesGraphics: request.acceleratesGraphics && host.qemuProvider?.canAccelerateWindowsGraphics == true
+            acceleratesGraphics: request.acceleratesGraphics && qemuProvider?.canAccelerateWindowsGraphics == true
         )
 
         creation.update("Creating disk…")
-        let bundle = try VMBundle.create(at: host.library.makeStagingBundleURL(in: request.location), configuration: configuration)
+        let bundle = try VMBundle.create(at: library.makeStagingBundleURL(in: request.location), configuration: configuration)
         do {
             try DiskService.createBlankDisk(at: bundle.diskURL(for: disk), capacity: disk.capacity, format: disk.format)
             try await Task.detached(priority: .userInitiated) { try setup.writeDisc(to: bundle.seedImageURL) }.value
-            host.sshWriter.forgetHostKey(for: alias)
+            sshWriter.forgetHostKey(for: alias)
             return try addToLibrary(staged: bundle)
         } catch {
-            host.library.discard(staged: bundle)
+            library.discard(staged: bundle)
             throw error
         }
     }
@@ -499,11 +387,11 @@ extension AppModel {
     private func performTemplateCreate(_ request: TemplateCreateRequest, creation: MachineCreation) async throws -> VirtualMachine {
         try prepareLocation(request.location)
         let template = request.template
-        guard let source = host.templates.bundle(of: template), FileManager.default.fileExists(atPath: source.url.path) else {
+        guard let source = templates.bundle(of: template), FileManager.default.fileExists(atPath: source.url.path) else {
             throw VMError.invalidConfiguration("The template “\(template.name)” isn't there any more.")
         }
-        let alias = host.reserveAlias(for: request.name)
-        defer { host.releaseAlias(alias) }
+        let alias = reserveAlias(for: request.name)
+        defer { releaseAlias(alias) }
         let configuration = template.machineConfiguration(
             name: request.name, sshAlias: alias, cpuCount: request.cpuCount,
             memorySize: request.memorySize, diskCapacity: request.diskCapacity
@@ -511,7 +399,7 @@ extension AppModel {
         // On the disk the template is on this is over at once. To another one its disks are copied.
         creation.update("Copying “\(template.name)”…")
         let progress = ProgressRelay { fraction in creation.fraction = fraction }
-        return try await host.templates.whileUsing(template) {
+        return try await templates.whileUsing(template) {
             try await makeCopy(
                 of: source, configuration: configuration, in: request.location, growingDiskTo: request.diskCapacity
             ) { progress.report($0) }
@@ -521,20 +409,20 @@ extension AppModel {
     /// Makes sure the machine can be kept where it is meant to go, before anything is downloaded for it:
     /// a folder on a disk that isn't connected is better heard of now than in half an hour.
     private func prepareLocation(_ location: URL?) throws {
-        try host.library.prepareFolder(location ?? host.library.machinesDirectory)
+        try library.prepareFolder(location ?? library.machinesDirectory)
     }
 
     /// Moves a finished bundle into the library and gives its network interface a free address.
     ///
     /// The address is picked here rather than when creation starts: creations run side by side, and two of
     /// them must not end up with the same one.
-    func addToLibrary(staged bundle: VMBundle) throws -> VirtualMachine {
+    public func addToLibrary(staged bundle: VMBundle) throws -> VirtualMachine {
         var configuration = try bundle.loadConfiguration()
         if let index = configuration.networkInterfaces.firstIndex(where: { $0.usesSharedNetwork && $0.ipv4Address == nil }) {
-            configuration.networkInterfaces[index].ipv4Address = host.allocateAddress()?.description
+            configuration.networkInterfaces[index].ipv4Address = allocateAddress()?.description
             try bundle.save(configuration)
         }
-        return try host.library.add(staged: bundle)
+        return try library.add(staged: bundle)
     }
 
     /// Finishes setting up a macOS guest over SSH once its first start has created the account: adds the
@@ -549,15 +437,15 @@ extension AppModel {
             defer { machinesBeingSetUp.remove(machine.id) }
             // The first start may be a while off if the machine isn't started right away.
             while !machine.configuration.installation.isProvisioned {
-                guard host.library.machine(id: machine.id) != nil else { return }
+                guard library.machine(id: machine.id) != nil else { return }
                 try? await Task.sleep(for: .seconds(1))
             }
 
             let alias = machine.configuration.ssh.alias
-            let configURL = host.sshWriter.generatedConfigURL
+            let configURL = sshWriter.generatedConfigURL
             let deadline = ContinuousClock.now + .seconds(600)
             while machine.state.isActive, ContinuousClock.now < deadline {
-                if let address = host.address(for: machine).flatMap(IPv4Address.init),
+                if let address = address(for: machine).flatMap(IPv4Address.init),
                    await Reachability.canConnect(to: address, port: machine.configuration.ssh.port) {
                     // Refused sign-ins are expected until the guest has finished creating the account.
                     let isInstalled = await Task.detached {
@@ -586,7 +474,7 @@ extension AppModel {
     /// up without the tools works as macOS guests did before there were any, and says so.
     private func installGuestTools(afterSetupOf machine: VirtualMachine, password: String) async {
         do {
-            try await installGuestTools(on: machine, password: password)
+            try await installGuestTools(machine, password)
             // From here on the machine sees to the rest by itself, through the agent.
         } catch {
             automationSetupProblems[machine.id] = "The guest tools couldn't be installed: \(error.localizedDescription) `swiftvm install-tools \(machine.configuration.ssh.alias) --password <password>` tries again."
@@ -596,7 +484,7 @@ extension AppModel {
         // Knowing what is on the guest's screen needs macOS to let the guest tools read it. Only now
         // does the app still have the password for that.
         do {
-            try await allowAutomation(on: machine, password: password, sessionPatience: .seconds(120))
+            try await allowAutomation(machine, password, .seconds(120))
         } catch {
             guard machine.state.isActive else { return }
             automationSetupProblems[machine.id] = "\(error.localizedDescription) `swiftvm control \(machine.configuration.ssh.alias) allow --password <password>` tries again."
@@ -618,7 +506,7 @@ extension AppModel {
         // Nobody was asked where this Mac is, so the guest would stay on Pacific time. Without the
         // agent the time zone is set the way it was before there was one.
         let alias = machine.configuration.ssh.alias
-        let configURL = host.sshWriter.generatedConfigURL
+        let configURL = sshWriter.generatedConfigURL
         let isSet = await Task.detached {
             (try? GuestTimeZone.set(on: alias, configURL: configURL, password: password)) != nil
         }.value
@@ -635,13 +523,19 @@ extension AppModel {
         )
     }
 
+    /// What the installer said, as a sentence of its own: with a capital letter and a full stop.
+    public static func sentence(_ complaint: String) -> String {
+        let text = complaint.prefix(1).uppercased() + complaint.dropFirst()
+        return text.hasSuffix(".") ? text : text + "."
+    }
+
     private func download(_ image: RemoteImage, named name: String, creation: MachineCreation) async throws -> URL {
         if image.latestRelease != nil { creation.update("Checking for the latest \(name) image…") }
-        let image = try await host.downloader.resolve(image)
-        let isCached = host.downloader.isCached(image)
+        let image = try await downloader.resolve(image)
+        let isCached = downloader.isCached(image)
         creation.update(isCached ? "Preparing…" : "Downloading \(name)…", fraction: isCached ? nil : 0)
         let progress = ProgressRelay { fraction in creation.fraction = fraction }
-        let url = try await host.downloader.fetch(image) { update in
+        let url = try await downloader.fetch(image) { update in
             if let fraction = update.fraction {
                 progress.report(fraction)
             }
@@ -651,6 +545,7 @@ extension AppModel {
 }
 
 /// Forwards progress from a background thread to the main actor, at most a few times per second.
+/// The lock protects the only mutable state, and the handler runs on the main actor.
 private nonisolated final class ProgressRelay: @unchecked Sendable {
     private let handler: @MainActor (Double) -> Void
     private let lock = NSLock()

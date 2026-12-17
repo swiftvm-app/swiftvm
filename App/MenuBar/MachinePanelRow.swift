@@ -1,5 +1,6 @@
 import SwiftUI
 import VMCore
+import VMDaemon
 
 /// One virtual machine in the menu bar panel.
 struct MachinePanelRow: View {

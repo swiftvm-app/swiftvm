@@ -14,8 +14,6 @@ final class AppModel {
 
     let host: MachineHost
 
-    /// Machines that are still being downloaded or prepared.
-    var creations: [MachineCreation] = []
     /// Machines whose own window is open; their errors are shown there instead of in the menu bar panel.
     var openMachineWindows: Set<UUID> = []
     /// Machines in Seamless Mode, whose guest's windows are on the Mac one by one. The one used last is
@@ -25,11 +23,6 @@ final class AppModel {
     /// Machines whose guest is being asked to let the guest tools read its screen right now. The app
     /// uses the guest's mouse and keyboard for that, which two askers would do across each other.
     @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
-    /// macOS machines whose first setup, from the SSH key to letting automation work the desktop, the
-    /// app is still carrying out. `swiftvm wait` waits for it, so nothing else works the guest meanwhile.
-    @ObservationIgnored var machinesBeingSetUp: Set<UUID> = []
-    /// Why a new macOS machine's setup didn't let automation work its desktop, for `swiftvm wait` to say.
-    @ObservationIgnored var automationSetupProblems: [UUID: String] = [:]
     /// What remembers each machine's desktop between one `swiftvm control` and the next.
     @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
     /// Whether the app's item is in the menu bar. It always is: with no window open the item is all there
@@ -47,15 +40,6 @@ final class AppModel {
     /// Opens the app's windows.
     @ObservationIgnored let windows = AppWindows()
     @ObservationIgnored private var controlServer: ControlServer?
-    /// The last duplication that was started. Each waits for the one before it, so that two of them can't
-    /// pick the same name or SSH alias for their copies.
-    @ObservationIgnored var lastDuplication: Task<Void, Never>?
-    /// The moves to another folder that are under way, by machine, for calling one off.
-    @ObservationIgnored var moves: [UUID: Task<Void, any Error>] = [:]
-    /// The disks that are being converted, by machine, for calling one off.
-    @ObservationIgnored var conversions: [UUID: Task<Void, any Error>] = [:]
-    /// The templates that are being saved, by the machine each is saved from, for calling one off.
-    @ObservationIgnored var templateSaves: [UUID: Task<VMTemplate, any Error>] = [:]
     /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what
     /// to do with machines. See ``quitUnattended()``.
     @ObservationIgnored private(set) var isQuittingUnattended = false
@@ -74,12 +58,15 @@ final class AppModel {
 
     private init() {
         do {
-            host = try MachineHost(qemuInstallation: QEMUInstallation.inApp())
+            host = try MachineHost(
+                qemuInstallation: QEMUInstallation.inApp(),
+                installGuestTools: { try await AppModel.shared.installGuestTools(on: $0, password: $1) },
+                allowAutomation: { try await AppModel.shared.allowAutomation(on: $0, password: $1, sessionPatience: $2) }
+            )
         } catch {
             EntryPoint.cannotOpenLibrary(error)
         }
         host.onGuestWindowsChange = { [weak self] machine in self?.seamlessSessions[machine.id]?.scheduleUpdate() }
-        host.creationNames = { [weak self] in self?.creations.map(\.name) ?? [] }
         startControlServer()
     }
 
@@ -261,12 +248,6 @@ final class AppModel {
         host.library.machines.contains { $0.activity != nil }
     }
 
-    /// The machines that are on their way to another disk, which unlike the rest of the work on a
-    /// machine's files can take a long time.
-    var machinesBeingMoved: [VirtualMachine] {
-        host.library.machines.filter { moves[$0.id] != nil }
-    }
-
     /// Returns once no machine's files are being worked on. That work is short, or was called off
     /// if it wasn't, as a move and a template that is being saved are, and stopping the app in the
     /// middle of it could leave a machine half saved.
@@ -274,11 +255,6 @@ final class AppModel {
         while isWorkingOnMachineFiles {
             try? await Task.sleep(for: .milliseconds(50))
         }
-    }
-
-    /// Creations that are still working (not failed and waiting to be dismissed).
-    var creationsInProgress: [MachineCreation] {
-        creations.filter { $0.errorMessage == nil }
     }
 
     // MARK: Quitting

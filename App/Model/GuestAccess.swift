@@ -59,7 +59,7 @@ extension AppModel {
             }
             _ = try? await permission(.finish, on: machine)
         }
-        automationSetupProblems[machine.id] = nil
+        host.automationSetupProblems[machine.id] = nil
     }
 
     // MARK: Private

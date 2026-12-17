@@ -34,7 +34,7 @@ struct MenuBarPanel: View {
                 }
                 .disabled(!UpdateService.shared.canCheckForUpdates)
             }
-            if model.host.library.machines.isEmpty, model.host.library.unavailableMachines.isEmpty, model.creations.isEmpty {
+            if model.host.library.machines.isEmpty, model.host.library.unavailableMachines.isEmpty, model.host.creations.isEmpty {
                 emptyState
             } else {
                 PanelScrollArea(maximumHeight: Self.maximumListHeight, scrollTarget: highlight) {
@@ -157,11 +157,11 @@ struct MenuBarPanel: View {
                 sectionTitle("Running")
                 ForEach(groups.running) { row(for: $0) }
             }
-            if !groups.notRunning.isEmpty || !model.creations.isEmpty {
+            if !groups.notRunning.isEmpty || !model.host.creations.isEmpty {
                 sectionTitle("Not Running")
                 ForEach(groups.notRunning) { row(for: $0) }
-                ForEach(model.creations) { creation in
-                    CreationPanelRow(creation: creation) { model.dismiss(creation) }
+                ForEach(model.host.creations) { creation in
+                    CreationPanelRow(creation: creation) { model.host.dismiss(creation) }
                 }
             }
             if !model.host.library.unavailableMachines.isEmpty {
@@ -171,7 +171,7 @@ struct MenuBarPanel: View {
                     UnavailablePanelRow(machine: machine)
                 }
             }
-            if groups.isEmpty, model.creations.isEmpty, !model.host.library.machines.isEmpty {
+            if groups.isEmpty, model.host.creations.isEmpty, !model.host.library.machines.isEmpty {
                 noMatch
             }
         }
