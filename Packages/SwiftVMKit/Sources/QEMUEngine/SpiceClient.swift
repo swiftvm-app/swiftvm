@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import GuestDisplayBridge
 import VMCore
 
@@ -30,7 +30,6 @@ final class SpiceClient: GuestScreenInput, @unchecked Sendable {
 
     let directory: URL
     var socket: URL { directory.appending(path: "display.sock") }
-    @MainActor var view: NSView { runtime.view }
 
     @MainActor init(library: URL) throws {
         // Unix socket names are limited to 104 bytes. A private directory under /tmp leaves enough
@@ -70,6 +69,12 @@ final class SpiceClient: GuestScreenInput, @unchecked Sendable {
                 self.onDisconnect?(reason)
             }
         }
+    }
+
+    @MainActor func stream(_ sink: SpiceFrames) -> Bool {
+        guard let stream = runtime.stream(to:) else { return false }
+        stream(sink)
+        return true
     }
 
     @MainActor func open() async throws {
@@ -115,12 +120,6 @@ final class SpiceClient: GuestScreenInput, @unchecked Sendable {
             runtime.requestSize(CGSize(width: width, height: height))
             onSizeRequest?(width, height, scale)
         }
-    }
-
-    /// A view of part of the display, drawn on its own. `nil` from a display library that can't draw one.
-    @MainActor func makeRegion() -> (any SVMGuestDisplayRegion)? {
-        guard !closed else { return nil }
-        return runtime.makeRegion?()
     }
 
     @MainActor func screenshot() async throws -> Data {

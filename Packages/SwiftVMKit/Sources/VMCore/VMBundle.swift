@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 
 /// A virtual machine on disk: a package directory holding the configuration, disks and firmware state.
 public struct VMBundle: Sendable, Hashable {

@@ -107,7 +107,7 @@ public enum DistributionCatalog {
 
     /// Distributions bundled with the app.
     public static let builtIn: [LinuxDistribution] = {
-        guard let url = Bundle.module.url(forResource: "distributions", withExtension: "json"),
+        guard let url = InstallerResources.bundle.url(forResource: "distributions", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let file = try? JSONDecoder().decode(File.self, from: data)
         else { return [] }

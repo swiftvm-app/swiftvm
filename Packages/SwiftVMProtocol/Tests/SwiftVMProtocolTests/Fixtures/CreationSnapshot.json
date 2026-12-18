@@ -1,0 +1,7 @@
+{
+  "id": "86D0E22B-7EC9-432A-B26A-3BB270E486F8",
+  "name": "Web",
+  "os": {"family": "linux", "distribution": "debian", "productName": "Debian 13"},
+  "status": "Preparing disk…",
+  "fraction": 0.75
+}

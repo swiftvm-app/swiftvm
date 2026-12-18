@@ -190,16 +190,6 @@ public struct SetupScript: Sendable, Hashable, Identifiable {
         systems.isEmpty || systems.contains(distribution.distribution.lowercased()) || systems.contains(distribution.id.lowercased())
     }
 
-    /// Whether the script is one to show for what was typed into a filter: every word of `filter` is
-    /// part of its name, its summary, the heading it is listed under, or the name it is added by.
-    /// Capitals and accents make no difference, and an empty filter shows everything.
-    public func matches(filter: String) -> Bool {
-        let texts = [name, summary ?? "", SetupScriptCatalog.heading(ofCategory: category), id]
-        return filter.split(whereSeparator: \.isWhitespace).allSatisfy { word in
-            texts.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        }
-    }
-
     /// What a machine with this much memory and disk, in bytes, lacks for what the script installs, or
     /// `nil` if it has enough.
     public func shortfall(memorySize: UInt64, diskCapacity: UInt64) -> String? {
@@ -282,11 +272,6 @@ public extension Collection where Element == SetupScript {
         map(\.name).joined(separator: ", ")
     }
 
-    /// Whether the account needs a password for any of them.
-    var requiresPassword: Bool {
-        contains(where: \.requiresPassword)
-    }
-
     var recommendsGraphicsAcceleration: Bool {
         contains(where: \.recommendsGraphicsAcceleration)
     }
@@ -337,14 +322,6 @@ public enum SetupScriptCatalog {
     public struct Skipped: Sendable, Hashable {
         public var fileName: String
         public var reason: String
-    }
-
-    /// Scripts of one kind, under the heading they are listed by.
-    public struct Group: Sendable, Hashable, Identifiable {
-        public var title: String
-        public var scripts: [SetupScript]
-
-        public var id: String { title }
     }
 
     /// The files in `Resources/SetupScripts`, in the order they are offered: the desktops, and what
@@ -509,13 +486,17 @@ public enum SetupScriptCatalog {
     /// - Parameter distribution: The system they are wanted for, to say what there is for it when a name
     ///   isn't known. Whether each fits that system is for ``Swift/Collection/problem(for:memorySize:diskCapacity:maximumMemorySize:)``.
     public static func scripts(
-        for references: [String], distribution: LinuxDistribution, in directory: URL = userDirectory
+        for references: [String], distribution: LinuxDistribution, in directory: URL = userDirectory,
+        fileSources: [String: String] = [:]
     ) throws -> [SetupScript] {
         // Read once: the folder may change between one script and the next.
         let catalog = all(in: directory)
         return try references.map { reference in
             if reference.hasPrefix("/") {
-                return try SetupScript(contentsOf: URL(fileURLWithPath: reference))
+                let url = URL(fileURLWithPath: reference)
+                // A form keeps the file it read when the user picked it, even if the file changes.
+                if let source = fileSources[reference] { return try SetupScript(source: source, fileName: url.lastPathComponent) }
+                return try SetupScript(contentsOf: url)
             }
             guard let found = catalog.first(where: { $0.id == reference.lowercased() }) else {
                 throw SetupScript.ScriptError.unknown(
@@ -525,57 +506,6 @@ public enum SetupScriptCatalog {
             }
             return found
         }
-    }
-
-    /// `scripts` by their kind, for a list with headings: the desktops first, then the other kinds by
-    /// name, and last what says nothing about its kind.
-    ///
-    /// They are put together by heading, so that no heading comes twice: `desktops` reads the same as
-    /// `desktop`, and `other` the same as saying nothing.
-    public static func groups(of scripts: [SetupScript]) -> [Group] {
-        var titles: [String] = []
-        var byTitle: [String: [SetupScript]] = [:]
-        for script in scripts {
-            let title = heading(ofCategory: script.category)
-            if byTitle[title] == nil {
-                titles.append(title)
-            }
-            byTitle[title, default: []].append(script)
-        }
-        // Scripts that are all of no kind need no heading that sets them apart.
-        if titles == [otherHeading] {
-            return [Group(title: "Scripts", scripts: scripts)]
-        }
-        func rank(_ title: String) -> Int {
-            title == desktopsHeading ? 0 : title == otherHeading ? 2 : 1
-        }
-        return titles
-            .sorted { (rank($0), $0) < (rank($1), $1) }
-            .map { Group(title: $0, scripts: byTitle[$0] ?? []) }
-    }
-
-    /// The list of `scripts` by kind, narrowed to what ``SetupScript/matches(filter:)`` what was typed.
-    ///
-    /// A script keeps the heading it has in the whole list, so that typing doesn't move it, and a
-    /// heading with nothing left under it is left out.
-    public static func groups(of scripts: [SetupScript], matching filter: String) -> [Group] {
-        groups(of: scripts).compactMap { group in
-            let matching = group.scripts.filter { $0.matches(filter: filter) }
-            return matching.isEmpty ? nil : Group(title: group.title, scripts: matching)
-        }
-    }
-
-    private static let desktopsHeading = "Desktops"
-    private static let otherHeading = "Other"
-
-    /// The heading for a kind of script: `Desktops` for `desktop`, and otherwise the kind as it is
-    /// written, with a capital.
-    static func heading(ofCategory category: String?) -> String {
-        guard let category, !category.isEmpty else { return otherHeading }
-        if category == SetupScript.desktopCategory {
-            return desktopsHeading
-        }
-        return category.prefix(1).uppercased() + category.dropFirst()
     }
 
     private static func shown(_ fileName: String) -> String {

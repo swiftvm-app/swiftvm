@@ -1,5 +1,5 @@
-import AppKit
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -7,7 +7,6 @@ import Testing
 @MainActor
 private final class StubBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     let canRequestStop = true
 
     func start(options: VMStartOptions) async throws {}
@@ -20,7 +19,6 @@ private final class StubBackend: VMBackend {
     func setSharedFolders(_ folders: [SharedFolder]) throws {}
     func attachRemovableImage(_ image: RemovableImage) async throws {}
     func detachRemovableImage(_ id: UUID) async throws {}
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {}
     func connectToGuest(port: UInt32) async throws -> FileHandle { throw POSIXError(.ECONNRESET) }
     func invalidate() {}
 }

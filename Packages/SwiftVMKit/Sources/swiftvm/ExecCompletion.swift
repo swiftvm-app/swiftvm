@@ -1,7 +1,7 @@
 import Foundation
 import GuestChannel
 import Synchronization
-import VMControl
+import SwiftVMProtocol
 
 /// Separate from the guest's byte streams and the CLI's exit status, which can have the same values.
 struct ExecCompletion: Encodable {
@@ -46,6 +46,7 @@ final class ExecCompletionWriter: Sendable {
         var deadline: DispatchTime?
         var machineID: UUID?
         var connection: Int32?
+        var jobAccepted = false
         // Only one reporter can claim the result. Its status is what to exit with if reporting blocks.
         var exitStatus: Int32?
     }
@@ -120,15 +121,23 @@ final class ExecCompletionWriter: Sendable {
     }
 
     func accepted(by machineID: UUID?) {
-        guard updateIfRunning({ $0.machineID = machineID }) else { waitForTimeout() }
+        guard updateIfRunning({ state in
+            state.jobAccepted = true
+            state.machineID = machineID
+        }) else { waitForTimeout() }
     }
 
     func finish(_ completion: ExecCompletion, status: Int32, diagnostic: String? = nil) -> Never {
+        var rejected: Int32?
         let won = updateIfRunning { state in
             // A guest success is not a successful invocation until its requested record is complete.
             state.exitStatus = descriptor == nil ? status : GuestJobs.failedStatus
+            if !state.jobAccepted { swap(&rejected, &state.connection) }
         }
         guard won else { waitForTimeout() }
+        // The host waits for another request after a rejection. Close our end before a full
+        // result pipe can block us. Once accepted, the input thread can still use the descriptor.
+        if let rejected { close(rejected) }
         publish(completion, status: status, diagnostic: diagnostic)
     }
 
@@ -152,8 +161,8 @@ final class ExecCompletionWriter: Sendable {
                 FileHandle.standardError.write(Data("swiftvm: \(message)\n".utf8))
             }
         }
-        // Even a refused job leaves the app listening until the caller hangs up. Don't make it wait
-        // for the caller to read the record or the diagnostic.
+        // A timeout can interrupt the exchange itself. Shut down the socket without freeing
+        // a descriptor another thread may still use.
         let (connection, timed) = state.withLock { ($0.connection, $0.deadline != nil) }
         if let connection { shutdown(connection, SHUT_RDWR) }
         // Keep the usual diagnostic first unless a blocked stderr could cost us the completion record.

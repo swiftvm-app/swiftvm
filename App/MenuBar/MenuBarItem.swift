@@ -1,6 +1,5 @@
 import SwiftUI
-import VMControl
-import VMCore
+import SwiftVMProtocol
 
 /// The app's item in the menu bar, from which the panel with the machines drops down.
 ///
@@ -9,11 +8,12 @@ import VMCore
 /// open, that the app has something to tell: then it turns into a warning sign.
 struct MenuBarItem: View {
     @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Label(AppIdentity.current.name, systemImage: model.needsAttention ? "exclamationmark.triangle.fill" : "macwindow.on.rectangle")
-            .help("\(AppIdentity.current.name): \(MachineListing.headline(running: model.activeMachines.count, total: model.library.machines.count))")
+            .help("\(AppIdentity.current.name): \(client.headline)")
             // Nothing else happens when the app opens: no window comes up that nobody asked for.
             .onAppear { model.windows.open = openWindow }
     }

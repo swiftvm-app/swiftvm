@@ -22,7 +22,7 @@ Bridged, host-only, and isolated networks are unavailable.
 
 Address reservations apply when the network starts. A machine created while
 others are running may use a temporary address until all machines stop and
-the network is recreated. Stop machines before quitting SwiftVM; force-quitting
+the network is recreated. Force-quitting the daemon with machines running
 can leave the address range temporarily unavailable.
 
 See [Networking](../features/networking.md) for addresses and port forwarding.
@@ -54,7 +54,8 @@ See [Networking](../features/networking.md) for addresses and port forwarding.
   Store, and is version 4.2 with D3DMetal from Game Porting Toolkit 4.0 beta 3;
   without Direct3D 12, apps get only Windows' OpenGL 1.1, in software. macOS
   27 warns that the part of SwiftVM that runs D3DMetal won't open in macOS 28.
-  Shut accelerated guests down before taking a snapshot or quitting SwiftVM.
+  Shut accelerated guests down before taking a snapshot. You can leave them
+  running when you quit the app.
   See [Linux graphics](../features/linux-guests.md#graphics-acceleration)
   and [Windows graphics](../features/windows-guests.md#graphics-acceleration).
 - macOS needs the guest tools for unattended shutdown. Without them, confirm

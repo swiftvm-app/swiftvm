@@ -1,13 +1,12 @@
-import Installers
 import SwiftUI
 import UniformTypeIdentifiers
-import VMCore
+import SwiftVMProtocol
 
 /// Editable Windows settings, independent of which controls are expanded.
 struct WindowsMachineSettings {
-    var cpuCount = HostResources.recommendedCPUCount(for: .windows)
-    var memoryGigabytes = Double(HostResources.recommendedMemorySize(for: .windows) / HostResources.gibibyte)
-    var diskGigabytes = Int(HostResources.recommendedDiskCapacity(for: .windows) / HostResources.gibibyte)
+    var cpuCount: Int
+    var memoryGigabytes: Double
+    var diskGigabytes: Int
     var fullName: String
     var userName: String
     var password = ""
@@ -16,26 +15,32 @@ struct WindowsMachineSettings {
     var acceleratesGraphics = false
     var location: URL?
 
-    init(hostUserName: String = NSUserName(), hostFullName: String = NSFullUserName()) {
-        userName = WindowsSetup.problem(withUserName: hostUserName) == nil ? hostUserName : "user"
-        fullName = hostFullName
+    init(defaults: HostSnapshot.Recommendation) {
+        cpuCount = defaults.cpuCount
+        memoryGigabytes = Double(defaults.memorySize >> 30)
+        diskGigabytes = Int(defaults.diskCapacity >> 30)
+        userName = defaults.userName ?? NSUserName()
+        fullName = NSFullUserName()
     }
 
-    /// Expanding or collapsing Advanced cannot change what will be installed.
-    func request(name: String, media: WindowsInstallRequest.Media) -> WindowsInstallRequest {
-        WindowsInstallRequest(
-            name: name, media: media,
-            cpuCount: cpuCount,
-            memorySize: UInt64(max(memoryGigabytes, 0)) * HostResources.gibibyte,
-            diskCapacity: UInt64(max(diskGigabytes, 0)) * HostResources.gibibyte,
-            userName: userName.trimmingCharacters(in: .whitespaces),
-            fullName: fullName,
-            password: password,
-            installsSSHKey: installsSSHKey,
-            compressesDisk: compressesDisk,
-            acceleratesGraphics: acceleratesGraphics,
-            location: location
-        )
+    var account: ControlRequest.CreateParameters {
+        .init(distribution: ControlRequest.CreateParameters.windows, user: userName.trimmingCharacters(in: .whitespaces),
+              password: password.isEmpty ? nil : password, installsSSHKey: installsSSHKey, fullName: fullName)
+    }
+
+    func request(name: String, disc: URL?, start: Bool) -> ControlRequest.CreateParameters {
+        var form = account
+        form.name = name
+        form.installerPath = disc?.path
+        form.cpuCount = cpuCount
+        form.memoryGigabytes = Int(memoryGigabytes)
+        form.diskGigabytes = diskGigabytes
+        form.windowsDisplay = SharpDisplay.startingSize()
+        form.compressed = compressesDisk
+        form.acceleratesGraphics = acceleratesGraphics
+        form.location = location?.path
+        form.start = start
+        return form
     }
 }
 
@@ -44,23 +49,25 @@ struct WindowsMachineSettings {
 struct WindowsMachineForm: View {
     @Binding var source: NewMachineSource
     @Binding var mode: NewMachineMode
+    let host: HostSnapshot
     /// An installer disc to start with, instead of Microsoft's download.
     var initialDisc: URL?
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.dismiss) private var dismiss
 
     @State private var localDisc: URL?
     @State private var localDiscProblem: String?
     @State private var usesLocalDisc = false
-    @State private var name = ""
-    @State private var hasEditedName = false
-    @State private var settings = WindowsMachineSettings()
+    @State private var name = MachineName()
+    @State var settings: WindowsMachineSettings
+    @State private var accountCheck = FormValidation()
+    @State private var checkingDisc: URL?
     @State private var startsWhenReady = true
 
     /// Windows 11 doesn't install on less, and wants room for its updates.
-    private static let diskRange = 64...HostResources.maximumDiskGigabytes
+    private var diskRange: ClosedRange<Int> { 64...host.maximumDiskGigabytes }
     private static let minimumMemoryGigabytes = 4.0
 
     var body: some View {
@@ -81,14 +88,17 @@ struct WindowsMachineForm: View {
             .scrollBounceBehavior(.basedOnSize)
 
             Divider()
-            FormButtons(problem: nameProblem ?? diskProblem, canCreate: canCreate, create: create)
+            FormButtons(problem: name.problem ?? diskProblem, canCreate: canCreate, create: create)
         }
         .frame(height: mode.formHeight)
         .onAppear {
             if let initialDisc {
                 useLocalDisc(at: initialDisc)
             }
-            suggestName()
+        }
+        .task(id: settings.account) {
+            let check = await FormValidation.check(.validateAccount, settings.account, using: client.connection)
+            if !Task.isCancelled { accountCheck = check }
         }
     }
 
@@ -106,7 +116,7 @@ struct WindowsMachineForm: View {
             LabeledContent("") {
                 Button("Choose ISO…") { chooseDisc() }
             }
-            TextField("Name", text: nameBinding)
+            MachineNameField(name: $name, suggestion: "Windows 11")
         } footer: {
             if !isEngineAvailable {
                 Text("This copy of SwiftVM was built without QEMU, which runs Windows.").foregroundStyle(.red)
@@ -124,7 +134,7 @@ struct WindowsMachineForm: View {
         } header: {
             Text("Account")
         } footer: {
-            if let problem = accountProblem {
+            if let problem = accountCheck.problem {
                 Text(problem).foregroundStyle(.red)
             } else {
                 Text("Windows creates the account “\(settings.userName)” and logs in to it by itself. Expand Advanced to change the account.")
@@ -134,7 +144,7 @@ struct WindowsMachineForm: View {
 
     /// Whether this copy of the app can give a Windows machine the Mac's GPU to draw with.
     private var canAccelerateGraphics: Bool {
-        model.qemuProvider?.canAccelerateWindowsGraphics == true
+        host.qemu.canAccelerateWindowsGraphics
     }
 
     private var graphicsSection: some View {
@@ -149,7 +159,7 @@ struct WindowsMachineForm: View {
 
     private var hardwareSection: some View {
         Section {
-            Stepper(value: $settings.cpuCount, in: 2...max(HostResources.cpuCount, 2)) {
+            Stepper(value: $settings.cpuCount, in: 2...max(host.cpuCount, 2)) {
                 LabeledContent("Processors", value: "\(settings.cpuCount)")
             }
             LabeledContent("Memory") {
@@ -164,7 +174,7 @@ struct WindowsMachineForm: View {
                         .frame(width: 56, alignment: .trailing)
                 }
             }
-            DiskSizeRow(gigabytes: $settings.diskGigabytes, range: Self.diskRange)
+            DiskSizeRow(gigabytes: $settings.diskGigabytes, range: diskRange)
             Toggle("Keep the disk compressed", isOn: $settings.compressesDisk)
             LocationRow(location: $settings.location)
         } header: {
@@ -208,14 +218,17 @@ struct WindowsMachineForm: View {
     }
 
     private func useLocalDisc(at url: URL) {
+        checkingDisc = url
         Task {
+            defer { if checkingDisc == url { checkingDisc = nil } }
             do {
-                _ = try await Task.detached(priority: .userInitiated) { try WindowsInstaller.inspect(url) }.value
+                _ = try await client.connection.send(.init(command: .inspectWindowsISO, location: url.path))
+                guard checkingDisc == url else { return }
                 localDisc = url
                 localDiscProblem = nil
                 usesLocalDisc = true
             } catch {
-                localDiscProblem = error.localizedDescription
+                if checkingDisc == url { localDiscProblem = error.localizedDescription }
             }
         }
     }
@@ -223,62 +236,26 @@ struct WindowsMachineForm: View {
     // MARK: Validation
 
     private var isEngineAvailable: Bool {
-        model.qemuProvider?.isAvailable == true
+        host.qemu.isAvailable
     }
 
     private var maximumMemoryGigabytes: Double {
-        max(Double(HostResources.maximumGuestMemorySize / HostResources.gibibyte), Self.minimumMemoryGigabytes)
-    }
-
-    private var nameBinding: Binding<String> {
-        Binding(get: { name }, set: { newValue in
-            name = newValue
-            hasEditedName = true
-        })
-    }
-
-    private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var nameProblem: String? {
-        if trimmedName.isEmpty { return nil }
-        return model.isNameTaken(trimmedName) ? "That name is already in use." : nil
-    }
-
-    private var accountProblem: String? {
-        WindowsSetup.problem(withUserName: settings.userName.trimmingCharacters(in: .whitespaces))
+        max(Double(host.maximumGuestMemorySize >> 30), Self.minimumMemoryGigabytes)
     }
 
     private var diskProblem: String? {
-        DiskSizeRow.problem(with: settings.diskGigabytes, in: Self.diskRange)
+        DiskSizeRow.problem(with: settings.diskGigabytes, in: diskRange)
     }
 
     private var canCreate: Bool {
-        isEngineAvailable && !trimmedName.isEmpty && nameProblem == nil && diskProblem == nil && accountProblem == nil
-            && WindowsSetup.problem(withPassword: settings.password) == nil && (!usesLocalDisc || localDisc != nil)
+        isEngineAvailable && name.isAvailable && diskProblem == nil && accountCheck.accepts(settings.account)
+            && !settings.password.isEmpty && checkingDisc == nil && (!usesLocalDisc || localDisc != nil)
     }
-
-    private func suggestName() {
-        guard !hasEditedName else { return }
-        var candidate = "Windows 11"
-        var counter = 2
-        while model.isNameTaken(candidate) {
-            candidate = "Windows 11 \(counter)"
-            counter += 1
-        }
-        name = candidate
-    }
-
-    // MARK: Create
 
     private func create() {
         guard canCreate else { return }
-        let media: WindowsInstallRequest.Media = usesLocalDisc ? localDisc.map(WindowsInstallRequest.Media.localFile) ?? .download : .download
-        let startsWhenReady = startsWhenReady
-        model.create(settings.request(name: trimmedName, media: media), onReady: { machine in
-            onReady(machine, startsWhenReady)
-        })
+        let form = settings.request(name: name.trimmed, disc: usesLocalDisc ? localDisc : nil, start: startsWhenReady)
+        client.create(form, onReady: onReady)
         dismiss()
     }
 }

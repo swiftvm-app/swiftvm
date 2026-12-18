@@ -1,7 +1,5 @@
 import AppKit
-import Installers
-import VMCore
-import VZEngine
+import SwiftVMProtocol
 
 /// Whether extra fields are expanded. Raw values preserve the saved preference.
 enum NewMachineMode: String {
@@ -12,54 +10,51 @@ enum NewMachineMode: String {
     var formHeight: CGFloat { self == .simple ? 480 : 680 }
 }
 
-/// Editable macOS settings, independent of which controls are expanded.
+/// The form keeps the same edits when Advanced is collapsed.
 struct MacMachineSettings {
-    var cpuCount = HostResources.recommendedCPUCount(for: .macOS)
-    var memoryGigabytes = Double(HostResources.recommendedMemorySize(for: .macOS) / HostResources.gibibyte)
-    var diskGigabytes = Int(HostResources.recommendedDiskCapacity(for: .macOS) / HostResources.gibibyte)
-    var fullName: String
+    var cpuCount: Int
+    var memoryGigabytes: Double
+    var diskGigabytes: Int
     var userName: String
+    var fullName = NSFullUserName()
     var password = ""
     var logsInAutomatically = true
     var installsSSHKey = true
     var location: URL?
 
-    init(hostUserName: String = NSUserName(), hostFullName: String = NSFullUserName()) {
-        let candidate = GuestProvisioning.problem(withUserName: hostUserName) == nil
-            ? hostUserName : CloudInitSeed.userName(from: hostUserName)
-        userName = GuestProvisioning.problem(withUserName: candidate) == nil ? candidate : "user"
-        fullName = hostFullName
+    init(defaults: HostSnapshot.Recommendation) {
+        cpuCount = defaults.cpuCount
+        memoryGigabytes = Double(defaults.memorySize >> 30)
+        diskGigabytes = Int(defaults.diskCapacity >> 30)
+        userName = defaults.userName ?? NSUserName()
     }
 
-    var account: GuestProvisioning {
-        let user = userName.trimmingCharacters(in: .whitespaces)
-        let full = fullName.trimmingCharacters(in: .whitespaces)
-        return GuestProvisioning(
-            fullName: full.isEmpty ? user : full, userName: user, password: password,
-            logsInAutomatically: logsInAutomatically,
-            enablesRemoteLogin: installsSSHKey
-        )
+    var account: ControlRequest.CreateParameters {
+        .init(distribution: ControlRequest.CreateParameters.macOS, user: userName.trimmingCharacters(in: .whitespaces),
+              password: password.isEmpty ? nil : password, installsSSHKey: installsSSHKey,
+              fullName: fullName, logsInAutomatically: logsInAutomatically)
     }
 
-    /// Expanding or collapsing Advanced cannot change what will be installed.
-    func request(name: String, image: MacRestoreImage?) -> MacInstallRequest {
-        let account = account
-        let provisionsAccount = image?.supportsProvisioning ?? true
-        return MacInstallRequest(
-            name: name,
-            image: image,
-            cpuCount: max(cpuCount, image?.requirements?.minimumCPUCount ?? 2),
-            memorySize: max(UInt64(max(memoryGigabytes, 0)) * HostResources.gibibyte,
-                image?.requirements?.minimumMemorySize ?? 4 * HostResources.gibibyte),
-            diskCapacity: UInt64(max(diskGigabytes, 0)) * HostResources.gibibyte,
-            account: provisionsAccount ? account : nil,
-            installsSSHKey: provisionsAccount && account.enablesRemoteLogin,
-            location: location
-        )
+    func request(name: String, image: ControlResponse.RestoreImage, file: URL?) -> ControlRequest.CreateParameters {
+        var form = image.supportsProvisioning ? account : .init(distribution: ControlRequest.CreateParameters.macOS, installsSSHKey: false)
+        form.name = name
+        form.restoreImagePath = file?.path
+        form.cpuCount = max(cpuCount, image.minimumCPUCount ?? 2)
+        form.memoryGigabytes = max(Int(memoryGigabytes), image.minimumMemoryGigabytes)
+        form.diskGigabytes = diskGigabytes
+        form.location = location?.path
+        return form
     }
 }
 
-/// Editable template overrides. Untouched hardware stays exactly as saved in the template.
+extension ControlResponse.RestoreImage {
+    var minimumMemoryGigabytes: Int {
+        let gibibyte: UInt64 = 1 << 30
+        return Int(((minimumMemorySize ?? 4 * gibibyte) + gibibyte - 1) / gibibyte)
+    }
+}
+
+/// Untouched hardware stays exactly as saved in the template, even between whole GiB.
 struct TemplateMachineSettings {
     var cpuCount: Int
     var memoryGigabytes: Double
@@ -74,22 +69,20 @@ struct TemplateMachineSettings {
     }
 
     static func memoryGigabytes(of template: VMTemplate) -> Int {
-        max(Int(template.configuration.memorySize / HostResources.gibibyte), 1)
+        max(Int(template.configuration.memorySize >> 30), 1)
     }
 
     static func diskGigabytes(of template: VMTemplate) -> Int {
-        Int(((template.configuration.systemDisk?.capacity ?? 0) + HostResources.gibibyte - 1) / HostResources.gibibyte)
+        let gibibyte: UInt64 = 1 << 30
+        return Int(((template.configuration.systemDisk?.capacity ?? 0) + gibibyte - 1) / gibibyte)
     }
 
-    func request(name: String, template: VMTemplate) -> TemplateCreateRequest {
-        return TemplateCreateRequest(
-            name: name, template: template, cpuCount: cpuCount,
-            // Memory that wasn't touched stays what the template has, to the byte.
-            memorySize: Int(memoryGigabytes) == Self.memoryGigabytes(of: template)
-                ? nil : UInt64(max(memoryGigabytes, 0)) * HostResources.gibibyte,
-            diskCapacity: diskGigabytes > Self.diskGigabytes(of: template)
-                ? UInt64(diskGigabytes) * HostResources.gibibyte : nil,
-            location: location
+    func request(name: String, template: VMTemplate) -> ControlRequest.CreateParameters {
+        .init(
+            distribution: "", name: name, cpuCount: cpuCount,
+            memoryGigabytes: Int(memoryGigabytes) == Self.memoryGigabytes(of: template) ? nil : Int(memoryGigabytes),
+            diskGigabytes: diskGigabytes > Self.diskGigabytes(of: template) ? diskGigabytes : nil,
+            location: location?.path, template: template.id.uuidString, start: startsWhenReady
         )
     }
 }

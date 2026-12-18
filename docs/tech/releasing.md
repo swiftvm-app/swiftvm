@@ -49,7 +49,7 @@ the release's tag, and **Deploy Website** deploys any ref by hand.
 | Checks | On pull requests: builds the app and runs the tests |
 | Release (Beta) | Builds the selected ref as a beta, publishes a pre-release, and adds it to the beta appcast |
 | Release | Promotes a beta to stable, publishes the release with its appcast, deploys the website, and bumps `BETA_VERSION` |
-| Update Homebrew Tap | Writes the cask to `swiftvm-app/homebrew-tap`. Runs after a release, or by hand |
+| Update Homebrew Tap | Writes the `swiftvm` and `swiftvm-cli` casks to `swiftvm-app/homebrew-tap`. Runs after a release, or by hand |
 | Republish Beta Appcast | Puts a beta back into the beta appcast |
 | Build Release | The build that both releases share |
 | Build QEMU | Builds the QEMU that releases carry when `scripts/build-qemu.sh`, `Native/QEMU` or the display bridge's headers change on `main`, and keeps it in the `qemu-builds` pre-release. Also by hand |
@@ -63,12 +63,15 @@ SDK.
 
 1. `scripts/build-release.sh` builds the app, including QEMU with Linux graphics
    acceleration and experimental Windows Direct3D support included by default,
-   sets its version and update feed, and signs it with the Developer ID certificate and
-   the USB provisioning profile. It then creates the disk image. The workflow
-   hands it the QEMU that Build QEMU kept for the commit, and the script builds
+   sets its version and update feed, embeds the USB provisioning profile in
+   SwiftVM Host.app and signs both bundles with the Developer ID certificate.
+   It then creates the disk image. The workflow hands it the QEMU that
+   Build QEMU kept for the commit, and the script builds
    QEMU itself only when there is none, which takes far longer.
-2. The workflow has Apple notarize the disk image and staples the ticket to
-   it.
+2. The workflow has Apple notarize the disk image and staples tickets to the
+   image and the host bundle. `scripts/package-cli.sh` packs that host into
+   `swiftvm-cli-<version>-macos-arm64.tar.gz`. Both release channels publish
+   the archive and its SHA-256 checksum alongside the disk image.
 3. `scripts/generate-appcast.sh` signs the disk image with the update key and
    adds it to the appcast.
 
@@ -76,6 +79,7 @@ To try the build on your Mac:
 
 ```bash
 scripts/build-release.sh --version 0.2.0-beta.1    # into build/release
+scripts/package-cli.sh                            # from the same build
 ```
 
 Local builds use the available [signing identity](building.md#signing) and
@@ -134,7 +138,7 @@ The workflows read these from the repository's secrets.
 | `DEVELOPER_ID_APPLICATION_CERTIFICATE` | The Developer ID Application certificate with its private key, as a `.p12` file in Base64 |
 | `DEVELOPER_ID_APPLICATION_PASSWORD` | The password of that `.p12` file |
 | `KEYCHAIN_PASSWORD` | Any password. It locks the temporary keychain on the runner |
-| `DEVELOPER_ID_PROVISIONING_PROFILE` | The Developer ID provisioning profile for `com.swiftvm.app` with **Claim USB Accessory**, in Base64 |
+| `DEVELOPER_ID_PROVISIONING_PROFILE` | The Developer ID provisioning profile for `com.swiftvm.app.host` with **Claim USB Accessory**, in Base64 |
 | `APPLE_ID` | The Apple ID that notarizes |
 | `APPLE_APP_SPECIFIC_PASSWORD` | An app-specific password of that Apple ID |
 | `APPLE_TEAM_ID` | The team's ID |

@@ -1,0 +1,21 @@
+[
+  {"command":"create-from-form","create":{"distribution":"linux","name":"Linux","installerPath":"/tmp/linux.iso","start":false}},
+  {"command":"create-from-form","create":{"distribution":"ubuntu-26.04","name":"Ubuntu","installerURL":"https://example.org/ubuntu.iso","start":true}},
+  {"command":"create-from-form","create":{"distribution":"windows","name":"Windows","user":"username","password":"password","installerPath":"/tmp/win.iso","fullName":"Test User","windowsDisplay":{"width":2560,"height":1600,"scale":2},"start":true}},
+  {"command":"create-from-form","create":{"distribution":"macos","name":"Mac","user":"username","password":"password","restoreImagePath":"/Images/Mac.ipsw","fullName":"Test User","logsInAutomatically":false,"start":true}},
+  {"command":"create-from-form","create":{"distribution":"arch","name":"Work","memoryGigabytes":8,"diskGigabytes":64,"user":"username","password":"password","scripts":["omarchy","/tmp/file.sh"],"scriptSources":{"/tmp/file.sh":"true\n"},"start":true}},
+  {"command":"create-from-form","create":{"distribution":"","name":"New","template":"Base","start":true}},
+  {"command":"distributions"},
+  {"command":"script-catalog"},
+  {"command":"read-setup-script","location":"/tmp/file.sh"},
+  {"command":"read-setup-script","create":{"distribution":"arch","scripts":["omarchy"],"start":true},"location":"/tmp/file.sh"},
+  {"command":"save-setup-script","name":"test","scriptSource":"true\n"},
+  {"command":"make-scripts-directory"},
+  {"command":"validate-setup","create":{"distribution":"arch","name":"Work","memoryGigabytes":8,"diskGigabytes":64,"user":"username","password":"password","scripts":["omarchy","/tmp/file.sh"],"scriptSources":{"/tmp/file.sh":"true\n"},"start":true}},
+  {"command":"restore-image"},
+  {"command":"restore-image","location":"/Images/Mac.ipsw"},
+  {"command":"detect-windows-iso","location":"/tmp/win.iso"},
+  {"command":"inspect-windows-iso","location":"/tmp/win.iso"},
+  {"command":"name-available","name":"Work"},
+  {"command":"validate-account","create":{"distribution":"macos","name":"Mac","user":"username","password":"password","restoreImagePath":"/Images/Mac.ipsw","fullName":"Test User","logsInAutomatically":false,"start":true}}
+]

@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -33,21 +34,6 @@ import Testing
                 try await Task.sleep(for: .milliseconds(10))
             }
             return true
-        }
-    }
-
-    @Test func olderAcceleratedLinuxGuestsNeedConsentBeforeSharing() throws {
-        for (family, engine) in [("linux", "qemu"), ("linux", "virtualization"), ("windows", "qemu"), ("macOS", "virtualization")] {
-            let json = """
-            {"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Before sharing",
-             "os":{"family":"\(family)"},"engine":"\(engine)","cpuCount":2,"memorySize":2147483648,
-             "clipboard":{"isShared":true}}
-            """
-            var configuration = try JSONDecoder().decode(VMConfiguration.self, from: Data(json.utf8))
-            #expect(configuration.clipboard.isShared == (family != "linux" || engine != "qemu"))
-            configuration.clipboard.isShared = true
-            let saved = try JSONEncoder().encode(configuration)
-            #expect(try JSONDecoder().decode(VMConfiguration.self, from: saved).clipboard.isShared)
         }
     }
 

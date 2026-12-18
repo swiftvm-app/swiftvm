@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 
 /// What the host can offer, and sensible defaults for new machines.
 public enum HostResources {

@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -9,6 +10,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) CGRect region;
 /// Stops drawing. The view shows nothing after that.
 - (void)close;
+@end
+
+/// Called on the SPICE context. The canvas and cursor bytes are borrowed for the call.
+/// A draw returns a leased destination and expands damage to include changes that slot missed.
+@protocol SVMGuestDisplaySink <NSObject>
+- (nullable id<MTLTexture>)destinationFor:(id<MTLTexture>)source visible:(CGRect)visible damage:(CGRect *)damage;
+- (void)finished:(id<MTLTexture>)destination success:(BOOL)success;
+- (void)canvas:(const void *)pixels width:(NSInteger)width height:(NSInteger)height stride:(NSInteger)stride
+        rgb555:(BOOL)rgb555 damage:(CGRect)damage;
+- (void)cursor:(const void * _Nullable)pixels size:(CGSize)size hotspot:(CGPoint)hotspot inverted:(BOOL)inverted;
 @end
 
 /// The display library is packaged with QEMU. Keeping this boundary independent of SPICE lets a
@@ -26,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)requestSize:(CGSize)size NS_SWIFT_NAME(requestSize(_:));
 - (void)screenshot:(void (^)(NSData * _Nullable png))completion;
 @optional
+/// Selects delivery to the daemon before connecting, in place of drawing to a window.
+- (void)streamTo:(id<SVMGuestDisplaySink>)sink;
 /// A new view of part of the display. A library built before there were any doesn't answer.
 - (nullable id<SVMGuestDisplayRegion>)makeRegion;
 @end

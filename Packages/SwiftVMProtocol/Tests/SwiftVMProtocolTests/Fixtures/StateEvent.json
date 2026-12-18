@@ -1,0 +1,334 @@
+[
+  {
+    "event": "snapshot",
+    "payload": {
+      "machines": [],
+      "creations": [
+        {
+          "id": "86D0E22B-7EC9-432A-B26A-3BB270E486F8",
+          "name": "Web",
+          "os": {"family": "linux", "distribution": "debian", "productName": "Debian 13"},
+          "status": "Preparing disk…",
+          "fraction": 0.75
+        }
+      ],
+      "host": {
+        "settings": {"downloadsDirectory": "file:///Downloads/", "deletesMachinesPermanently": false, "prefersDXMT": false},
+        "machinesDirectory": "file:///Machines/",
+        "defaultMachinesDirectory": "file:///Library/Machines/",
+        "templatesDirectory": "file:///Templates/",
+        "defaultTemplatesDirectory": "file:///Library/Templates/",
+        "isTemplatesDirectoryMissing": false,
+        "defaultDownloadsDirectory": "file:///Caches/Downloads/",
+        "isUsingDefaultDownloadsDirectory": false,
+        "isSSHIncludeInstalled": true,
+        "subnet": "192.168.230.0/24",
+        "hostAddress": "192.168.230.1",
+        "usb": {
+          "availability": "available",
+          "devices": [{"id": 4302399248, "vendorID": 1921, "productID": 21889, "name": "Ultra", "manufacturer": "SanDisk"}],
+          "holders": {},
+          "rules": {}
+        },
+        "qemu": {"isAvailable": true, "canAccelerateGraphics": true, "canAccelerateWindowsGraphics": true, "canUseD3DMetal": true},
+        "windowsGraphics": {"d3dMetal": "file:///Library/D3DMetal.framework/", "d3dMetalVersion": "3.0", "hasRosetta": true, "directXBackend": "d3dMetal"},
+        "isBridgingEntitled": true,
+        "bridgedInterfaces": [{"identifier": "en0", "name": "Wi-Fi"}],
+        "isNestedVirtualizationSupported": true,
+        "isLinuxRosettaInstalled": true,
+        "cpuCount": 12,
+        "maximumGuestMemorySize": 30064771072,
+        "maximumDiskGigabytes": 8192,
+        "recommendations": [
+          {"family": "macOS", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"},
+          {"family": "linux", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 68719476736, "userName": "username"},
+          {"family": "windows", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"}
+        ],
+        "unavailableMachines": [
+          {
+            "url": "file:///Volumes/VM%20Disk/Build.swiftvm/",
+            "name": "Build",
+            "reason": {"kind": "diskNotConnected", "volumeName": "VM Disk"},
+            "sshAlias": "build",
+            "ipv4Addresses": ["192.168.230.11"]
+          }
+        ],
+        "templates": []
+      }
+    }
+  },
+  {
+    "event": "creation",
+    "payload": {
+      "id": "86D0E22B-7EC9-432A-B26A-3BB270E486F8",
+      "name": "Web",
+      "os": {"family": "linux", "distribution": "debian", "productName": "Debian 13"},
+      "status": "Preparing disk…",
+      "fraction": 1,
+      "machineID": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"
+    }
+  },
+  {"event": "creationRemoved", "payload": "86D0E22B-7EC9-432A-B26A-3BB270E486F8"},
+  {
+    "event": "machine",
+    "payload": {
+      "id": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D",
+      "bundlePath": "/Machines/Web.swiftvm",
+      "configuration": {
+        "schemaVersion": 1,
+        "id": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D",
+        "name": "Web",
+        "os": {"family": "linux", "distribution": "debian", "productName": "Debian 13"},
+        "engine": "virtualization",
+        "cpuCount": 2,
+        "memorySize": 4294967296,
+        "disks": [
+          {
+            "id": "464D0B4B-73DB-44F7-BB71-A6CEEB7B1FB2",
+            "fileName": "disk.img",
+            "capacity": 68719476736,
+            "bus": "virtio",
+            "format": "raw",
+            "readOnly": false
+          }
+        ],
+        "removableImages": [],
+        "display": {"widthInPixels": 1920, "heightInPixels": 1200, "pixelsPerInch": 144, "automaticallyResizes": true, "acceleratesGraphics": false},
+        "keyboard": {"capturesSystemKeys": true},
+        "networkInterfaces": [
+          {
+            "id": "55C77C14-192D-448F-9419-AFEE405B0FAD",
+            "networkID": "default",
+            "macAddress": "02:1a:2b:3c:4d:5e",
+            "ipv4Address": "192.168.230.10",
+            "portForwards": [
+              {"id": "9B67C35A-49F1-436D-8554-0644CCBBB21C", "transport": "tcp", "hostPort": 8080, "guestPort": 80, "allowsOtherDevices": false},
+              {"id": "C730F4DE-B1EC-4A04-B094-55E9DAB05E74", "transport": "tcp", "hostPort": 2222, "guestPort": 22, "allowsOtherDevices": false}
+            ],
+            "isConnected": true
+          }
+        ],
+        "sharedFolders": [],
+        "clipboard": {"isShared": true, "includesAcceleratedLinux": true},
+        "automation": {"isAllowed": true},
+        "audio": {"outputEnabled": true, "inputEnabled": false},
+        "boot": {"secureBoot": false, "rosetta": false, "nestedVirtualization": false, "tpm": true},
+        "usb": {"autoConnect": [{"vendorID": 1921, "productID": 21889, "name": "Ultra"}]},
+        "ssh": {"alias": "web", "user": "username", "port": 22},
+        "installation": {
+          "attachesSeedImage": true,
+          "isProvisioned": false,
+          "hasHostTimeZone": false,
+          "hasReportedSetupFailure": false,
+          "hasDisplayDriver": false,
+          "hasAcceleratedDisplayDriver": false,
+          "setupMedia": []
+        },
+        "createdAt": 800000000
+      },
+      "state": "running",
+      "activity": "savingTemplate",
+      "activityProgress": 0.25,
+      "snapshots": [
+        {
+          "id": "CC773718-70C5-4199-84A3-7433D8D5303F",
+          "name": "Clean",
+          "createdAt": 800000060,
+          "includesMemory": false,
+          "configuration": {
+            "schemaVersion": 1,
+            "id": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D",
+            "name": "Web",
+            "os": {"family": "linux", "distribution": "debian", "productName": "Debian 13"},
+            "engine": "virtualization",
+            "cpuCount": 2,
+            "memorySize": 4294967296,
+            "disks": [
+              {
+                "id": "464D0B4B-73DB-44F7-BB71-A6CEEB7B1FB2",
+                "fileName": "disk.img",
+                "capacity": 68719476736,
+                "bus": "virtio",
+                "format": "raw",
+                "readOnly": false
+              }
+            ],
+            "removableImages": [],
+            "display": {"widthInPixels": 1920, "heightInPixels": 1200, "pixelsPerInch": 144, "automaticallyResizes": true, "acceleratesGraphics": false},
+            "keyboard": {"capturesSystemKeys": true},
+            "networkInterfaces": [
+              {
+                "id": "55C77C14-192D-448F-9419-AFEE405B0FAD",
+                "networkID": "default",
+                "macAddress": "02:1a:2b:3c:4d:5e",
+                "ipv4Address": "192.168.230.10",
+                "portForwards": [
+                  {"id": "9B67C35A-49F1-436D-8554-0644CCBBB21C", "transport": "tcp", "hostPort": 8080, "guestPort": 80, "allowsOtherDevices": false},
+                  {"id": "C730F4DE-B1EC-4A04-B094-55E9DAB05E74", "transport": "tcp", "hostPort": 2222, "guestPort": 22, "allowsOtherDevices": false}
+                ],
+                "isConnected": true
+              }
+            ],
+            "sharedFolders": [],
+            "clipboard": {"isShared": true, "includesAcceleratedLinux": true},
+            "automation": {"isAllowed": true},
+            "audio": {"outputEnabled": true, "inputEnabled": false},
+            "boot": {"secureBoot": false, "rosetta": false, "nestedVirtualization": false, "tpm": true},
+            "usb": {"autoConnect": [{"vendorID": 1921, "productID": 21889, "name": "Ultra"}]},
+            "ssh": {"alias": "web", "user": "username", "port": 22},
+            "installation": {
+              "attachesSeedImage": true,
+              "isProvisioned": false,
+              "hasHostTimeZone": false,
+              "hasReportedSetupFailure": false,
+              "hasDisplayDriver": false,
+              "hasAcceleratedDisplayDriver": false,
+              "setupMedia": []
+            },
+            "createdAt": 800000000
+          }
+        }
+      ],
+      "usage": {"cpuPercent": 37.5, "memoryBytes": 2147483648},
+      "allocatedDiskSize": 5368709120,
+      "diskGrowthNote": "This system grows into the new space by itself the next time it starts.",
+      "setupTitle": "Setting up Web",
+      "setupActivity": "Installing nginx",
+      "address": "192.168.230.10",
+      "sshCommand": "ssh web",
+      "message": {"id": "DDB09903-B776-447C-A5F1-424C94592D92", "title": "Couldn't attach the image", "message": "The file is missing."},
+      "lastError": {"id": "DDB09903-B776-447C-A5F1-424C94592D92", "title": "Couldn't attach the image", "message": "The file is missing."},
+      "canSuspend": true,
+      "isRestartPending": false,
+      "hasDisplay": true,
+      "displaySize": {"width": 1920, "height": 1200, "scale": 2},
+      "hasStartingDisplaySize": true,
+      "startsAtDisplaySize": false,
+      "isDisplaySharp": true,
+      "offersGuestTools": false,
+      "isInstallingGuestTools": false,
+      "guestToolsActionTitle": "Reinstall Guest Tools",
+      "guestToolsVersion": "1.8",
+      "isLocked": false,
+      "offersLock": true,
+      "hasAgentMountedSharedFolders": false,
+      "canShowGuestWindows": false,
+      "usbDevices": [{"id": 4302399248, "vendorID": 1921, "productID": 21889, "name": "Ultra", "manufacturer": "SanDisk"}],
+      "portForwardStatuses": {
+        "9B67C35A-49F1-436D-8554-0644CCBBB21C": {"status": "listening"},
+        "C730F4DE-B1EC-4A04-B094-55E9DAB05E74": {"status": "failed", "reason": "Address already in use"}
+      }
+    }
+  },
+  {
+    "event": "host",
+    "payload": {
+      "settings": {"downloadsDirectory": "file:///Downloads/", "deletesMachinesPermanently": false, "prefersDXMT": false},
+      "machinesDirectory": "file:///Machines/",
+      "defaultMachinesDirectory": "file:///Library/Machines/",
+      "templatesDirectory": "file:///Templates/",
+      "defaultTemplatesDirectory": "file:///Library/Templates/",
+      "isTemplatesDirectoryMissing": false,
+      "defaultDownloadsDirectory": "file:///Caches/Downloads/",
+      "isUsingDefaultDownloadsDirectory": false,
+      "isSSHIncludeInstalled": true,
+      "subnet": "192.168.230.0/24",
+      "hostAddress": "192.168.230.1",
+      "usb": {
+        "availability": "available",
+        "devices": [{"id": 4302399248, "vendorID": 1921, "productID": 21889, "name": "Ultra", "manufacturer": "SanDisk"}],
+        "holders": {"4302399248": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"},
+        "rules": {"A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D": [{"vendorID": 1921, "productID": 21889, "name": "Ultra"}]}
+      },
+      "qemu": {"isAvailable": true, "canAccelerateGraphics": true, "canAccelerateWindowsGraphics": true, "canUseD3DMetal": true},
+      "windowsGraphics": {"d3dMetal": "file:///Library/D3DMetal.framework/", "d3dMetalVersion": "3.0", "hasRosetta": true, "directXBackend": "d3dMetal"},
+      "isBridgingEntitled": true,
+      "bridgedInterfaces": [{"identifier": "en0", "name": "Wi-Fi"}],
+      "isNestedVirtualizationSupported": true,
+      "isLinuxRosettaInstalled": true,
+      "cpuCount": 12,
+      "maximumGuestMemorySize": 30064771072,
+      "maximumDiskGigabytes": 8192,
+      "recommendations": [
+        {"family": "macOS", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"},
+        {"family": "linux", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 68719476736, "userName": "username"},
+        {"family": "windows", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"}
+      ],
+      "unavailableMachines": [
+        {
+          "url": "file:///Volumes/VM%20Disk/Build.swiftvm/",
+          "name": "Build",
+          "reason": {"kind": "diskNotConnected", "volumeName": "VM Disk"},
+          "sshAlias": "build",
+          "ipv4Addresses": ["192.168.230.11"]
+        }
+      ],
+      "templates": [
+        {
+          "template": {
+            "id": "A7662FA9-B637-4FF3-8BD7-E75F40974A8F",
+            "name": "Base",
+            "createdAt": 800000120,
+            "configuration": {
+              "schemaVersion": 1,
+              "id": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D",
+              "name": "Web",
+              "os": {"family": "linux", "distribution": "debian", "productName": "Debian 13"},
+              "engine": "virtualization",
+              "cpuCount": 2,
+              "memorySize": 4294967296,
+              "disks": [
+                {
+                  "id": "464D0B4B-73DB-44F7-BB71-A6CEEB7B1FB2",
+                  "fileName": "disk.img",
+                  "capacity": 68719476736,
+                  "bus": "virtio",
+                  "format": "raw",
+                  "readOnly": false
+                }
+              ],
+              "removableImages": [],
+              "display": {"widthInPixels": 1920, "heightInPixels": 1200, "pixelsPerInch": 144, "automaticallyResizes": true, "acceleratesGraphics": false},
+              "keyboard": {"capturesSystemKeys": true},
+              "networkInterfaces": [
+                {
+                  "id": "55C77C14-192D-448F-9419-AFEE405B0FAD",
+                  "networkID": "default",
+                  "macAddress": "02:1a:2b:3c:4d:5e",
+                  "ipv4Address": "192.168.230.10",
+                  "portForwards": [
+                    {"id": "9B67C35A-49F1-436D-8554-0644CCBBB21C", "transport": "tcp", "hostPort": 8080, "guestPort": 80, "allowsOtherDevices": false},
+                    {"id": "C730F4DE-B1EC-4A04-B094-55E9DAB05E74", "transport": "tcp", "hostPort": 2222, "guestPort": 22, "allowsOtherDevices": false}
+                  ],
+                  "isConnected": true
+                }
+              ],
+              "sharedFolders": [],
+              "clipboard": {"isShared": true, "includesAcceleratedLinux": true},
+              "automation": {"isAllowed": true},
+              "audio": {"outputEnabled": true, "inputEnabled": false},
+              "boot": {"secureBoot": false, "rosetta": false, "nestedVirtualization": false, "tpm": true},
+              "usb": {"autoConnect": [{"vendorID": 1921, "productID": 21889, "name": "Ultra"}]},
+              "ssh": {"alias": "web", "user": "username", "port": 22},
+              "installation": {
+                "attachesSeedImage": true,
+                "isProvisioned": false,
+                "hasHostTimeZone": false,
+                "hasReportedSetupFailure": false,
+                "hasDisplayDriver": false,
+                "hasAcceleratedDisplayDriver": false,
+                "setupMedia": []
+              },
+              "createdAt": 800000000
+            }
+          },
+          "url": "file:///Templates/Base.swiftvmtemplate/",
+          "diskGrowthNote": "This system grows into the new space by itself the next time it starts."
+        }
+      ]
+    }
+  },
+  {"event": "openWindow", "payload": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"},
+  {"event": "appQuit", "payload": 12000000000},
+  {"event": "machineRemoved", "payload": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"}
+]

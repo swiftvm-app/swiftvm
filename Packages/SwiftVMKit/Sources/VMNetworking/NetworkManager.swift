@@ -1,5 +1,6 @@
 import Foundation
-import VMCore
+import Observation
+import SwiftVMProtocol
 import vmnet
 
 /// A live vmnet network. The underlying network exists for as long as this object does.
@@ -73,6 +74,7 @@ public enum NetworkError: Error, LocalizedError {
 /// set while a network is being created, and they stop being honored once every interface has left the
 /// network, even if the network object is kept.
 @MainActor
+@Observable
 public final class NetworkManager {
     /// The subnet of the default network; persisted so guest addresses stay stable across launches.
     public private(set) var defaultSubnet: IPv4Subnet
@@ -184,7 +186,7 @@ public final class NetworkManager {
         throw firstError ?? NetworkError.noSubnetAvailable
     }
 
-    private func move(to subnet: IPv4Subnet) {
+    func move(to subnet: IPv4Subnet) {
         let previous = defaultSubnet
         defaultSubnet = subnet
         onDefaultSubnetChange?(previous, subnet)

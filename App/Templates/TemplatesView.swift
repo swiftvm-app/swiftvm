@@ -1,20 +1,22 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// Lists the templates, makes machines from them, and renames and deletes them. A window of its own,
 /// opened from the menu bar panel and the app's menus, and whenever a machine is saved as a template.
 struct TemplatesView: View {
     @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.dismiss) private var dismiss
     @State private var templateForNewMachine: VMTemplate?
     @State private var templatePendingDeletion: VMTemplate?
     @State private var templateBeingRenamed: VMTemplate?
     @State private var editedName = ""
 
-    private var templates: [VMTemplate] { model.templates.templates }
+    private var problem: VMErrorInfo? { client.templateError ?? client.host?.templateProblem }
+    private var templates: [VMTemplate] { client.host?.templates.map(\.template) ?? [] }
     /// The machines that are being saved as templates right now. Each is listed until it is one.
-    private var machinesBeingSaved: [VirtualMachine] {
-        model.library.machines.filter { $0.activity == .savingTemplate }
+    private var machinesBeingSaved: [MachineSnapshot] {
+        client.machines.filter { $0.activity == .savingTemplate }
     }
 
     var body: some View {
@@ -37,13 +39,13 @@ struct TemplatesView: View {
 
             HStack(spacing: 10) {
                 Menu("Save as Template") {
-                    ForEach(model.library.machines) { machine in
+                    ForEach(client.machines) { machine in
                         Button(machine.name) { model.saveTemplateReportingErrors(of: machine) }
                             .disabled(machine.state != .stopped || machine.activity != nil)
                     }
                 }
                 .fixedSize()
-                .disabled(model.library.machines.isEmpty)
+                .disabled(client.machines.isEmpty)
                 .help("Save a virtual machine that is shut down as a template")
                 Spacer(minLength: 12)
                 Button("Done") { dismiss() }
@@ -53,10 +55,10 @@ struct TemplatesView: View {
         }
         .frame(width: 540, height: 460)
         .sheet(item: $templateForNewMachine) { template in
-            TemplateMachineForm(template: template) { [model] machine, startsImmediately in
+            TemplateMachineForm(template: template) { [model] id, startsImmediately in
                 if startsImmediately {
                     // As for a machine made in the New Virtual Machine window.
-                    model.startShowingWindow(machine, activatingApp: false)
+                    model.windows.showMachine(id, activatingApp: false)
                 }
             }
             .frame(width: 520)
@@ -80,26 +82,28 @@ struct TemplatesView: View {
             Button("Cancel", role: .cancel) {}
         }
         .alert(
-            model.templateProblem?.title ?? "",
-            isPresented: Binding(get: { model.templateProblem != nil }, set: { if !$0 { model.templateProblem = nil } }),
-            presenting: model.templateProblem
+            problem?.title ?? "",
+            isPresented: Binding(get: { problem != nil }, set: { [problem] shown in
+                if !shown, let problem { client.dismiss(problem) }
+            }),
+            presenting: problem
         ) { _ in
-            Button("OK") { model.templateProblem = nil }
+            Button("OK") {}
         } message: { problem in
             Text(problem.message)
         }
         // One may have been put in the folder by hand, or saved from the command line.
         .onAppear {
             model.isShowingTemplates = true
-            model.templates.load()
+            request(.init(command: .templates), failure: "Couldn't load templates")
         }
         .onDisappear {
             model.isShowingTemplates = false
             // What it had to say went with the window.
-            model.templateProblem = nil
+            if let problem { client.dismiss(problem) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.templates.load()
+            request(.init(command: .templates), failure: "Couldn't load templates")
         }
     }
 
@@ -109,8 +113,8 @@ struct TemplatesView: View {
             ContentUnavailableView {
                 Label("No Templates", systemImage: "square.on.square.dashed")
             } description: {
-                Text(model.templates.isDirectoryMissing
-                    ? "The folder for templates, \(model.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
+                Text(client.host?.isTemplatesDirectoryMissing == true
+                    ? "The folder for templates, \(client.host?.templatesDirectory.abbreviatedPath ?? ""), isn't there. If it is on an external disk, connect the disk."
                     : "Set a virtual machine up the way new ones should start out, shut it down, and choose Save as Template in its menu.")
             }
             .frame(maxHeight: .infinity)
@@ -164,7 +168,7 @@ struct TemplatesView: View {
 
     /// A machine whose template isn't there yet. To another disk its disks are copied, which takes a
     /// while and says how far it has come.
-    private func savingRow(for machine: VirtualMachine) -> some View {
+    private func savingRow(for machine: MachineSnapshot) -> some View {
         HStack(spacing: 12) {
             OSGlyph(os: machine.configuration.os, size: 28, isLit: false)
             VStack(alignment: .leading, spacing: 4) {
@@ -177,7 +181,7 @@ struct TemplatesView: View {
                     .accessibilityLabel("Saving \(machine.name) as a template")
             }
             Spacer(minLength: 8)
-            Button("Cancel") { model.cancelTemplateSave(of: machine) }
+            Button("Cancel") { request(.init(command: .cancelTemplateSave, machine: machine.id.uuidString), failure: "Couldn't cancel saving “\(machine.name)”") }
                 .accessibilityLabel("Cancel saving \(machine.name) as a template")
         }
         .padding(.vertical, 4)
@@ -197,18 +201,25 @@ struct TemplatesView: View {
     // MARK: Actions
 
     private func rename(_ template: VMTemplate) {
-        do {
-            try model.templates.rename(template, to: editedName)
-        } catch {
-            model.templateProblem = VMErrorInfo(title: "Couldn't rename “\(template.name)”", message: error.localizedDescription)
-        }
+        request(.init(command: .renameTemplate, name: editedName, template: template.id.uuidString), failure: "Couldn't rename “\(template.name)”")
     }
 
     private func delete(_ template: VMTemplate) {
-        do {
-            try model.templates.remove(template, movingToTrash: true)
-        } catch {
-            model.templateProblem = VMErrorInfo(title: "Couldn't delete “\(template.name)”", message: error.localizedDescription)
+        request(.init(command: .deleteTemplate, template: template.id.uuidString), failure: "Couldn't delete “\(template.name)”")
+    }
+
+    private func request(_ request: ControlRequest, failure title: String) {
+        Task {
+            do {
+                _ = try await client.connection.send(request)
+            } catch {
+                let info = VMErrorInfo(title: title, message: error.localizedDescription)
+                if model.isShowingTemplates {
+                    client.templateError = info
+                } else {
+                    client.generalError = info
+                }
+            }
         }
     }
 }

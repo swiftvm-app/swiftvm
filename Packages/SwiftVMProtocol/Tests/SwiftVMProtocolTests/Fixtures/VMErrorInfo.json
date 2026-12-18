@@ -1,0 +1,13 @@
+[
+  {
+    "id": "7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11",
+    "title": "Guest tools",
+    "message": "Run this command in the guest.",
+    "copyableText": "sudo systemctl start swiftvm-agent"
+  },
+  {
+    "id": "0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC",
+    "title": "Disk missing",
+    "message": "Connect the disk and try again."
+  }
+]

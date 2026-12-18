@@ -1,0 +1,16 @@
+[
+  {"ok":true,"machines":[],"distributions":[{"id":"ubuntu-26.04","distribution":"ubuntu","name":"Ubuntu","summary":"LTS","hasCloudImage":true,"installers":[{"name":"Server","url":"https://example.org/ubuntu.iso"}]}]},
+  {"ok":true,"machines":[],"scriptsDirectory":"/Scripts","setupScripts":[{"id":"test","name":"Test","systems":[],"isBuiltIn":false,"isDesktop":false,"requiresPassword":false,"restartsWhenDone":true,"recommendsGraphicsAcceleration":false}],
+    "scriptCatalog":{"skipped":[{"fileName":"bad.sh","reason":"Empty file."}],"newScriptTemplate":"#!/bin/sh\n","maximumPerMachine":8}},
+  {"ok":true,"machines":[],"setupScripts":[{"id":"test","name":"Test","systems":[],"isBuiltIn":false,"isDesktop":false,"requiresPassword":false,"restartsWhenDone":true,"recommendsGraphicsAcceleration":false}],"scriptSource":"# restart: yes\ntrue\n"},
+  {"ok":true,"machines":[],"setupScripts":[{"id":"test","name":"Test","systems":[],"isBuiltIn":false,"isDesktop":false,"requiresPassword":false,"restartsWhenDone":true,"recommendsGraphicsAcceleration":false}]},
+  {"ok":true,"machines":[],"scriptsDirectory":"/Scripts"},
+  {"ok":true,"machines":[],"usesPreparedImage":true},
+  {"ok":true,"machines":[],"restoreImage":{"os":{"family":"macOS","productName":"macOS 27.0","build":"26A434"},"majorVersion":27,"supportsProvisioning":true,"minimumProvisioningVersion":27,"minimumCPUCount":2,"minimumMemorySize":4294967296,"isCached":false,"downloadSize":17179869184}},
+  {"ok":true,"machines":[],"looksLikeWindows":true},
+  {"ok":true,"machines":[],"windowsLanguage":"en-US"},
+  {"ok":true,"machines":[],"nameAvailable":false},
+  {"ok":true,"machines":[{"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Linux","state":"stopped","system":"Linux","family":"linux","sshAlias":"linux","cpuCount":2,"memorySize":2147483648,"diskAllocated":4096,"diskCapacity":8589934592}]},
+  {"ok":true,"machines":[]},
+  {"ok":false,"machines":[],"error":"Enter a password."}
+]

@@ -1,5 +1,4 @@
 import Foundation
-import VMCore
 import vmnet
 
 /// A machine's place on a vmnet network, for an engine that doesn't attach to vmnet by itself: QEMU.

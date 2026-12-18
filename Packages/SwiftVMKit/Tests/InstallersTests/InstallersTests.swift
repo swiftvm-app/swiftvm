@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SwiftVMProtocol
 import Testing
 import DiskTools
 import VMCore

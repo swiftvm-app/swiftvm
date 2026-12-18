@@ -1,13 +1,12 @@
-import AppKit
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
 @MainActor
 final class FakeBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     var canRequestStop = true
     var canSaveState = true
     var pauseCount = 0
@@ -51,7 +50,6 @@ final class FakeBackend: VMBackend {
     /// Drives plugged into the running guest, in order.
     var drives: [RemovableImage] = []
     var driveError: (any Error)?
-    var capturesSystemKeys: Bool?
     var liveDisplayResizing = false
     var displayRequests: [DisplayPixels] = []
 
@@ -69,10 +67,6 @@ final class FakeBackend: VMBackend {
     func detachRemovableImage(_ id: UUID) async throws {
         if let driveError { throw driveError }
         drives.removeAll { $0.id == id }
-    }
-
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {
-        self.capturesSystemKeys = capturesSystemKeys
     }
 
     func connectToGuest(port: UInt32) async throws -> FileHandle {
@@ -667,13 +661,6 @@ final class FakeProvider: VMBackendProvider {
         await machine.shutDown()
         await wait(for: machine, toBe: .running)
         #expect(provider.backend.stopRequests == 1)
-    }
-
-    @Test func macOSGuestsAskBeforeShuttingDown() {
-        let mac = VMConfiguration(name: "Mac", os: GuestOS(family: .macOS), cpuCount: 4, memorySize: 8 << 30, disks: [])
-        let linux = VMConfiguration(name: "Linux", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 4 << 30, disks: [])
-        #expect(mac.asksBeforeShuttingDown)
-        #expect(!linux.asksBeforeShuttingDown)
     }
 }
 

@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import VMControl
 
 enum Stop {
@@ -76,9 +77,15 @@ enum Stop {
         var errorDescription: String? { "The app didn't answer in time. Shutdown delivery and machine state are unknown." }
     }
 
-    static func sendOnce(_ request: ControlRequest, client: ControlClient = ControlClient()) throws -> ControlResponse {
+    static func sendOnce(_ request: ControlRequest, client: ControlClient? = nil) throws -> ControlResponse {
         let deadline = DispatchTime.now() + (request.timeout ?? ControlRequest.defaultShutdownTimeout)
-        let connection = try ControlSocket.connect(to: client.socketURL)
+        let client = client ?? .commandLine(until: deadline)
+        let connection: Int32
+        do {
+            connection = try client.connect()
+        } catch where DispatchTime.now() >= deadline {
+            throw NoReply()
+        }
         _ = fcntl(connection, F_SETNOSIGPIPE, 1)
         // Allow the app to report the final state at the deadline, but don't wait indefinitely for
         // a silent peer. Only the timer closes the descriptor, so it can't interrupt a later socket.

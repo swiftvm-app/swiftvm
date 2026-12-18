@@ -1,7 +1,7 @@
 import Compression
 import Foundation
+import SwiftVMProtocol
 import Testing
-import VMCore
 @testable import DiskTools
 
 /// Builds a small QCOW2 v3 image with one cluster of each kind the converter handles.

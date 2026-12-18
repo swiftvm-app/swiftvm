@@ -2,7 +2,7 @@ import AccessoryAccess
 import Foundation
 import IOKit
 import Security
-import VMCore
+import SwiftVMProtocol
 
 /// The USB devices that this Mac has given the app, as Apple's AccessoryAccess framework reports them.
 ///

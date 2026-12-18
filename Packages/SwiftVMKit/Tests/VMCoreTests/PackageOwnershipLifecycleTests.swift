@@ -1,12 +1,11 @@
-import AppKit
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
 @MainActor
 private final class OwnedBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     let canRequestStop = true
     var ownership: PackageOwnership?
     func start(options: VMStartOptions) async throws {}
@@ -19,7 +18,6 @@ private final class OwnedBackend: VMBackend {
     func setNetworkInterface(_ id: UUID, connected: Bool) throws {}
     func attachRemovableImage(_ image: RemovableImage) async throws {}
     func detachRemovableImage(_ id: UUID) async throws {}
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {}
     func invalidate() {}
     func connectToGuest(port: UInt32) async throws -> FileHandle { throw POSIXError(.ECONNRESET) }
 }

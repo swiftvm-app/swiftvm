@@ -1,6 +1,5 @@
 import Foundation
-import VMControl
-import VMCore
+import SwiftVMProtocol
 
 /// Text formatting shared by the menu bar panel and the machine windows.
 enum Formatting {
@@ -32,7 +31,7 @@ enum Formatting {
     }
 
     /// `4 CPU · 8 GB RAM · 7.47 GB of 1 TB · macOS 27.0.1 (26A434)`
-    static func summary(of machine: VirtualMachine) -> String {
+    static func summary(of machine: MachineSnapshot) -> String {
         let configuration = machine.configuration
         var parts = [hardware(of: configuration)]
         if configuration.totalDiskCapacity > 0 {

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import QEMUEngine
 import VMCore

@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 import VMControl
 import VMCore

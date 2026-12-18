@@ -1,5 +1,5 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// A machine's own window: the guest display with a toolbar of live controls.
 struct MachineWindow: View {
@@ -13,24 +13,28 @@ struct MachineWindow: View {
 }
 
 struct MachineView: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     @Environment(AppModel.self) private var model
     @State private var isShowingSettings = false
     @State private var isShowingSnapshots = false
     /// Counts the times the window is to take the size that shows the guest's display pixel for pixel.
     @State private var sharpFits = 0
-    /// The last of those the window took. Kept here, as the display's view is made anew whenever the
-    /// machine pauses or resumes, and a window the user has resized since stays as it is.
+    /// A window resized by hand keeps its size when the display reattaches.
     @State private var appliedSharpFit = AppliedFit()
+
+    private var message: VMErrorInfo? { model.client.machineErrors[machine.id] ?? machine.message }
 
     var body: some View {
         ZStack {
             Color.black
+            if machine.hasDisplay, !model.isSeamless(machine),
+               machine.state == .running || machine.state == .paused || machine.state == .stopping {
+                display
+            }
             if let activity = machine.activity {
                 // A snapshot of a running guest suspends and resumes it; show one steady message instead
                 // of every step in between.
-                display
                 progressOverlay(activity.label + "…")
             } else {
                 content
@@ -45,7 +49,7 @@ struct MachineView: View {
             )
         }
         .windowToolbarFullScreenVisibility(.onHover)
-        .focusedSceneValue(\.machine, machine)
+        .focusedSceneValue(\.machineID, machine.id)
         .focusedSceneValue(\.machineActions, MachineActions(
             showSettings: { isShowingSettings = true },
             showSnapshots: { isShowingSnapshots = true }
@@ -57,11 +61,13 @@ struct MachineView: View {
             SnapshotsView(machine: machine)
         }
         .alert(
-            machine.message?.title ?? "",
-            isPresented: Binding(get: { machine.message != nil }, set: { if !$0 { machine.dismissMessage() } }),
-            presenting: machine.message
+            message?.title ?? "",
+            isPresented: Binding(get: { message != nil }, set: { [message] shown in
+                if !shown, let message { model.client.dismiss(message, for: machine.id) }
+            }),
+            presenting: message
         ) { error in
-            MessageButtons(message: error) { machine.dismissMessage() }
+            MessageButtons(message: error)
         } message: { error in
             Text(error.message)
         }
@@ -84,18 +90,17 @@ struct MachineView: View {
                 title: machine.name,
                 detail: Formatting.summary(of: machine),
                 actionTitle: "Start",
-                action: { Task { await machine.start() } }
+                action: { model.client.perform(.start, on: machine) }
             )
         case .suspended:
             placeholder(
                 title: "\(machine.name) is suspended",
                 detail: "Its state is saved on disk and uses no memory.",
                 actionTitle: "Resume",
-                action: { Task { await machine.start() } }
+                action: { model.client.perform(.start, on: machine) }
             )
-        case .starting, .restoring:
-            display
-                .overlay { progressOverlay(machine.state == .restoring ? "Resuming…" : "Starting…") }
+        case .starting, .restoring, .suspending:
+            progressOverlay(machine.state.label + "…")
         case .running where model.isSeamless(machine):
             // Its windows are on the Mac one by one. The whole screen here would ask for a size of
             // its own, and take the guest's windows away from where they are.
@@ -104,48 +109,38 @@ struct MachineView: View {
                 detail: "Its windows are on your desktop. Click SwiftVM in the Dock for the Start menu.",
                 actionTitle: "Exit Seamless Mode",
                 actionImage: "macwindow",
-                action: { model.exitSeamlessMode(machine, reopeningWindow: false) }
+                action: { model.exitSeamlessMode(machine.id, reopeningWindow: false) }
             )
         case .running, .stopping:
-            display
-                .overlay(alignment: .bottom) {
-                    if let title = machine.setupTitle {
-                        setupBanner(title: title, activity: machine.setupActivity)
-                    }
-                }
-        case .suspending:
-            display
-                .overlay { progressOverlay("Suspending…") }
+            if let title = machine.setupTitle {
+                setupBanner(title: title, activity: machine.setupActivity)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }
         case .paused:
-            display
-                .overlay {
-                    ZStack {
-                        Color.black.opacity(0.45)
-                        VStack(spacing: 14) {
-                            Text("Paused")
-                                .font(.title2.weight(.semibold))
-                            Button("Resume") { Task { await machine.resume() } }
-                                .buttonStyle(.glassProminent)
-                                .controlSize(.large)
-                        }
-                        .foregroundStyle(.white)
-                    }
-                }
+            Color.black.opacity(0.45)
+            VStack(spacing: 14) {
+                Text("Paused")
+                    .font(.title2.weight(.semibold))
+                Button("Resume") { model.client.perform(.resume, on: machine) }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+            }
+            .foregroundStyle(.white)
         }
     }
 
-    @ViewBuilder
     private var display: some View {
-        if let displayView = machine.displayView {
-            MachineDisplayView(
-                displayView: displayView,
-                // Not the firmware's sizes the display shows on its way to its own.
-                sharpFit: machine.startsAtDisplaySize && machine.hasStartingDisplaySize
-                    ? machine.displaySize.map { DisplayFit(size: $0, request: sharpFits) } : nil,
-                appliedFit: appliedSharpFit
-            )
-            .accessibilityLabel("Display of \(machine.name)")
+        MachineDisplayContainer(
+            machine: machine,
+            // Not the firmware's sizes the display shows on its way to its own.
+            sharpFit: machine.startsAtDisplaySize && machine.hasStartingDisplaySize
+                ? machine.displaySize.map { DisplayFit(size: $0, request: sharpFits) } : nil,
+            appliedFit: appliedSharpFit
+        ) { [client = model.client, id = machine.id, name = machine.name] problem in
+            guard let problem else { return }
+            client.report(.init(title: "Couldn't show the display of “\(name)”", message: problem), for: id)
         }
+        .accessibilityLabel("Display of \(machine.name)")
     }
 
     private func progressOverlay(_ title: String) -> some View {
@@ -227,30 +222,26 @@ final class AppliedFit {
     var request: Int?
 }
 
-/// Hosts the engine's display view (an AppKit view that the engine creates once and keeps).
-struct MachineDisplayView: NSViewRepresentable {
-    let displayView: NSView
-    var sharpFit: DisplayFit?
-    var appliedFit = AppliedFit()
+/// SwiftUI updates the same attachment as state changes arrive from the daemon.
+struct MachineDisplayContainer: NSViewRepresentable {
+    let machine: MachineSnapshot
+    let sharpFit: DisplayFit?
+    let appliedFit: AppliedFit
+    let onEnd: (String?) -> Void
 
     func makeNSView(context: Context) -> DisplayContainerView {
-        let container = DisplayContainerView()
-        container.appliedFit = appliedFit
-        container.embed(displayView)
-        container.fit(sharpFit)
-        return container
+        DisplayContainerView(display: MachineDisplayView(machine: machine, onEnd: onEnd), appliedFit: appliedFit)
     }
 
     func updateNSView(_ container: DisplayContainerView, context: Context) {
-        container.embed(displayView)
+        container.display.configure(machine.configuration)
         container.fit(sharpFit)
     }
 }
 
 final class DisplayContainerView: NSView {
-    private weak var embedded: NSView?
-    /// The last fit the window was given, and one still to give it once the view is in a window.
-    var appliedFit = AppliedFit()
+    let display: MachineDisplayView
+    private let appliedFit: AppliedFit
     private var pendingFit: DisplayFit?
 
     /// Gives the window the size that shows the display at `fit` pixel for pixel, once per request.
@@ -283,27 +274,22 @@ final class DisplayContainerView: NSView {
         window.setFrame(frame, display: true, animate: true)
     }
 
-    func embed(_ view: NSView) {
-        guard embedded !== view || view.superview !== self else { return }
-        subviews.forEach { $0.removeFromSuperview() }
-        view.frame = bounds
-        view.autoresizingMask = [.width, .height]
-        addSubview(view)
-        embedded = view
-        focusGuest()
+    init(display: MachineDisplayView, appliedFit: AppliedFit) {
+        self.display = display
+        self.appliedFit = appliedFit
+        super.init(frame: .zero)
+        display.autoresizingMask = [.width, .height]
+        addSubview(display)
     }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        focusGuest()
+        window?.makeFirstResponder(display)
         // Laid out first, so that what the window has besides the display is known.
         DispatchQueue.main.async { [weak self] in self?.applyPendingFit() }
-    }
-
-    /// Keyboard input should go to the guest as soon as its display is on screen.
-    private func focusGuest() {
-        guard let embedded, let window else { return }
-        window.makeFirstResponder(embedded)
     }
 }
 
@@ -315,6 +301,6 @@ struct MachineActions {
 
 extension FocusedValues {
     /// The machine shown in the focused window, for menu commands.
-    @Entry var machine: VirtualMachine?
+    @Entry var machineID: UUID?
     @Entry var machineActions: MachineActions?
 }

@@ -1,6 +1,6 @@
 import Foundation
 import Network
-import VMCore
+import SwiftVMProtocol
 
 /// Relays a port on this Mac to a port in a guest.
 ///

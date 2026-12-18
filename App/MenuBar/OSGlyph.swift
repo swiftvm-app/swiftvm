@@ -1,5 +1,5 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// The tile that stands for a guest operating system wherever a machine is shown: a rounded square in
 /// the system's colour with its symbol in white, made the way the icons in System Settings are.

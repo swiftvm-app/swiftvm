@@ -1,25 +1,6 @@
 import Foundation
 import Observation
-
-/// A machine that is in the library but can't be used right now.
-public struct UnavailableMachine: Identifiable, Sendable, Hashable {
-    public enum Reason: Sendable, Hashable {
-        /// The disk it is kept on isn't connected. With the disk's name, where that is known.
-        case diskNotConnected(volumeName: String?)
-        /// Its bundle is there but can't be opened, for the reason given.
-        case unreadable(String)
-    }
-
-    /// Where its bundle was when it was last seen.
-    public var url: URL
-    public var name: String
-    public var reason: Reason
-    /// What it holds that no other machine may take while it is away.
-    public var sshAlias: String?
-    public var ipv4Addresses: [String]
-
-    public var id: URL { url }
-}
+import SwiftVMProtocol
 
 /// The set of virtual machines the app knows about.
 @MainActor
@@ -54,8 +35,6 @@ public final class VMLibrary {
     @ObservationIgnored public var onGuestClipboard: (@MainActor (VirtualMachine, String) -> Void)?
     /// Called when a machine's guest asks for what is on this Mac's clipboard.
     @ObservationIgnored public var onGuestClipboardRequest: (@MainActor (VirtualMachine) -> Void)?
-    /// Called when the windows a machine's guest reports have changed.
-    @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
     /// Where a machine whose guest can't have its shared folders through a device gets them instead.
     /// See ``VirtualMachine/sharedFoldersPlace``.
     @ObservationIgnored public var sharedFoldersPlace: (@MainActor (VirtualMachine) -> SharedFoldersPlace?)?
@@ -360,12 +339,6 @@ public final class VMLibrary {
         return machine
     }
 
-    /// The machines that ``remove(_:movingToTrash:)`` takes right now: shut down, and with nothing being
-    /// done with their files.
-    public var removableMachines: [VirtualMachine] {
-        machines.filter { !$0.state.isActive && $0.activity == nil }
-    }
-
     /// Deletes a machine: takes it out of the library along with its bundle.
     ///
     /// - Parameter movingToTrash: Move its bundle to the Trash rather than remove it for good.
@@ -548,7 +521,6 @@ public final class VMLibrary {
         machine.onGuestAgentChange = { [weak self] machine in self?.onGuestAgentChange?(machine) }
         machine.onGuestClipboard = { [weak self] machine, text in self?.onGuestClipboard?(machine, text) }
         machine.onGuestClipboardRequest = { [weak self] machine in self?.onGuestClipboardRequest?(machine) }
-        machine.onGuestWindowsChange = { [weak self] machine in self?.onGuestWindowsChange?(machine) }
         machine.sharedFoldersPlace = { [weak self] machine in self?.sharedFoldersPlace?(machine) }
         machine.isStartAllowed = { [weak self] in self?.allowsStarting ?? true }
     }

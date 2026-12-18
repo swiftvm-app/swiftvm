@@ -1,5 +1,7 @@
 import Foundation
+import SwiftVMProtocol
 import VMControl
+import VMDaemon
 
 // swiftvm: control the running SwiftVM app from the command line.
 
@@ -7,6 +9,7 @@ let usage = """
 Usage: swiftvm <command> [arguments]
 
   list                              List virtual machines, and those still being created
+  watch [--json]                    Show current state and changes until Ctrl-C, optionally as JSON lines
   info <machine>                    Show one machine in detail
   stats [<machine>]                 Show how much of this Mac's processor and memory the running
                                     machines take, or one machine. 100% CPU is one of this Mac's cores
@@ -152,8 +155,9 @@ Usage: swiftvm <command> [arguments]
                                     control can't drive it, and SSH asks for the account's password.
                                     Unlocking takes the password of the machine's SSH user, who has to
                                     administer the guest. For macOS guests, with guest tools 1.8
-  quit [--cancel-creations]         Quit the app. It refuses while a machine is running, and while one
-                                    is being created unless you add --cancel-creations
+  daemon [start|status|stop]        Run in this terminal, start in the background, check or stop the daemon
+  quit [--cancel-creations]         Quit the app or daemon. It refuses while a machine is running,
+                                    and while one is being created unless you add --cancel-creations
 
 <machine> is a name, SSH alias or UUID. <template> is a name or UUID.
 
@@ -163,7 +167,7 @@ reading the screen's pixels; with them, it knows what the screen's parts are.
 
 /// What `swiftvm help` says: enough to find the way, and short, as an agent reads it all.
 let overview = """
-swiftvm drives the virtual machines of the SwiftVM app on this Mac, without a network or SSH in the guest.
+swiftvm runs SwiftVM's virtual machines on this Mac, with or without the app.
 AI agents: read `swiftvm skill`, or serve tools with `swiftvm mcp`.
 
 Work in a machine
@@ -173,7 +177,8 @@ Work in a machine
   ssh, console, vsock           Open a shell, its serial console, or a port on its socket device
 
 Machines
-  list, info, stats             What there is, and what it takes of this Mac
+  daemon [start|status|stop]    Run here or start, check or stop the background daemon
+  list, info, stats, watch      What there is, what it takes of this Mac and what changes
   create, wait                  Make one, and wait until it is ready
   start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
   open, delete, clone, move
@@ -221,7 +226,8 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 
 func send(_ request: ControlRequest) -> ControlResponse {
     do {
-        let response = try ControlClient().send(request)
+        let client = request.command == .quit ? ControlClient() : .commandLine
+        let response = try client.send(request)
         if !response.ok {
             fail(response.error ?? "The command failed.")
         }
@@ -509,9 +515,25 @@ case "help", "--help", "-h":
         print(overview)
     }
 
+case "daemon":
+    do {
+        switch arguments {
+        case []: try MachineDaemon.run()
+        case ["start"]: close(try ControlClient.commandLine.connect())
+        case ["status"]: print(try DaemonAgent.status())
+        case ["stop"]: try DaemonAgent.stop()
+        default: fail("Usage: swiftvm daemon [start|status|stop]")
+        }
+    } catch {
+        fail(error.localizedDescription)
+    }
+
 case "list", "ls":
     let listed = send(ControlRequest(command: .list))
     printTable(listed.machines, creations: listed.creations ?? [])
+
+case "watch":
+    Watch.run(arguments)
 
 case "stop", "shutdown-once":
     Stop.run(commandName, arguments)
@@ -977,7 +999,7 @@ case "console":
         idleTimeout = seconds
     }
     do {
-        let (response, descriptor) = try ControlClient().openStream(ControlRequest(command: .console, machine: machine))
+        let (response, descriptor) = try ControlClient.commandLine.openStream(ControlRequest(command: .console, machine: machine))
         guard let descriptor else { fail(response.error ?? "The console isn't available.") }
         ConsoleSession.run(descriptor: descriptor, name: response.machines.first?.name ?? machine, idleTimeout: idleTimeout)
     } catch {
@@ -999,7 +1021,7 @@ case "vsock":
         fail("Usage: swiftvm vsock <machine> <port>")
     }
     do {
-        let (response, descriptor) = try ControlClient().openStream(ControlRequest(command: .vsock, machine: machine, port: port))
+        let (response, descriptor) = try ControlClient.commandLine.openStream(ControlRequest(command: .vsock, machine: machine, port: port))
         guard let descriptor else { fail(response.error ?? "The connection couldn't be made.") }
         StreamSession.run(descriptor: descriptor)
     } catch {
@@ -1027,12 +1049,12 @@ case "ssh":
     fail("Couldn't run ssh: \(String(cString: strerror(errno)))")
 
 default:
-    // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
-    let others: [ControlRequest.Command] = [
-        .create, .createWithSSHIdentity, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
-        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce, .cloneCopyOnWrite,
+    // Only these commands take a machine and nothing else. A new socket request mustn't
+    // become a command-line command by itself.
+    let machineCommands: [ControlRequest.Command] = [
+        .start, .forceStop, .suspend, .discardState, .pause, .resume, .restart, .open, .delete, .plug, .unplug,
     ]
-    guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {
+    guard let command = machineCommands.first(where: { $0.rawValue == commandName }) else {
         fail("Unknown command “\(commandName)”.\n\n\(overview)")
     }
     let response = send(ControlRequest(command: command, machine: requireMachine()))

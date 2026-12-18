@@ -5,20 +5,36 @@ fail() {
     exit 1
 }
 
+# The host's executable and macOS guest agent share a products folder. Building swiftvm in
+# the app's own folder would overwrite SwiftVM on a case-insensitive disk.
+build_host() {
+    swift build --package-path Packages/SwiftVMKit "$@" --product swiftvm
+    swift build --package-path Packages/SwiftVMKit "$@" --product swiftvm-agent
+    REPLY=$(swift build --package-path Packages/SwiftVMKit "$@" --show-bin-path)
+}
+
 # Sets `reply` to the process IDs of the copies of the app that are running from the app at $1.
 #
 # Call it as it is, not inside $( ): when there is no telling, it stops the script. Taking "can't tell"
 # for "none" would have an app replaced under a copy that runs.
 running_from() {
-    local program=${1:A}/Contents/MacOS/SwiftVM listing pid command files
+    local program=${1:A}/Contents/MacOS/SwiftVM host=${1:A}/Contents/Helpers/swiftvm listing pid command files arguments
     reply=()
     listing=$(ps -axww -o pid=,comm=) || fail "Couldn't list the running programs, so there is no telling whether ${1:t:r} is running."
     while read -r pid command; do
-        [[ ${command:t} == SwiftVM ]] || continue
+        [[ ${command:t} == (SwiftVM|swiftvm) ]] || continue
+        # A long-lived CLI client such as swiftvm mcp doesn't hold the library.
+        if [[ ${command:t} == swiftvm ]]; then
+            if ! arguments=$(ps -ww -p "$pid" -o args=); then
+                kill -0 "$pid" 2> /dev/null || continue
+                fail "Couldn't tell whether process $pid is hosting machines."
+            fi
+            [[ ${arguments:t} == "swiftvm daemon" ]] || continue
+        fi
         # ps names a program the way it was started: by a relative path, or through a link. lsof names
         # the file itself.
         if files=$(lsof -a -p $pid -d txt -Fn 2> /dev/null); then
-            if print -r -- "$files" | grep -Fxq -- "n$program"; then
+            if print -r -- "$files" | grep -Fxq -e "n$program" -e "n${host:A}"; then
                 reply+=($pid)
             fi
         elif kill -0 $pid 2> /dev/null; then
