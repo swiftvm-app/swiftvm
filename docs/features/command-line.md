@@ -1,6 +1,6 @@
 # Command Line
 
-`swiftvm` starts the daemon as needed when the app is closed. Use `swiftvm daemon status` to check it, `swiftvm daemon stop` to stop it, or `swiftvm daemon` to run it in a terminal.
+When the app is closed, `swiftvm` starts the daemon as needed. Use `swiftvm daemon start` to wait until the app or daemon accepts connections, `swiftvm daemon status` to check it, `swiftvm daemon stop` to stop the daemon, or `swiftvm daemon` to run it in a terminal.
 The app and daemon can't use the same data folder at once. Opening a machine's window requires the app.
 
 To run Linux machines on a Linux server or from your own app, use

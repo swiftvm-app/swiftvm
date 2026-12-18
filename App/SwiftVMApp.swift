@@ -14,15 +14,18 @@ struct SwiftVMApp: App {
         MenuBarExtra(isInserted: Binding(get: { model.isMenuBarItemInserted }, set: { model.isMenuBarItemInserted = $0 })) {
             MenuBarPanel()
                 .environment(model)
+                .environment(model.client)
         } label: {
             MenuBarItem()
                 .environment(model)
+                .environment(model.client)
         }
         .menuBarExtraStyle(.window)
 
         WindowGroup(id: WindowID.machine, for: UUID.self) { $machineID in
             MachineWindow(machineID: machineID)
                 .environment(model)
+                .environment(model.client)
                 .background(WindowSpaces(id: WindowID.machine, machineID: machineID))
         }
         .defaultSize(width: 1280, height: 832)
@@ -35,6 +38,7 @@ struct SwiftVMApp: App {
         Window("New Virtual Machine", id: WindowID.newMachine) {
             NewMachineWindow()
                 .environment(model)
+                .environment(model.client)
                 .background(WindowSpaces(id: WindowID.newMachine))
         }
         .auxiliaryWindow()
@@ -42,6 +46,7 @@ struct SwiftVMApp: App {
         WindowGroup(id: WindowID.machineSettings, for: UUID.self) { $machineID in
             MachineSettingsWindow(machineID: machineID)
                 .environment(model)
+                .environment(model.client)
                 .background(WindowSpaces(id: WindowID.machineSettings, machineID: machineID))
         }
         .auxiliaryWindow()
@@ -50,6 +55,7 @@ struct SwiftVMApp: App {
         WindowGroup(id: WindowID.snapshots, for: UUID.self) { $machineID in
             SnapshotsWindow(machineID: machineID)
                 .environment(model)
+                .environment(model.client)
                 .background(WindowSpaces(id: WindowID.snapshots, machineID: machineID))
         }
         .auxiliaryWindow()
@@ -57,6 +63,7 @@ struct SwiftVMApp: App {
         Window("Templates", id: WindowID.templates) {
             TemplatesView()
                 .environment(model)
+                .environment(model.client)
                 .background(WindowSpaces(id: WindowID.templates))
         }
         .auxiliaryWindow()
@@ -66,6 +73,7 @@ struct SwiftVMApp: App {
         Window("\(AppIdentity.current.name) Settings", id: WindowID.settings) {
             AppSettingsView()
                 .environment(model)
+                .environment(model.client)
                 .background(WindowSpaces(id: WindowID.settings))
         }
         .auxiliaryWindow()

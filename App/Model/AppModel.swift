@@ -17,6 +17,7 @@ final class AppModel {
     }()
 
     let host: MachineHost
+    let client: ClientModel
 
     /// Machines whose own window is open; their errors are shown there instead of in the menu bar panel.
     var openMachineWindows: Set<UUID> = []
@@ -41,17 +42,21 @@ final class AppModel {
 
     init(host: MachineHost) {
         self.host = host
+        do {
+            try host.startControlServer()
+            client = ClientModel()
+            Task { await client.connect() }
+        } catch {
+            // The app works without the command-line tool; don't interrupt launch for this.
+            NSLog("SwiftVM: control socket unavailable: \(error.localizedDescription)")
+            client = ClientModel()
+            _ = client.disconnected(error)
+        }
         host.onGuestWindowsChange = { [weak self] machine in self?.seamlessSessions[machine.id]?.scheduleUpdate() }
         host.showMachine = { [windows] machine, activatingApp in windows.showMachine(machine.id, activatingApp: activatingApp) }
         host.isShowingModal = { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
         host.onQuitUnattended = { AppDelegate.quitUnattended() }
         host.initialWindowsDisplay = { SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()) }
-        do {
-            try host.startControlServer()
-        } catch {
-            // The app works without the command-line tool; don't interrupt launch for this.
-            NSLog("SwiftVM: control socket unavailable: \(error.localizedDescription)")
-        }
     }
 
     // MARK: Terminal

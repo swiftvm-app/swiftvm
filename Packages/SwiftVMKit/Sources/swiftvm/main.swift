@@ -155,7 +155,7 @@ Usage: swiftvm <command> [arguments]
                                     control can't drive it, and SSH asks for the account's password.
                                     Unlocking takes the password of the machine's SSH user, who has to
                                     administer the guest. For macOS guests, with guest tools 1.8
-  daemon [status|stop]              Run in this terminal, check the daemon or ask it to quit
+  daemon [start|status|stop]        Run in this terminal, start in the background, check or stop the daemon
   quit [--cancel-creations]         Quit the app or daemon. It refuses while a machine is running,
                                     and while one is being created unless you add --cancel-creations
 
@@ -177,7 +177,7 @@ Work in a machine
   ssh, console, vsock           Open a shell, its serial console, or a port on its socket device
 
 Machines
-  daemon [status|stop]          Run, check or stop the daemon. It starts as needed when the app is closed
+  daemon [start|status|stop]    Run here or start, check or stop the background daemon
   list, info, stats, watch      What there is, what it takes of this Mac and what changes
   create, wait                  Make one, and wait until it is ready
   start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
@@ -519,9 +519,10 @@ case "daemon":
     do {
         switch arguments {
         case []: try MachineDaemon.run()
+        case ["start"]: close(try ControlClient.commandLine.connect())
         case ["status"]: print(try DaemonAgent.status())
         case ["stop"]: try DaemonAgent.stop()
-        default: fail("Usage: swiftvm daemon [status|stop]")
+        default: fail("Usage: swiftvm daemon [start|status|stop]")
         }
     } catch {
         fail(error.localizedDescription)
