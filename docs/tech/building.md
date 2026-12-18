@@ -115,28 +115,28 @@ Handing [USB devices](../features/usb-devices.md) to guests takes more than a
 certificate. macOS only allows it in an app that carries
 a provisioning profile:
 
-- Made in a paid Apple Developer account, for the app's identifier, with the
+- Made in a paid Apple Developer account, for the host's identifier, with the
   **Claim USB Accessory** capability.
-- For the certificate the app is signed with: a Developer ID profile for
-  `com.swiftvm.app`, or a development profile that lists your Mac for
-  `com.swiftvm.app.dev`.
+- For the certificate that signs the host. Use a Developer ID profile for
+  `com.swiftvm.app.host`, or a development profile that lists your Mac for
+  `com.swiftvm.app.dev.host`.
 
 The build looks for such a profile where Xcode keeps profiles and puts it into
-the app. When there is none, it says so and builds without: everything works
+the host bundle. When there is none, it says so and builds without one. Everything works
 except capabilities that need a profile, and the USB button isn't shown.
 
 ## Bridged networking
 
 [Bridged networking](../features/networking.md#bridged-networking) requires
 Apple's restricted `com.apple.vm.networking` entitlement. Request it from Apple
-for the app's identifier, then create a provisioning profile granting it for
+for the host's identifier, then create a provisioning profile granting it for
 the signing certificate (and, for development, this Mac). A profile granting
 both networking and **Claim USB Accessory** enables both features.
 
 The build looks where Xcode keeps profiles, preferring one granting both
 capabilities, then networking, then USB. Within each group it chooses the
 latest expiry. `SWIFTVM_PROVISIONING_PROFILE` selects a specific profile.
-Only entitlements granted by that profile are added to the app's signature.
+Only entitlements granted by that profile are added to the host's signature.
 Without a networking profile the app builds and runs with shared NAT networking.
 Adding the entitlement to `Config/SwiftVM.entitlements` alone isn't sufficient.
 
@@ -174,7 +174,7 @@ rm "$test_binary"
 | `Package.swift`, `App/` | The SwiftUI app |
 | `Tests/SwiftVMTests/` | The app's unit tests |
 | `Packages/SwiftVMKit/` | The engine, the `swiftvm` tool, and the guest agents, with their tests. See [Architecture](./architecture.md#modules) |
-| `Config/` | The app's `Info.plist` and entitlements |
+| `Config/` | The app's `Info.plist` and the host's entitlements |
 | `scripts/` | Build, test, and release scripts |
 | `.github/workflows/` | Checks and [releases](./releasing.md) |
 | `assets/` | The logo |

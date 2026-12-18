@@ -63,9 +63,10 @@ SDK.
 
 1. `scripts/build-release.sh` builds the app, including QEMU with Linux graphics
    acceleration and experimental Windows Direct3D support included by default,
-   sets its version and update feed, and signs it with the Developer ID certificate and
-   the USB provisioning profile. It then creates the disk image. The workflow
-   hands it the QEMU that Build QEMU kept for the commit, and the script builds
+   sets its version and update feed, embeds the USB provisioning profile in
+   SwiftVM Host.app and signs both bundles with the Developer ID certificate.
+   It then creates the disk image. The workflow hands it the QEMU that
+   Build QEMU kept for the commit, and the script builds
    QEMU itself only when there is none, which takes far longer.
 2. The workflow has Apple notarize the disk image and staples the ticket to
    it.
@@ -134,7 +135,7 @@ The workflows read these from the repository's secrets.
 | `DEVELOPER_ID_APPLICATION_CERTIFICATE` | The Developer ID Application certificate with its private key, as a `.p12` file in Base64 |
 | `DEVELOPER_ID_APPLICATION_PASSWORD` | The password of that `.p12` file |
 | `KEYCHAIN_PASSWORD` | Any password. It locks the temporary keychain on the runner |
-| `DEVELOPER_ID_PROVISIONING_PROFILE` | The Developer ID provisioning profile for `com.swiftvm.app` with **Claim USB Accessory**, in Base64 |
+| `DEVELOPER_ID_PROVISIONING_PROFILE` | The Developer ID provisioning profile for `com.swiftvm.app.host` with **Claim USB Accessory**, in Base64 |
 | `APPLE_ID` | The Apple ID that notarizes |
 | `APPLE_APP_SPECIFIC_PASSWORD` | An app-specific password of that Apple ID |
 | `APPLE_TEAM_ID` | The team's ID |

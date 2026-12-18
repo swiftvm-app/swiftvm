@@ -27,8 +27,8 @@
 # SHA-1; "-" signs to run on this Mac.
 #
 # USB passthrough and bridged networking each require an entitlement granted by a provisioning profile
-# for this app and signing certificate. Only capabilities granted by the selected profile are signed
-# into the app. SWIFTVM_PROVISIONING_PROFILE names a profile instead of looking where Xcode keeps them;
+# for the host bundle and signing certificate. Only capabilities granted by the profile are signed
+# into the host. SWIFTVM_PROVISIONING_PROFILE names a profile instead of looking where Xcode keeps them;
 # "-" builds without. Shared networking needs no profile.
 set -euo pipefail
 root=${0:A:h:h}
@@ -132,7 +132,7 @@ fi
 cp "$assets/Assets.car" "$assets/AppIcon.icns" "$contents/Resources/"
 
 cp "$root/Config/Info.plist" "$contents/Info.plist"
-cp "$root/Config/SwiftVM.entitlements" "$stage/entitlements.plist"
+plutil -create xml1 "$stage/entitlements.plist"
 if $development; then
     plutil -replace CFBundleIdentifier -string "$identifier" "$contents/Info.plist"
     plutil -replace CFBundleName -string "$name" "$contents/Info.plist"
@@ -154,7 +154,7 @@ fi
 info=$host_contents/Info.plist
 plutil -create xml1 "$info"
 for key in CFBundleDevelopmentRegion CFBundleShortVersionString CFBundleVersion CFBundleInfoDictionaryVersion \
-    CFBundlePackageType LSMinimumSystemVersion NSMicrophoneUsageDescription NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription; do
+    CFBundlePackageType LSMinimumSystemVersion NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription; do
     value=$(plutil -extract "$key" raw "$contents/Info.plist")
     plutil -insert "$key" -string "$value" "$info"
 done
@@ -162,6 +162,7 @@ plutil -insert CFBundleIdentifier -string "$identifier.host" "$info"
 plutil -insert CFBundleName -string "$name Host" "$info"
 plutil -insert CFBundleExecutable -string swiftvm "$info"
 plutil -insert LSUIElement -bool true "$info"
+plutil -insert NSMicrophoneUsageDescription -string "SwiftVM passes microphone audio to virtual machines that have the microphone turned on." "$info"
 if [[ -n $sparkle_feed_url ]]; then
     plutil -replace SUFeedURL -string "$sparkle_feed_url" "$contents/Info.plist"
     plutil -replace SUPublicEDKey -string "$sparkle_public_key" "$contents/Info.plist"
@@ -205,6 +206,11 @@ elif [[ $identity != - ]]; then
     certificate=$(security find-identity -v -p codesigning 2> /dev/null | awk -v name="$identity" 'index($0, name) { print $2; exit }' || true)
 fi
 
+cp "$root/Config/SwiftVM.entitlements" "$stage/host-entitlements.plist"
+if [[ $identity == - && -n $qemu ]]; then
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$stage/host-entitlements.plist"
+fi
+
 # Restricted entitlements and the profile that grants them go in together or not at all: an app
 # with the entitlement and no profile to go with it is ended by macOS the moment it starts.
 profile=${SWIFTVM_PROVISIONING_PROFILE:-}
@@ -212,54 +218,37 @@ if [[ $profile == - ]]; then
     profile=""
 elif [[ -n $profile ]]; then
     [[ -f $profile ]] || fail "SWIFTVM_PROVISIONING_PROFILE: $profile isn't there."
-    [[ -n $certificate ]] || fail "SWIFTVM_PROVISIONING_PROFILE: a provisioning profile goes with a signing certificate, and $name is being signed to run on this Mac."
-    decode_profile "$profile" "$stage/profile.plist" || fail "SWIFTVM_PROVISIONING_PROFILE: $profile isn't a provisioning profile."
-    problem=$(profile_problem "$stage/profile.plist" "$identifier" "$certificate")
-    [[ -z $problem ]] || fail "SWIFTVM_PROVISIONING_PROFILE: the profile $problem."
+    [[ -n $certificate ]] || fail "SWIFTVM_PROVISIONING_PROFILE: a provisioning profile goes with a signing certificate, and $name Host is being signed to run on this Mac."
 elif [[ -n $certificate ]]; then
-    find_capability_profile "$identifier" "$certificate" $profile_folders
+    find_capability_profile "$identifier.host" "$certificate" $profile_folders
     profile=${reply[1]:-}
     if [[ -z $profile ]]; then
-        print -u2 -r -- "No provisioning profile for $identifier that goes with this certificate${REPLY:+ (the profile $REPLY)}: building $name without USB passthrough or bridged networking."
+        print -u2 -r -- "No matching provisioning profile for $identifier.host${REPLY:+ (the profile $REPLY)}: building $name Host without USB passthrough or bridged networking."
     fi
 elif [[ $identity != - ]]; then
-    print -u2 -r -- "Couldn't tell which certificate “$identity” is, so no provisioning profile goes with it: building $name without USB passthrough or bridged networking."
+    print -u2 -r -- "Couldn't tell which certificate “$identity” is, so no provisioning profile goes with it: building $name Host without USB passthrough or bridged networking."
 else
-    print -u2 -r -- "A provisioning profile goes with a signing certificate, and $name is signed to run on this Mac: building it without USB passthrough or bridged networking."
+    print -u2 -r -- "A provisioning profile goes with a signing certificate, and $name Host is signed to run on this Mac: building it without USB passthrough or bridged networking."
 fi
-embed_profile() {
-    local profile=$1 destination=$2 entitlements=$3 key value
-    decode_profile "$profile" "$stage/profile.plist" || fail "$profile isn't a provisioning profile."
-    cp "$profile" "$destination/Contents/embedded.provisionprofile"
-    # What says to macOS that this is the app the profile was made for.
+
+if [[ -n $profile ]]; then
+    decode_profile "$profile" "$stage/profile.plist" || fail "SWIFTVM_PROVISIONING_PROFILE: $profile isn't a provisioning profile."
+    problem=$(profile_problem "$stage/profile.plist" "$identifier.host" "$certificate")
+    [[ -z $problem ]] || fail "SWIFTVM_PROVISIONING_PROFILE: the profile $problem."
+    cp "$profile" "$host_contents/embedded.provisionprofile"
+    # The host's signature must repeat the identifiers from its profile.
     for key in com.apple.application-identifier com.apple.developer.team-identifier; do
         value=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:$key" "$stage/profile.plist" 2> /dev/null) \
-            || fail "The provisioning profile $profile doesn't say $key, which the app's signature has to repeat."
-        /usr/libexec/PlistBuddy -c "Add :$key string $value" "$entitlements"
+            || fail "The provisioning profile $profile doesn't say $key, which the host's signature has to repeat."
+        /usr/libexec/PlistBuddy -c "Add :$key string $value" "$stage/host-entitlements.plist"
     done
     for key in "$usb_entitlement" "$network_entitlement"; do
         if [[ $(/usr/libexec/PlistBuddy -c "Print :Entitlements:$key" "$stage/profile.plist" 2> /dev/null || true) == true ]]; then
-            /usr/libexec/PlistBuddy -c "Add :$key bool true" "$entitlements"
+            /usr/libexec/PlistBuddy -c "Add :$key bool true" "$stage/host-entitlements.plist"
         else
-            print -u2 -r -- "The provisioning profile doesn't grant $key; that capability isn't enabled in ${destination:t:r}."
+            print -u2 -r -- "The provisioning profile doesn't grant $key; that capability isn't enabled in $name Host."
         fi
     done
-}
-if [[ -n $profile ]]; then
-    embed_profile "$profile" "$app" "$stage/entitlements.plist"
-fi
-# A profile for the outer app cannot grant the host access to USB or bridged networking.
-cp "$root/Config/SwiftVM.entitlements" "$stage/host-entitlements.plist"
-if [[ $identity == - && -n $qemu ]]; then
-    /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$stage/host-entitlements.plist"
-fi
-if [[ -n $certificate && ${SWIFTVM_PROVISIONING_PROFILE:-} != - ]]; then
-    find_capability_profile "$identifier.host" "$certificate" $profile_folders
-    if (( ${#reply} )); then
-        embed_profile "$reply[1]" "$host" "$stage/host-entitlements.plist"
-    else
-        print -u2 -r -- "No matching provisioning profile for $identifier.host: building $name Host without USB passthrough or bridged networking."
-    fi
 fi
 
 sign() {
