@@ -313,7 +313,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     /// | `share` and `unshare` by path, `plug`, `unplug`, `share-clipboard`, `automation` | Read configuration errors from `message` on the stream. |
     /// | `snapshot` | A failed resume leaves the snapshot in the reply and the error on the stream. |
     /// | `forward` | Reply after saving. Read the bind result from `portForwardStatuses`. |
-    /// | `compression`, `save-template` | Cancellation returns success. |
+    /// | `compression`, `save-template`, `move` | Cancellation returns success. |
     public var interactive: Bool?
     /// For delete, the setting shown when the user confirmed removal.
     public var deletePermanently: Bool?

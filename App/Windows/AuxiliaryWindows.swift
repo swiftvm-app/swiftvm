@@ -29,7 +29,7 @@ struct MachineSettingsWindow: View {
 
     var body: some View {
         MachineLookup(machineID: machineID) { machine in
-            MachineSettingsView(snapshot: machine)
+            MachineSettingsView(machine: machine)
                 .navigationTitle("\(machine.name) — Settings")
                 // The Virtual Machine menu acts on this machine while its settings are in front.
                 .focusedSceneValue(\.machineID, machine.id)

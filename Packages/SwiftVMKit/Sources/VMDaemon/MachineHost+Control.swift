@@ -501,6 +501,7 @@ extension MachineHost {
             do {
                 try await move(machine, to: URL(fileURLWithPath: location, isDirectory: true))
             } catch is CancellationError {
+                if interactive { return ControlResponse(ok: true) }
                 return .failure("Moving “\(machine.name)” was called off. It is where it was.")
             } catch {
                 return .failure(error.localizedDescription)

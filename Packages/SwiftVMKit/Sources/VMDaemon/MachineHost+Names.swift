@@ -26,19 +26,6 @@ extension MachineHost {
         reservedAliases.remove(alias)
     }
 
-    /// Gives a machine another SSH name: what `ssh` and `swiftvm` reach it by. Whatever is typed is made
-    /// into a name that SSH takes, as a machine's name is when it is created.
-    ///
-    /// - Returns: The name the machine has now.
-    @discardableResult
-    public func setSSHAlias(_ text: String, for machine: VirtualMachine) throws -> String {
-        let alias = try checkedAlias(text, for: machine)
-        let previous = machine.configuration.ssh.alias
-        try machine.updateConfiguration { $0.ssh.alias = alias }
-        forgetHostKeys(from: previous, to: alias)
-        return alias
-    }
-
     func checkedAlias(_ text: String, for machine: VirtualMachine) throws -> String {
         let alias = SSHAlias.slug(from: text)
         guard alias == machine.configuration.ssh.alias || !takenAliases(besides: machine).contains(alias) else {

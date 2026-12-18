@@ -95,7 +95,7 @@ the machine's `message`. Dismiss it by ID with `dismiss-message`.
 | `share` and `unshare` by path, `plug`, `unplug`, `share-clipboard`, `automation` | Read configuration errors from `message`. With a pending error, `share-clipboard` and `automation` return Summary only. |
 | `snapshot` | If saving succeeds but resuming fails, the reply includes the saved snapshot. Read the resume error from `message`. |
 | `forward` | Reply after saving the rule. Follow `portForwardStatuses` for the bind result. |
-| `compression`, `save-template` | Cancellation returns success with Summary or the template list, respectively. |
+| `compression`, `save-template`, `move` | Cancellation returns success with Summary, the template list or Ack, respectively. |
 
 ### Machines and power
 

@@ -53,7 +53,7 @@ struct MachineView: View {
             showSnapshots: { isShowingSnapshots = true }
         ))
         .sheet(isPresented: $isShowingSettings) {
-            MachineSettingsView(snapshot: machine)
+            MachineSettingsView(machine: machine)
         }
         .sheet(isPresented: $isShowingSnapshots) {
             SnapshotsView(machine: machine)

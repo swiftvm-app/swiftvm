@@ -150,19 +150,6 @@ extension MachineHost {
         moves.values.forEach { $0.cancel() }
     }
 
-    /// Moves a machine for a button in its settings. A failure is shown wherever the machine's errors are.
-    public func moveReportingErrors(_ machine: VirtualMachine, to folder: URL) {
-        Task {
-            do {
-                try await move(machine, to: folder)
-            } catch is CancellationError {
-                // Called off by whoever started it.
-            } catch {
-                machine.lastError = VMErrorInfo(title: "Couldn't move “\(machine.name)”", message: error.localizedDescription)
-            }
-        }
-    }
-
     /// Grows the disk of a machine that is shut down. The guest has to grow its own partition into the new
     /// space; systems set up by SwiftVM from a cloud image do that at their next start.
     public func resizeDisk(of machine: VirtualMachine, to capacity: UInt64) async throws {
