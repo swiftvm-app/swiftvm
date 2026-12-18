@@ -88,9 +88,12 @@ public struct QEMUInstallation: Sendable, Hashable {
     /// The QEMU inside `bundle`, or `nil` if that copy of the app was built without it.
     public static func inApp(_ bundle: Bundle = .main) -> QEMUInstallation? {
         let contents = bundle.bundleURL.appending(path: "Contents")
+        return installed(in: contents.appending(path: "Helpers/QEMU"), dataDirectory: contents.appending(path: "Resources/QEMU/share"))
+    }
+
+    package static func installed(in directory: URL, dataDirectory: URL) -> QEMUInstallation? {
         var installation = QEMUInstallation(
-            program: contents.appending(path: "Helpers/QEMU/bin/qemu-system-aarch64"),
-            dataDirectory: contents.appending(path: "Resources/QEMU/share")
+            program: directory.appending(path: "bin/qemu-system-aarch64"), dataDirectory: dataDirectory
         )
         installation.acceleratesGraphics = FileManager.default.fileExists(atPath: installation.displayLibrary.path)
         return installation.isComplete ? installation : nil

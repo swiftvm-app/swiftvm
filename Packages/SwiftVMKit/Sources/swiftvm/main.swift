@@ -1,6 +1,7 @@
 import Foundation
 import SwiftVMProtocol
 import VMControl
+import VMDaemon
 
 // swiftvm: control the running SwiftVM app from the command line.
 
@@ -153,8 +154,9 @@ Usage: swiftvm <command> [arguments]
                                     control can't drive it, and SSH asks for the account's password.
                                     Unlocking takes the password of the machine's SSH user, who has to
                                     administer the guest. For macOS guests, with guest tools 1.8
-  quit [--cancel-creations]         Quit the app. It refuses while a machine is running, and while one
-                                    is being created unless you add --cancel-creations
+  daemon                            Host machines in this terminal with SwiftVM Dev closed
+  quit [--cancel-creations]         Quit the app or daemon. It refuses while a machine is running,
+                                    and while one is being created unless you add --cancel-creations
 
 <machine> is a name, SSH alias or UUID. <template> is a name or UUID.
 
@@ -174,6 +176,7 @@ Work in a machine
   ssh, console, vsock           Open a shell, its serial console, or a port on its socket device
 
 Machines
+  daemon                        Host machines in this terminal with SwiftVM Dev closed
   list, info, stats             What there is, and what it takes of this Mac
   create, wait                  Make one, and wait until it is ready
   start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
@@ -508,6 +511,14 @@ case "help", "--help", "-h":
         print(text)
     } else {
         print(overview)
+    }
+
+case "daemon":
+    guard arguments.isEmpty else { fail("Usage: swiftvm daemon") }
+    do {
+        try MachineDaemon.run()
+    } catch {
+        fail(error.localizedDescription)
     }
 
 case "list", "ls":

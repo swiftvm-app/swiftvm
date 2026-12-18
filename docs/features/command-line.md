@@ -1,11 +1,15 @@
 # Command Line
 
-`swiftvm` does from a terminal what the app does from the menu bar. It drives
-the running app, so SwiftVM must be open.
+`swiftvm` does from a terminal what the app does from the menu bar. Keep the
+app open while you use it.
 
-To run Linux machines without the app, on a Mac or on a Linux server, or from
-your own app, use [`svm`](../svm/README.md), a separate command line that needs
-nothing else.
+With SwiftVM Dev you can close the app and run its `swiftvm daemon` in
+another terminal. Only the development tool is signed to run machines with
+Apple's Virtualization framework. The app and daemon can't use the same data
+folder at once. Opening a machine's window requires the app.
+
+To run Linux machines on a Linux server or from your own app, use
+[`svm`](../svm/README.md), a separate command line that needs nothing else.
 
 ## Install
 
@@ -209,12 +213,16 @@ see [Automation](automation.md#what-works-where).
 
 ## Quitting
 
-`swiftvm quit` quits the app. It never asks anything, so it refuses while a
+`swiftvm quit` quits the app or daemon. It never asks anything, so it refuses while a
 machine is running. While one is being created it refuses too, unless you add
 `--cancel-creations`.
 
 It also refuses while machine files are being moved, copied, resized, or
 converted, or a dialog is open. Finish or cancel that work first.
+
+The daemon exits after five minutes with no active machines, creations,
+file operations or control connections. Ctrl-C or SIGTERM gives it up to
+one minute to suspend machines where possible and shut down the rest.
 
 ## Example
 

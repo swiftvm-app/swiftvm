@@ -5,8 +5,9 @@ description: Control SwiftVM virtual machines (macOS, Windows, Linux) from the M
 
 # SwiftVM
 
-`swiftvm` drives the virtual machines of the SwiftVM app on this Mac. The app has to be running. Commands
-reach the guest over the hypervisor: no network or SSH key is needed. This file matches the installed
+`swiftvm` drives virtual machines on this Mac. Keep the app open. With SwiftVM Dev you can close the app
+and run its `swiftvm daemon` in another terminal. Commands reach the guest over the hypervisor
+without a network or SSH key. This file matches the installed
 `swiftvm`: `swiftvm skill` prints it again, `swiftvm help <command>` has every option.
 
 ## Choose the shortest way

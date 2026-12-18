@@ -36,7 +36,7 @@ public enum LinuxGuestAgent {
 
     static func resourceURL(_ name: String) -> URL? {
         let url = URL(fileURLWithPath: name)
-        return Bundle.module.url(forResource: url.deletingPathExtension().lastPathComponent, withExtension: url.pathExtension)
+        return InstallerResources.bundle.url(forResource: url.deletingPathExtension().lastPathComponent, withExtension: url.pathExtension)
     }
 
     static func resource(_ name: String) throws -> String {

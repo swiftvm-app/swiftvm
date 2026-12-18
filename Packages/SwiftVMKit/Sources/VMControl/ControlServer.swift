@@ -39,7 +39,7 @@ public final class ControlServer: Sendable {
 
     public init(
         ownership: LibraryOwnership, handler: @escaping Handler, streamHandler: StreamHandler? = nil,
-        afterQuit: (@Sendable () -> Void)? = nil
+        afterQuit: (@Sendable () -> Void)? = nil, connectionChanged: (@Sendable (_ opened: Bool) -> Void)? = nil
     ) throws {
         self.ownership = ownership
         let descriptor = try ControlSocket.listen(at: ownership.socketURL)
@@ -61,10 +61,12 @@ public final class ControlServer: Sendable {
             }
             // Accepted sockets inherit the listener's flags, but requests and streams use blocking I/O.
             guard fcntl(connection, F_SETFL, 0) == 0 else { close(connection); return }
+            connectionChanged?(true)
             Task.detached {
                 // A request can still be changing the library after the server stops accepting.
                 defer { withExtendedLifetime(ownership) {} }
                 await Self.serve(connection, handler: handler, streamHandler: streamHandler, afterQuit: afterQuit)
+                connectionChanged?(false)
             }
         }
         // Closing before the last accept returns can let it take a connection from another library

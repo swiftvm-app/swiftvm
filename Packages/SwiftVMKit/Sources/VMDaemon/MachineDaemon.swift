@@ -1,0 +1,87 @@
+import AppKit
+import Observation
+import VMCore
+
+@MainActor
+public enum MachineDaemon {
+    public static func run() throws {
+        // The hidden display views and workspace notifications need AppKit's main run loop.
+        let application = NSApplication.shared
+        application.setActivationPolicy(.prohibited)
+        let host = try MachineHost.forDaemon()
+        let idle = DaemonIdleMonitor(host: host)
+        let signals = [SIGTERM, SIGINT].map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler {
+                Task { await host.stopForSignal() }
+            }
+            source.resume()
+            return source
+        }
+        try host.startControlServer(connectionChanged: idle.connectionChanged)
+        idle.observeHost()
+        withExtendedLifetime(signals) { application.run() }
+    }
+}
+
+extension MachineHost {
+    /// A signal can't be refused. Close the start gate and take the socket away before waiting
+    /// for machines, so no new work can begin while they save their state.
+    func stopForSignal() async {
+        guard !isClosingDown, !isQuittingUnattended else { return }
+        closeDown()
+        stopControlServer()
+        // Leave the last 12 seconds for a forced stop. QEMU can take ten seconds to exit.
+        let forceAt = DispatchTime.now() + 48
+        DispatchQueue.main.asyncAfter(deadline: forceAt) {
+            for machine in self.activeMachines {
+                Task { await self.stopAfterTimeout(machine) }
+            }
+        }
+        // A backend may never return from saving or stopping. Bound the whole shutdown, even then.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+            FileHandle.standardError.write(Data("swiftvm: Timed out stopping the virtual machines.\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+        cancelCreations()
+        cancelMoves()
+        cancelConversions()
+        cancelTemplateSaves()
+        let stops = activeMachines.map { machine in
+            Task {
+                // A long copy on another disk mustn't keep this guest from suspending.
+                let ready = Observations {
+                    machine.activity == nil && (!machine.state.isTransitioning || machine.state == .stopping)
+                }
+                for await canStop in ready where canStop { break }
+                guard DispatchTime.now() < forceAt else {
+                    await machine.forceStop()
+                    return
+                }
+                if machine.canSuspend { await machine.suspend() }
+                if machine.state.isActive { await shutDownForQuit([machine]) }
+            }
+        }
+        for stop in stops { await stop.value }
+        await waitForWorkOnMachineFiles()
+        exitAfterDownloads()
+    }
+
+    private func stopAfterTimeout(_ machine: VirtualMachine) async {
+        // A partial save would be mistaken for resumable memory on the next launch. A restore,
+        // on the other hand, is reading a complete save that still belongs to the machine.
+        if machine.state == .suspending {
+            do {
+                try machine.withPackageOwnership {
+                    if unlink(machine.bundle.savedStateURL.path) != 0, errno != ENOENT {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                }
+            } catch {
+                FileHandle.standardError.write(Data("swiftvm: Couldn't remove unfinished saved state: \(error.localizedDescription)\n".utf8))
+            }
+        }
+        await machine.forceStop()
+    }
+}

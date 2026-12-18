@@ -245,7 +245,11 @@ sign --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
 sign "$sparkle/Autoupdate"
 sign "$sparkle/Updater.app"
 sign "$contents/Frameworks/Sparkle.framework"
-sign --identifier com.swiftvm.app.swiftvm "$contents/Helpers/swiftvm"
+if $development; then
+    sign --identifier com.swiftvm.app.swiftvm --entitlements "$root/Config/SwiftVM.entitlements" "$contents/Helpers/swiftvm"
+else
+    sign --identifier com.swiftvm.app.swiftvm "$contents/Helpers/swiftvm"
+fi
 sign --identifier com.swiftvm.app.swiftvm-agent "$contents/Helpers/swiftvm-agent"
 if [[ -n $qemu ]]; then
     for library in "$contents"/Helpers/QEMU/lib/*.dylib(N); do

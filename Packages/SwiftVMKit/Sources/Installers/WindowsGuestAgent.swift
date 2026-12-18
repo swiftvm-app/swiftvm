@@ -23,7 +23,7 @@ public enum WindowsGuestAgent {
 
     static func resource(_ name: String) throws -> String {
         let url = URL(fileURLWithPath: name)
-        guard let found = Bundle.module.url(forResource: url.deletingPathExtension().lastPathComponent, withExtension: url.pathExtension),
+        guard let found = InstallerResources.bundle.url(forResource: url.deletingPathExtension().lastPathComponent, withExtension: url.pathExtension),
               let text = try? String(contentsOf: found, encoding: .utf8)
         else { throw LinuxGuestAgent.AgentError.missingResource(name) }
         return text
@@ -67,8 +67,7 @@ public enum WindowsGuestAgent {
     }
 
     private static func addGraphicsDriver(to files: inout [String: Data]) throws {
-        guard let resources = Bundle.main.resourceURL else { return }
-        let driver = resources.appending(path: "QEMU/share/viogpu3d-arm64x-signed.zip")
+        guard let driver = InstallerResources.qemuData?.appending(path: "viogpu3d-arm64x-signed.zip") else { return }
         if FileManager.default.fileExists(atPath: driver.path) {
             files["graphics-driver.zip"] = try Data(contentsOf: driver)
         }

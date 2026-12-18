@@ -73,7 +73,7 @@ extension MachineHost {
         })
     }
 
-    private func cancelCreations() {
+    func cancelCreations() {
         for creation in creations {
             creation.task?.cancel()
         }
@@ -92,6 +92,10 @@ extension MachineHost {
         guard onQuitUnattended == nil, isQuittingUnattended else { return }
         await waitForWorkOnMachineFiles()
         stopControlServer()
+        exitAfterDownloads()
+    }
+
+    func exitAfterDownloads() {
         cancelCreations()
         DispatchQueue.global(qos: .utility).async { [downloader] in
             downloader.waitForDownloadsToWindUp(timeout: 3)
@@ -102,7 +106,7 @@ extension MachineHost {
     /// The user has said how to quit with machines running. From here until the app is gone nothing
     /// starts and the command-line tool is turned down: a machine that came up now, or a snapshot that
     /// began, would be cut off by the quit.
-    private func closeDown() {
+    func closeDown() {
         isClosingDown = true
         library.allowsStarting = false
     }
@@ -114,7 +118,7 @@ extension MachineHost {
     /// moment for it, and so do guests that were already on their way down. Everything else is stopped
     /// outright: there is no telling how long another guest would take, or whether it would put up a
     /// question that nobody is going to answer.
-    private func shutDownForQuit(_ machines: [VirtualMachine], patience: Duration = .seconds(45)) async {
+    func shutDownForQuit(_ machines: [VirtualMachine], patience: Duration = .seconds(45)) async {
         for machine in machines where machine.state == .running && machine.agent.isConnected {
             await machine.shutDown()
         }

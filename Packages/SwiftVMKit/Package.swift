@@ -57,7 +57,7 @@ let package = Package(
         // Not named `swiftvm`: a target's build folder is named after it, and on a disk that doesn't tell
         // upper case from lower, that of the app's `SwiftVM` target would be the same folder. Builds that
         // have both, such as SourceKit-LSP's, then compile the app with this tool's file map.
-        .executableTarget(name: "SwiftVMCLI", dependencies: ["VMControl", "SwiftVMProtocol", "GuestChannel"], path: "Sources/swiftvm", resources: [.embedInCode("Resources/SKILL.md")]),
+        .executableTarget(name: "SwiftVMCLI", dependencies: ["VMControl", "SwiftVMProtocol", "GuestChannel", "VMDaemon"], path: "Sources/swiftvm", resources: [.embedInCode("Resources/SKILL.md")]),
         .testTarget(name: "GuestChannelTests", dependencies: ["GuestChannel"]),
         .testTarget(name: "GuestAgentMacTests", dependencies: ["GuestAgentMac", "GuestChannel"]),
         .testTarget(name: "VMCoreTests", dependencies: ["VMCore", "GuestChannel"]),
