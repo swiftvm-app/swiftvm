@@ -20,6 +20,8 @@ public final class MachineCreation: Identifiable {
     public fileprivate(set) var fraction: Double?
     /// Set when creation failed; the row stays until the user dismisses it.
     public fileprivate(set) var errorMessage: String?
+    /// The machine that took this creation's place in the library.
+    public fileprivate(set) var machineID: UUID?
     @ObservationIgnored public fileprivate(set) var task: Task<Void, Never>?
     /// Called once with the outcome, for callers that wait for creation to finish.
     @ObservationIgnored public var onFinish: ((Result<VirtualMachine, any Error>) -> Void)?
@@ -108,6 +110,7 @@ extension MachineHost {
         creation.task = Task {
             do {
                 let machine = try await operation(creation)
+                creation.machineID = machine.id
                 creations.removeAll { $0.id == creation.id }
                 creation.onFinish?(.success(machine))
                 onReady(machine)

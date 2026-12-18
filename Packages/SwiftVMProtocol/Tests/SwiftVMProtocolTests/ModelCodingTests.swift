@@ -3,7 +3,7 @@ import SwiftVMProtocol
 import Testing
 
 /// Other clients share these fixtures, so only the order of object keys and the formatting may differ.
-private func checkFixture<Value: Codable & Equatable>(_ name: String, _ value: Value) throws {
+func checkFixture<Value: Codable & Equatable>(_ name: String, _ value: Value) throws {
     let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures"))
     let fixture = try Data(contentsOf: url)
     let decoder = JSONDecoder()

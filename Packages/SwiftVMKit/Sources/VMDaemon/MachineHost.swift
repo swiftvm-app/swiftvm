@@ -101,7 +101,7 @@ public final class MachineHost {
 
     public init(
         qemuInstallation: QEMUInstallation?, guestAgentProgram: URL?, ownership: LibraryOwnership? = nil,
-        defaultsDomain: String? = AppIdentity.current.bundleIdentifier
+        defaultsDomain: String? = AppIdentity.current.bundleIdentifier, sshWriter: SSHConfigWriter? = nil
     ) throws {
         self.guestAgentProgram = guestAgentProgram
         libraryOwnership = try ownership ?? LibraryOwnership()
@@ -109,11 +109,11 @@ public final class MachineHost {
         templates = VMTemplateLibrary(rootDirectory: libraryOwnership.directory)
         settings = try HostSettings(directory: libraryOwnership.directory, defaultsDomain: defaultsDomain)
         downloader = ImageDownloader(cacheDirectory: settings.downloadsDirectory)
-        sshWriter = SSHConfigWriter(generatedConfigURL: library.rootDirectory.appending(path: "ssh_config"))
+        self.sshWriter = sshWriter ?? SSHConfigWriter(generatedConfigURL: library.rootDirectory.appending(path: "ssh_config"))
         windowsGraphics = WindowsGraphics(
             directory: library.rootDirectory.appending(path: "D3DMetal", directoryHint: .isDirectory), settings: settings
         )
-        isSSHIncludeInstalled = sshWriter.isIncludeInstalled
+        isSSHIncludeInstalled = self.sshWriter.isIncludeInstalled
         generalError = settings.readError
 
         do {

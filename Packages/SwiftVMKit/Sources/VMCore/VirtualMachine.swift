@@ -179,6 +179,9 @@ public final class VirtualMachine: Identifiable {
     /// Whether the guest has shut down, or is about to, in order to be started again right away.
     public var isRestartPending: Bool { restartsAfterStop || isAboutToRestart }
 
+    /// A client can check for a display without asking the backend to create its view.
+    public var hasDisplay: Bool { backend != nil }
+
     /// The guest display, available while the machine is active.
     public var displayView: NSView? { backend?.displayView }
 
