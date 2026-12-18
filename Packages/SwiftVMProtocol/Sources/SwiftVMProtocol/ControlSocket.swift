@@ -140,14 +140,20 @@ public enum ControlSocket {
 /// Sends requests to the running app.
 public struct ControlClient: Sendable {
     public let socketURL: URL
+    private let connector: @Sendable (URL) throws -> Int32
 
-    public init(socketURL: URL = ControlPaths.socket) {
+    public init(socketURL: URL = ControlPaths.socket, connect: @escaping @Sendable (URL) throws -> Int32 = ControlSocket.connect) {
         self.socketURL = socketURL
+        connector = connect
+    }
+
+    public func connect() throws -> Int32 {
+        try connector(socketURL)
     }
 
     /// Sends `request` and waits for the app's answer, however long the operation takes.
     public func send(_ request: ControlRequest) throws -> ControlResponse {
-        let descriptor = try ControlSocket.connect(to: socketURL)
+        let descriptor = try connect()
         defer { close(descriptor) }
         return try exchange(request, over: descriptor)
     }
@@ -157,7 +163,7 @@ public struct ControlClient: Sendable {
     /// If the app agrees, the returned descriptor carries the stream and is the caller's to close. If it
     /// refuses, the descriptor is `nil` and the response says why.
     public func openStream(_ request: ControlRequest) throws -> (response: ControlResponse, descriptor: Int32?) {
-        let descriptor = try ControlSocket.connect(to: socketURL)
+        let descriptor = try connect()
         do {
             let response = try exchange(request, over: descriptor)
             guard response.ok else {

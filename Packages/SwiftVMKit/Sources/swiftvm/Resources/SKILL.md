@@ -5,8 +5,8 @@ description: Control SwiftVM virtual machines (macOS, Windows, Linux) from the M
 
 # SwiftVM
 
-`swiftvm` drives virtual machines on this Mac. Keep the app open. With SwiftVM Dev you can close the app
-and run its `swiftvm daemon` in another terminal. Commands reach the guest over the hypervisor
+When the app is closed, `swiftvm` starts the daemon as needed. Check it with `swiftvm daemon status` or stop it with `swiftvm daemon stop`.
+Commands reach the guest over the hypervisor
 without a network or SSH key. This file matches the installed
 `swiftvm`: `swiftvm skill` prints it again, `swiftvm help <command>` has every option.
 

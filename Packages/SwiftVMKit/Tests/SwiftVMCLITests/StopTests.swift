@@ -29,6 +29,14 @@ import Testing
         #expect(throws: Stop.ParseError.self) { try Stop.parse("shutdown-once", arguments) }
     }
 
+    @Test func aDeadlineThatExpiresDuringStartupIsStillATimeout() throws {
+        let client = ControlClient(socketURL: URL(fileURLWithPath: "/tmp/unused.sock")) { _ in
+            throw ControlSocketError.appNotRunning
+        }
+        let request = try Stop.parse("shutdown-once", ["desk", "--via", "agent", "--timeout", "0.0000000001"])
+        #expect(throws: Stop.NoReply.self) { try Stop.sendOnce(request, client: client) }
+    }
+
     @Test(.timeLimit(.minutes(1))) func aSilentAppCannotKeepTheToolWaitingOrGetASecondRequest() async throws {
         let directory = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)

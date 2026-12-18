@@ -114,7 +114,7 @@ enum Control {
     }
 
     /// Has the app do the steps, and returns how they went. The connection carries the outcome in frames.
-    static func call(_ call: ControlCall, on machine: String, timeout: TimeInterval, client: ControlClient = ControlClient()) throws -> ControlOutcome {
+    static func call(_ call: ControlCall, on machine: String, timeout: TimeInterval, client: ControlClient = .commandLine) throws -> ControlOutcome {
         let (response, descriptor) = try client.openStream(ControlRequest(command: .control, machine: machine, control: call))
         guard let descriptor else { throw ControlFailure(response.error ?? "The app didn't take that on.") }
         defer { close(descriptor) }

@@ -32,7 +32,7 @@ enum GuestJobs {
         // A line that has gone shows as a write that fails, not as the end of this tool.
         signal(SIGPIPE, SIG_IGN)
         do {
-            let (response, descriptor) = try ControlClient().openStream(request(job, in: machine))
+            let (response, descriptor) = try ControlClient.commandLine.openStream(request(job, in: machine))
             guard let descriptor else { fail(response.error ?? "The guest tools didn't take that on.", status: failureStatus) }
             return descriptor
         } catch {
@@ -195,8 +195,8 @@ enum GuestJobs {
         let descriptor: Int32
         let machineID: UUID?
         do {
-            let client = ControlClient()
-            descriptor = try ControlSocket.connect(to: client.socketURL)
+            let client = ControlClient.commandLine
+            descriptor = try client.connect()
             completion.connected(to: descriptor)
             let response = try client.exchange(request(job, in: machine), over: descriptor)
             guard response.ok else {

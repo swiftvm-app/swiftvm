@@ -17,7 +17,7 @@ enum MCP {
 
       {"mcpServers": {"swiftvm": {"command": "swiftvm", "args": ["mcp"]}}}
 
-    The SwiftVM app has to be running. Each tool's description says what it does; the first to call is vm_list.
+    Call vm_list first. If the SwiftVM app is closed, the daemon starts automatically.
     """
 
     static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
@@ -50,7 +50,7 @@ enum MCP {
     final class Server {
         let client: ControlClient
 
-        init(client: ControlClient = ControlClient()) {
+        init(client: ControlClient = .commandLine) {
             self.client = client
         }
 

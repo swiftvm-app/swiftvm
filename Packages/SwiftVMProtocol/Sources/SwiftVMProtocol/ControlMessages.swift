@@ -749,7 +749,7 @@ public enum ControlPaths {
 
     /// `SWIFTVM_HOME` goes first. Without it the app and its development copy each have a folder of
     /// their own in Application Support.
-    static func applicationSupport(for identity: AppIdentity, environment: [String: String]) -> URL {
+    public static func applicationSupport(for identity: AppIdentity, environment: [String: String]) -> URL {
         if let override = environment[homeEnvironmentKey], !override.isEmpty {
             return URL(fileURLWithPath: override, isDirectory: true).standardizedFileURL
         }

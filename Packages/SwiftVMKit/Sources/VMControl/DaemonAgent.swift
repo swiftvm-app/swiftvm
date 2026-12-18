@@ -1,0 +1,174 @@
+import CryptoKit
+import Darwin
+import Foundation
+import GuestChannel
+import SwiftVMProtocol
+
+extension ControlClient {
+    /// Start a host only before a connection is made. Retrying a request after sending it could
+    /// start a machine or change a disk twice.
+    public static var commandLine: Self {
+        commandLine(until: .distantFuture)
+    }
+
+    public static func commandLine(until deadline: DispatchTime) -> Self {
+        ControlClient { socket in
+            do {
+                return try ControlSocket.connect(to: socket)
+            } catch ControlSocketError.appNotRunning {
+                guard DispatchTime.now() < deadline else { throw ControlSocketError.appNotRunning }
+                return try DaemonAgent.current.startAndConnect(to: socket, until: deadline)
+            }
+        }
+    }
+}
+
+public struct DaemonAgent {
+    let program: String
+    let directory: URL
+    let label: String
+    private let customHome: Bool
+
+    init(identity: AppIdentity, program: String, environment: [String: String]) {
+        self.program = program
+        directory = ControlPaths.applicationSupport(for: identity, environment: environment)
+        customHome = environment[ControlPaths.homeEnvironmentKey]?.isEmpty == false
+        if customHome {
+            let hash = SHA256.hash(data: Data(directory.path.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
+            label = "\(identity.hostBundleIdentifier).home-\(hash)"
+        } else {
+            label = identity.hostBundleIdentifier
+        }
+    }
+
+    private var log: URL { directory.appending(path: "logs/daemon.log") }
+
+    var propertyList: [String: Any] {
+        var properties: [String: Any] = [
+            "Label": label,
+            "ProgramArguments": [program, "daemon"],
+            "LimitLoadToSessionType": "Aqua",
+            "ProcessType": "Interactive",
+            "StandardOutPath": log.path,
+            "StandardErrorPath": log.path,
+            // macOS caps this at 60 seconds. The daemon allows 55 for signal shutdown.
+            "ExitTimeOut": 60,
+        ]
+        if customHome {
+            properties["EnvironmentVariables"] = [ControlPaths.homeEnvironmentKey: directory.path]
+        }
+        return properties
+    }
+
+    static var current: Self {
+        get throws {
+            guard let executable = Bundle.main.executablePath, let path = realpath(executable, nil) else {
+                throw Problem("Couldn't find this tool's own path.")
+            }
+            defer { free(path) }
+            return Self(identity: .current, program: String(cString: path), environment: ProcessInfo.processInfo.environment)
+        }
+    }
+
+    struct Problem: Error, LocalizedError {
+        let message: String
+        init(_ message: String) { self.message = message }
+        var errorDescription: String? { ShownText.line(message, limit: 4096) }
+    }
+
+    fileprivate func startAndConnect(to socket: URL, until commandDeadline: DispatchTime) throws -> Int32 {
+        do {
+            let started = Date()
+            let deadline = min(commandDeadline, DispatchTime.now() + 15)
+            try start()
+            // Only during startup, try one local connection every tenth of a second. A socket file
+            // can be stale or bound before listen, so its appearance alone isn't enough.
+            while DispatchTime.now() < deadline {
+                do {
+                    return try ControlSocket.connect(to: socket)
+                } catch ControlSocketError.appNotRunning {
+                    Thread.sleep(forTimeInterval: 0.1)
+                }
+            }
+            let reason = startupError(since: started) ?? "The daemon didn't accept a connection before the timeout."
+            throw Problem(reason)
+        } catch {
+            throw Problem("Couldn't start the SwiftVM daemon. \(error.localizedDescription) See \(log.path).")
+        }
+    }
+
+    /// Only show a diagnostic from this launch. The log can span many launches and grow without bound.
+    private func startupError(since start: Date) -> String? {
+        guard let info = try? log.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]),
+              info.isRegularFile == true, let modified = info.contentModificationDate, modified >= start,
+              let size = info.fileSize, let file = try? FileHandle(forReadingFrom: log) else { return nil }
+        defer { try? file.close() }
+        guard (try? file.seek(toOffset: UInt64(max(0, size - 4096)))) != nil,
+              let bytes = try? file.read(upToCount: 4096) else { return nil }
+        let last = String(decoding: bytes, as: UTF8.self).split(separator: "\n").last
+        guard let last, last.hasPrefix("swiftvm: ") else { return nil }
+        return String(last.dropFirst("swiftvm: ".count))
+    }
+
+    private var domain: String { "gui/\(getuid())" }
+    private var service: String { "\(domain)/\(label)" }
+
+    func loadedJob() throws -> (program: String, pid: pid_t?)? {
+        let job = try launchctl("print", service)
+        guard job.ok else { return nil }
+        let fields = job.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        func value(_ key: String) -> String? {
+            let prefix = "\(key) = "
+            return fields.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+        }
+        guard let program = value("program") else { throw Problem("Couldn't find the program for \(label).") }
+        guard let rawPID = value("pid") else { return (program, nil) }
+        guard let pid = pid_t(rawPID), pid > 0 else { throw Problem("Couldn't identify the process for \(label).") }
+        return (program, pid)
+    }
+
+    private func start() throws {
+        let files = FileManager.default
+        let agents = files.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents")
+        let plist = agents.appending(path: "\(label).plist")
+        try files.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try files.createDirectory(at: agents, withIntermediateDirectories: true)
+        let arguments = NSDictionary(contentsOf: plist)?["ProgramArguments"] as? [String]
+        if arguments?.first != program {
+            try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0).write(to: plist, options: .atomic)
+        }
+
+        let bootstrap = try launchctl("bootstrap", domain, plist.path)
+        if !bootstrap.ok {
+            guard let loaded = try loadedJob() else { throw Problem(bootstrap.output) }
+            // launchd keeps the old path after an app moves. Only unload an idle job, never a
+            // daemon that could still be saving machines with its socket already closed.
+            if loaded.program != program {
+                guard loaded.pid == nil else {
+                    throw Problem("The daemon at the previous location is still running. Try again when it has stopped.")
+                }
+                let removal = try launchctl("bootout", service)
+                guard removal.ok else { throw Problem(removal.output) }
+                let replacement = try launchctl("bootstrap", domain, plist.path)
+                guard replacement.ok else { throw Problem(replacement.output) }
+            }
+        }
+        let start = try launchctl("kickstart", service)
+        guard start.ok else { throw Problem(start.output) }
+    }
+
+    private func launchctl(_ arguments: String...) throws -> (ok: Bool, output: String) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        task.arguments = arguments
+        task.standardInput = FileHandle.nullDevice
+        let output = Pipe()
+        task.standardOutput = output
+        task.standardError = output
+        try task.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        let message = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (task.terminationStatus == 0, message.isEmpty ? "launchctl exited with status \(task.terminationStatus)." : message)
+    }
+}

@@ -33,14 +33,14 @@ extension MachineHost {
         closeDown()
         stopControlServer()
         // Leave the last 12 seconds for a forced stop. QEMU can take ten seconds to exit.
-        let forceAt = DispatchTime.now() + 48
+        let forceAt = DispatchTime.now() + 43
         DispatchQueue.main.asyncAfter(deadline: forceAt) {
             for machine in self.activeMachines {
                 Task { await self.stopAfterTimeout(machine) }
             }
         }
-        // A backend may never return from saving or stopping. Bound the whole shutdown, even then.
-        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+        // A backend may never return from saving or stopping. Leave five seconds before launchd's limit.
+        DispatchQueue.global().asyncAfter(deadline: forceAt + 12) {
             FileHandle.standardError.write(Data("swiftvm: Timed out stopping the virtual machines.\n".utf8))
             exit(EXIT_FAILURE)
         }

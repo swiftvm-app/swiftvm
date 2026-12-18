@@ -154,7 +154,7 @@ Usage: swiftvm <command> [arguments]
                                     control can't drive it, and SSH asks for the account's password.
                                     Unlocking takes the password of the machine's SSH user, who has to
                                     administer the guest. For macOS guests, with guest tools 1.8
-  daemon                            Host machines in this terminal with SwiftVM Dev closed
+  daemon [status|stop]              Run in this terminal, check the daemon or ask it to quit
   quit [--cancel-creations]         Quit the app or daemon. It refuses while a machine is running,
                                     and while one is being created unless you add --cancel-creations
 
@@ -176,7 +176,7 @@ Work in a machine
   ssh, console, vsock           Open a shell, its serial console, or a port on its socket device
 
 Machines
-  daemon                        Host machines in this terminal with SwiftVM Dev closed
+  daemon [status|stop]          Run, check or stop the daemon. It starts as needed when the app is closed
   list, info, stats             What there is, and what it takes of this Mac
   create, wait                  Make one, and wait until it is ready
   start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
@@ -225,7 +225,8 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 
 func send(_ request: ControlRequest) -> ControlResponse {
     do {
-        let response = try ControlClient().send(request)
+        let client = request.command == .quit ? ControlClient() : .commandLine
+        let response = try client.send(request)
         if !response.ok {
             fail(response.error ?? "The command failed.")
         }
@@ -514,9 +515,13 @@ case "help", "--help", "-h":
     }
 
 case "daemon":
-    guard arguments.isEmpty else { fail("Usage: swiftvm daemon") }
     do {
-        try MachineDaemon.run()
+        switch arguments {
+        case []: try MachineDaemon.run()
+        case ["status"]: print(try DaemonAgent.status())
+        case ["stop"]: try DaemonAgent.stop()
+        default: fail("Usage: swiftvm daemon [status|stop]")
+        }
     } catch {
         fail(error.localizedDescription)
     }
@@ -989,7 +994,7 @@ case "console":
         idleTimeout = seconds
     }
     do {
-        let (response, descriptor) = try ControlClient().openStream(ControlRequest(command: .console, machine: machine))
+        let (response, descriptor) = try ControlClient.commandLine.openStream(ControlRequest(command: .console, machine: machine))
         guard let descriptor else { fail(response.error ?? "The console isn't available.") }
         ConsoleSession.run(descriptor: descriptor, name: response.machines.first?.name ?? machine, idleTimeout: idleTimeout)
     } catch {
@@ -1011,7 +1016,7 @@ case "vsock":
         fail("Usage: swiftvm vsock <machine> <port>")
     }
     do {
-        let (response, descriptor) = try ControlClient().openStream(ControlRequest(command: .vsock, machine: machine, port: port))
+        let (response, descriptor) = try ControlClient.commandLine.openStream(ControlRequest(command: .vsock, machine: machine, port: port))
         guard let descriptor else { fail(response.error ?? "The connection couldn't be made.") }
         StreamSession.run(descriptor: descriptor)
     } catch {

@@ -1,0 +1,31 @@
+import Foundation
+import SwiftVMProtocol
+import Testing
+@testable import VMControl
+
+@Suite struct DaemonAgentTests {
+    @Test func aCustomHomeGetsItsOwnJobAndLog() {
+        let program = "/Applications/SwiftVM Dev Host.app/Contents/MacOS/swiftvm"
+        let agent = DaemonAgent(identity: .development, program: program, environment: ["SWIFTVM_HOME": "/tmp/unused/../swiftvm test/"])
+        let plist = agent.propertyList
+        #expect(agent.label == "com.swiftvm.app.dev.host.home-2cb5be30")
+        #expect(plist["Label"] as? String == agent.label)
+        #expect(plist["EnvironmentVariables"] as? [String: String] == ["SWIFTVM_HOME": "/tmp/swiftvm test"])
+        #expect(plist["ProgramArguments"] as? [String] == [program, "daemon"])
+        #expect(plist["StandardOutPath"] as? String == "/tmp/swiftvm test/logs/daemon.log")
+        #expect(plist["StandardErrorPath"] as? String == "/tmp/swiftvm test/logs/daemon.log")
+        #expect(plist["LimitLoadToSessionType"] as? String == "Aqua")
+        #expect(plist["ProcessType"] as? String == "Interactive")
+        #expect(plist["ExitTimeOut"] as? Int == 60)
+        #expect(plist["KeepAlive"] == nil && plist["RunAtLoad"] == nil && plist["MachServices"] == nil)
+    }
+
+    @Test func theTwoAppsHaveSeparateJobsWithoutAnOverride() {
+        let app = DaemonAgent(identity: .release, program: "/tool", environment: [:])
+        let dev = DaemonAgent(identity: .development, program: "/tool", environment: ["SWIFTVM_HOME": ""])
+        #expect(app.label == "com.swiftvm.app.host")
+        #expect(dev.label == "com.swiftvm.app.dev.host")
+        #expect(app.propertyList["EnvironmentVariables"] == nil)
+        #expect(dev.propertyList["EnvironmentVariables"] == nil)
+    }
+}
