@@ -1,6 +1,4 @@
 import AppKit
-import GuestChannel
-import VMCore
 
 /// One window of a guest's app on the Mac, in Seamless Mode.
 ///
@@ -10,8 +8,12 @@ import VMCore
 /// edges as a Mac window is too, from just outside them, where Windows' own borders to resize it by are
 /// as well: the guest resizes its window as the edge is dragged, and this one shows it as it does.
 final class SeamlessWindow: NSWindow {
-    let guestID: GuestWindow.ID
-    let regionView: any GuestRegionView
+    let guestID: DisplayWindow.ID
+    private let crop: (CGRect) -> Void
+    private let closeRegion: () -> Void
+    private var region: CGRect? {
+        didSet { if let region, region != oldValue { crop(region) } }
+    }
     /// A menu, a tooltip or the like, which only takes the keyboard when the guest gives it the keyboard.
     private(set) var isPopup = false
     /// The guest's window in front, which has the guest's keyboard.
@@ -25,7 +27,7 @@ final class SeamlessWindow: NSWindow {
     /// Called while the window is resized by its edges, with the guest's window as it was when that
     /// began, and how much larger the window is now on each side, in points outward. The guest is to
     /// make its window as much larger.
-    var onResize: ((GuestWindow, NSEdgeInsets) -> Void)?
+    var onResize: ((DisplayWindow, NSEdgeInsets) -> Void)?
 
     private let clip = NSView()
     private let edgesView = EdgesView()
@@ -38,13 +40,13 @@ final class SeamlessWindow: NSWindow {
     /// The part of the Mac's screen the guest's screen is laid over, which the window stays in.
     private var bounds = CGRect.null
     /// Where the guest's window is on its screen, and where it is shown on the Mac, as the guest last said.
-    private var shown: (window: GuestWindow, region: CGRect, frame: CGRect)?
+    private var shown: (window: DisplayWindow, region: CGRect, frame: CGRect)?
     private var press = Press.none
     /// Counts the presses, so that the answer about one that is over is let go.
     private var presses = 0
     /// A window dropped where the guest hasn't moved its own to yet: until it has, what the guest says is
     /// where it was, and the window stays where it was dropped.
-    private var move: (from: GuestWindow, until: ContinuousClock.Instant)?
+    private var move: (from: DisplayWindow, until: ContinuousClock.Instant)?
 
     /// How round the corners of Windows 11's windows are, in its own pixels at 100%.
     private static let cornerRadius: CGFloat = 8
@@ -70,7 +72,7 @@ final class SeamlessWindow: NSWindow {
         /// Resizing the window by some of its edges, from what it was when the press began: where it was
         /// on the Mac without the room around it, the guest's window, and the part of the guest's screen
         /// it showed.
-        case resizing(Edges, start: CGPoint, frame: CGRect, window: GuestWindow, region: CGRect)
+        case resizing(Edges, start: CGPoint, frame: CGRect, window: DisplayWindow, region: CGRect)
     }
 
     struct Edges: OptionSet {
@@ -81,9 +83,10 @@ final class SeamlessWindow: NSWindow {
         static let top = Edges(rawValue: 8)
     }
 
-    init(guestID: GuestWindow.ID, regionView: any GuestRegionView) {
+    init(guestID: DisplayWindow.ID, regionView: NSView, crop: @escaping (CGRect) -> Void, close: @escaping () -> Void) {
         self.guestID = guestID
-        self.regionView = regionView
+        self.crop = crop
+        self.closeRegion = close
         super.init(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isOpaque = false
@@ -119,7 +122,7 @@ final class SeamlessWindow: NSWindow {
     ///   - frame: Where that is on the Mac's screen.
     ///   - bounds: The part of the Mac's screen the guest's screen is laid over.
     ///   - pixelScale: Points of the Mac's screen to one pixel of the guest's at 100%.
-    func show(_ window: GuestWindow, region: CGRect, frame: CGRect, bounds: CGRect, pixelScale: CGFloat) {
+    func show(_ window: DisplayWindow, region: CGRect, frame: CGRect, bounds: CGRect, pixelScale: CGFloat) {
         isPopup = window.isPopup
         isGuestFocused = window.isFocused
         isMaximized = window.isMaximized
@@ -147,15 +150,15 @@ final class SeamlessWindow: NSWindow {
 
     /// Closes the window and lets go of what its view draws with.
     func dismiss() {
-        regionView.close()
+        press = .none
+        move = nil
+        closeRegion()
         close()
     }
 
     /// Shows a part of the guest's screen at a place of the Mac's, with room around it to resize it by.
     private func place(region: CGRect, frame: CGRect) {
-        if regionView.region != region {
-            regionView.region = region
-        }
+        self.region = region
         let margin = hasEdges ? Self.resizeMargin : 0
         let outer = frame.insetBy(dx: -margin, dy: -margin)
         if self.frame != outer {
@@ -182,7 +185,7 @@ final class SeamlessWindow: NSWindow {
         }
     }
 
-    private func hasSameFrame(_ window: GuestWindow, _ other: GuestWindow) -> Bool {
+    private func hasSameFrame(_ window: DisplayWindow, _ other: DisplayWindow) -> Bool {
         window.x == other.x && window.y == other.y && window.width == other.width && window.height == other.height
     }
 
@@ -313,7 +316,7 @@ final class SeamlessWindow: NSWindow {
 
     /// Keeps the window as the Mac made it while the guest still says its own is as `window`, for as
     /// long as the guest has to catch up.
-    private func hold(_ window: GuestWindow) {
+    private func hold(_ window: DisplayWindow) {
         move = (window, ContinuousClock.now + Self.moveTimeout)
         // A guest that doesn't move its window has it back where it was.
         Task { @MainActor [weak self] in
@@ -371,7 +374,7 @@ final class SeamlessWindow: NSWindow {
         let growth = NSEdgeInsets(top: maxY - frame.maxY, left: frame.minX - minX, bottom: frame.minY - minY, right: maxX - frame.maxX)
         // Pixels of the guest's screen to a point.
         let scale = region.width / frame.width
-        regionView.region = CGRect(
+        self.region = CGRect(
             x: region.minX - growth.left * scale, y: region.minY - growth.top * scale,
             width: region.width + (growth.left + growth.right) * scale, height: region.height + (growth.top + growth.bottom) * scale
         )

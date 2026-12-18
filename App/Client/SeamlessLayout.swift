@@ -1,5 +1,4 @@
 import AppKit
-import GuestChannel
 
 /// Where a guest's windows go on the Mac in Seamless Mode.
 ///
@@ -21,7 +20,7 @@ struct SeamlessLayout: Equatable {
 
     /// The part of the guest's screen a window shows: the window, without what is off the screen.
     /// `nil` for a window that has next to nothing on it.
-    func region(of window: GuestWindow) -> CGRect? {
+    func region(of window: DisplayWindow) -> CGRect? {
         let frame = CGRect(x: window.x, y: window.y, width: window.width, height: window.height)
         let shown = frame.intersection(CGRect(origin: .zero, size: guestSize))
         guard !shown.isNull, shown.width >= 2, shown.height >= 2 else { return nil }
@@ -41,7 +40,7 @@ struct SeamlessLayout: Equatable {
 
     /// Where the top left corner of a guest's window goes when its window on the Mac has been moved by
     /// `offset`, in points across and up.
-    func guestOrigin(of window: GuestWindow, movedBy offset: CGVector) -> (x: Int, y: Int) {
+    func guestOrigin(of window: DisplayWindow, movedBy offset: CGVector) -> (x: Int, y: Int) {
         let scale = pointsPerPixel
         guard scale > 0 else { return (window.x, window.y) }
         return (window.x + Int((offset.dx / scale).rounded()), window.y - Int((offset.dy / scale).rounded()))
@@ -49,7 +48,7 @@ struct SeamlessLayout: Equatable {
 
     /// Where a guest's window goes, and how large it is, when its window on the Mac has been made larger
     /// by `growth` on each side, in points outward.
-    func guestFrame(of window: GuestWindow, grownBy growth: NSEdgeInsets) -> (x: Int, y: Int, width: Int, height: Int) {
+    func guestFrame(of window: DisplayWindow, grownBy growth: NSEdgeInsets) -> (x: Int, y: Int, width: Int, height: Int) {
         let scale = pointsPerPixel
         guard scale > 0 else { return (window.x, window.y, window.width, window.height) }
         func pixels(_ points: CGFloat) -> Int { Int((points / scale).rounded()) }

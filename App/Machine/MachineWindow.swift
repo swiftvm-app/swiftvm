@@ -141,7 +141,7 @@ struct MachineView: View {
     @ViewBuilder
     private var display: some View {
         if machine.hasDisplay, let displayView = model.displayView(for: machine.id) {
-            MachineDisplayView(
+            MachineDisplayContainer(
                 displayView: displayView,
                 // Not the firmware's sizes the display shows on its way to its own.
                 sharpFit: machine.startsAtDisplaySize && machine.hasStartingDisplaySize
@@ -232,7 +232,7 @@ final class AppliedFit {
 }
 
 /// Hosts the engine's display view (an AppKit view that the engine creates once and keeps).
-struct MachineDisplayView: NSViewRepresentable {
+struct MachineDisplayContainer: NSViewRepresentable {
     let displayView: NSView
     var sharpFit: DisplayFit?
     var appliedFit = AppliedFit()

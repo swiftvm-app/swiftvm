@@ -26,6 +26,16 @@ nonisolated struct DaemonConnection: Sendable {
         }
     }
 
+    func displayService() async throws -> (String, ProtocolHello) {
+        try await withClient(for: .hello) { client in
+            let response = try client.send(.hello(name: AppIdentity.current.name))
+            guard response.ok, let hello = response.hello else {
+                throw Problem(response.error ?? "The daemon didn't report its protocol version.")
+            }
+            return (DaemonService().display, hello)
+        }
+    }
+
     /// ControlClient and the bundled tool both wait for an answer. Keep those waits off the
     /// main actor and the cooperative pool, including when the host is starting.
     private func withClient<Value: Sendable>(
@@ -53,6 +63,7 @@ nonisolated struct DaemonConnection: Sendable {
             guard setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
                 throw ControlSocketError.system("configure control socket", errno)
             }
+            if command == .hello { return descriptor }
             let response = try ControlClient(socketURL: socket).exchange(.hello(name: AppIdentity.current.name), over: descriptor)
             guard response.ok, let hello = response.hello else {
                 throw Problem(response.error ?? "The daemon didn't report its protocol version.")

@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import GuestChannel
@@ -25,25 +24,18 @@ extension ControlClient {
 
 public struct DaemonAgent {
     let program: String
-    let directory: URL
-    let label: String
-    private let customHome: Bool
+    private let job: DaemonService
+    var directory: URL { job.directory }
+    var label: String { job.label }
 
     init(identity: AppIdentity, program: String, environment: [String: String]) {
         self.program = program
-        directory = ControlPaths.applicationSupport(for: identity, environment: environment)
-        customHome = environment[ControlPaths.homeEnvironmentKey]?.isEmpty == false
-        if customHome {
-            let hash = SHA256.hash(data: Data(directory.path.utf8)).prefix(4).map { String(format: "%02x", $0) }.joined()
-            label = "\(identity.hostBundleIdentifier).home-\(hash)"
-        } else {
-            label = identity.hostBundleIdentifier
-        }
+        job = DaemonService(identity: identity, environment: environment)
     }
 
     private var log: URL { directory.appending(path: "logs/daemon.log") }
 
-    package var displayService: String { "\(label).display" }
+    package var displayService: String { job.display }
 
     var propertyList: [String: Any] {
         var properties: [String: Any] = [
@@ -57,7 +49,7 @@ public struct DaemonAgent {
             // macOS caps this at 60 seconds. The daemon allows 55 for signal shutdown.
             "ExitTimeOut": 60,
         ]
-        if customHome {
+        if job.customHome {
             properties["EnvironmentVariables"] = [ControlPaths.homeEnvironmentKey: directory.path]
         }
         return properties

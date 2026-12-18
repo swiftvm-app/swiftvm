@@ -37,7 +37,7 @@ extension AppModel {
             return
         }
         probe.close()
-        let session = SeamlessSession(machine: machine)
+        let session = SeamlessSession(display: machine)
         session.onEnd = { [weak self, weak machine] problem in
             guard let self, let machine else { return }
             exitSeamlessMode(machine.id, reopeningWindow: problem != nil)
