@@ -126,11 +126,14 @@ jobs:
           for cask in tap/Casks/swiftvm.rb tap/Casks/swiftvm-cli.rb; do
             cat >> "$cask" <<'EOF'
 
+            uninstall launchctl: "com.swiftvm.app.host"
+
             # The virtual machines, in ~/Library/Application Support/SwiftVM, are left alone on purpose.
             zap trash: [
               "~/Library/Caches/SwiftVM",
               "~/Library/Caches/com.swiftvm.app",
               "~/Library/HTTPStorages/com.swiftvm.app",
+              "~/Library/LaunchAgents/com.swiftvm.app.host.plist",
               "~/Library/Preferences/com.swiftvm.app.plist",
               "~/Library/Saved Application State/com.swiftvm.app.savedState",
             ]
