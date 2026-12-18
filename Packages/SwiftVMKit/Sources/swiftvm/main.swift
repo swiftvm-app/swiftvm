@@ -9,6 +9,7 @@ let usage = """
 Usage: swiftvm <command> [arguments]
 
   list                              List virtual machines, and those still being created
+  watch [--json]                    Show current state and changes until Ctrl-C, optionally as JSON lines
   info <machine>                    Show one machine in detail
   stats [<machine>]                 Show how much of this Mac's processor and memory the running
                                     machines take, or one machine. 100% CPU is one of this Mac's cores
@@ -177,7 +178,7 @@ Work in a machine
 
 Machines
   daemon [status|stop]          Run, check or stop the daemon. It starts as needed when the app is closed
-  list, info, stats             What there is, and what it takes of this Mac
+  list, info, stats, watch      What there is, what it takes of this Mac and what changes
   create, wait                  Make one, and wait until it is ready
   start, stop, shutdown-once, restart, suspend, pause, resume, force-stop, discard-state
   open, delete, clone, move
@@ -529,6 +530,9 @@ case "daemon":
 case "list", "ls":
     let listed = send(ControlRequest(command: .list))
     printTable(listed.machines, creations: listed.creations ?? [])
+
+case "watch":
+    Watch.run(arguments)
 
 case "stop", "shutdown-once":
     Stop.run(commandName, arguments)
@@ -1047,7 +1051,7 @@ default:
     // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
     let others: [ControlRequest.Command] = [
         .create, .createWithSSHIdentity, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
-        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce, .cloneCopyOnWrite,
+        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce, .cloneCopyOnWrite, .subscribe,
     ]
     guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {
         fail("Unknown command “\(commandName)”.\n\n\(overview)")

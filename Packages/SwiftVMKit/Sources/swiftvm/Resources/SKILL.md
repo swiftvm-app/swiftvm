@@ -21,6 +21,7 @@ without a network or SSH key. This file matches the installed
 
 ```bash
 swiftvm list
+swiftvm watch --json          # one snapshot, then one JSON event per change until Ctrl-C. Omit --json for short lines
 swiftvm create ubuntu-24.04 --name box --user username --script gnome --password-stdin < /secure/guest-password   # or macos, windows
 swiftvm wait box              # until set up and ready, restarts included; run it again if it times out
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky

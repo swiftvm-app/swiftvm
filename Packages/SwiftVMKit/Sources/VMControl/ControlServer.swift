@@ -121,7 +121,7 @@ public final class ControlServer: Sendable {
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
-    private static func serve(
+    static func serve(
         _ connection: Int32, handler: @escaping Handler, streamHandler: StreamHandler?, afterQuit: (@Sendable () -> Void)?
     ) async {
         defer { close(connection) }

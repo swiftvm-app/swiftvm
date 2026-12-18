@@ -549,7 +549,7 @@ extension MachineHost {
                 return .failure(error.localizedDescription)
             }
             return templatesResponse()
-        case .list, .info, .console, .vsock, .job, .control, .create, .createWithSSHIdentity, .quit, .usbList, .networkInterfaces, .scripts, .templates, .deleteTemplate, .renameTemplate:
+        case .list, .info, .subscribe, .console, .vsock, .job, .control, .create, .createWithSSHIdentity, .quit, .usbList, .networkInterfaces, .scripts, .templates, .deleteTemplate, .renameTemplate:
             break
         }
 

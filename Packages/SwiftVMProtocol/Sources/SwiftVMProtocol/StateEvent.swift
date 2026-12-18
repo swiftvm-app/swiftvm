@@ -33,6 +33,21 @@ public enum StateEvent: Codable, Sendable, Equatable {
         case snapshot, machine, machineRemoved, creation, creationRemoved, host
     }
 
+    /// Skip a kind added by a newer host. A malformed event of a known kind still breaks the stream.
+    public static func read(_ line: Data) throws -> StateEvent? {
+        try JSONDecoder().decode(StreamEvent.self, from: line).value
+    }
+
+    private struct StreamEvent: Decodable {
+        let value: StateEvent?
+
+        init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let kind = try c.decode(String.self, forKey: .event)
+            value = Event(rawValue: kind) == nil ? nil : try StateEvent(from: decoder)
+        }
+    }
+
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(Event.self, forKey: .event) {

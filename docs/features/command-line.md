@@ -28,6 +28,7 @@ swiftvm stats                # CPU and memory of the running machines
 | Command | What it does |
 | --- | --- |
 | `list` | List virtual machines, and those still being created or that failed to be |
+| `watch [--json]` | Show current state and changes until Ctrl-C. With `--json`, read one snapshot followed by one JSON event per line |
 | `info <machine>` | Show one machine in detail |
 | `stats [<machine>]` | Show how much CPU and memory the running machines use on your Mac, or one machine |
 | `create <system> [options]` | Create a machine and start it, unless `--no-start` is given |

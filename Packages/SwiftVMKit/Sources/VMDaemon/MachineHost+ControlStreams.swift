@@ -18,6 +18,11 @@ extension MachineHost {
         let job = await request.job?.guestJob()
         if request.job != nil, job == nil { return (.failure("The request couldn't be understood."), nil) }
         guard !isQuittingUnattended, !isClosingDown else { return (.failure("\(AppIdentity.current.name) is quitting."), nil) }
+        if request.command == .subscribe {
+            return (ControlResponse(ok: true), { connection in
+                await StateSubscription(host: self, connection: connection).run()
+            })
+        }
         guard let identifier = request.machine else { return (.failure("Missing machine name."), nil) }
         guard let machine = findMachine(identifier) else { return (notFound(identifier), nil) }
         switch request.command {

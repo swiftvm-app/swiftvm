@@ -101,6 +101,13 @@ import Testing
         try checkFixture("HostSnapshot", host(hasMachine: true))
     }
 
+    @Test func streamSkipsUnknownKindsAndIgnoresNewFields() throws {
+        let url = try #require(Bundle.module.url(forResource: "StateStream", withExtension: "jsonl", subdirectory: "Fixtures"))
+        let lines = try Data(contentsOf: url).split(separator: UInt8(ascii: "\n"))
+        #expect(try lines.compactMap(StateEvent.read) == [.creationRemoved(creationID), .machineRemoved(machineID)])
+        #expect(throws: DecodingError.self) { try StateEvent.read(Data(#"{"event":"machine"}"#.utf8)) }
+    }
+
     @Test func stateEvents() throws {
         let completed = CreationSnapshot(
             id: creationID, name: "Web", os: os, status: "Preparing disk…", fraction: 1, errorMessage: nil, machineID: machineID

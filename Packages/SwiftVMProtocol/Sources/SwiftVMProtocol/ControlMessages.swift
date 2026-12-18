@@ -4,6 +4,8 @@ import Foundation
 public struct ControlRequest: Codable, Sendable, Equatable {
     public enum Command: String, Codable, Sendable, CaseIterable {
         case list
+        /// Follow the initial library snapshot with one StateEvent per line.
+        case subscribe
         case start
         /// Ask the guest to shut down and wait until it has.
         case stop
@@ -353,7 +355,7 @@ extension ControlRequest {
 extension ControlRequest.Command {
     /// Whether a successful answer is followed by a byte stream instead of further requests.
     public var opensStream: Bool {
-        self == .console || self == .vsock || self == .job || self == .control
+        self == .subscribe || self == .console || self == .vsock || self == .job || self == .control
     }
 }
 

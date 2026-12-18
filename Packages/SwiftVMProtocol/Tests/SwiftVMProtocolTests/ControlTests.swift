@@ -54,8 +54,9 @@ import Testing
         #expect(decoded.machines.first?.details == nil)
     }
 
-    @Test func theConsoleSocketAndJobRequestsOpenAStream() {
-        #expect(ControlRequest.Command.allCases.filter(\.opensStream) == [.console, .vsock, .job, .control])
+    @Test func requestsThatOpenAStream() throws {
+        #expect(ControlRequest.Command.allCases.filter(\.opensStream) == [.subscribe, .console, .vsock, .job, .control])
+        try checkFixture("Subscribe", ControlRequest(command: .subscribe))
     }
 
     @Test func aJobTravelsInItsRequest() throws {
