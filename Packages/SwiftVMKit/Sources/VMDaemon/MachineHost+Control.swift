@@ -35,13 +35,13 @@ extension MachineHost {
                 note: BridgedNetworking.isEntitled ? nil : BridgedNetworking.Failure.notEntitled.localizedDescription,
                 networkInterfaces: BridgedNetworking.interfaces.map { .init(identifier: $0.id, name: $0.name) }
             )
-        case .create, .createWithSSHIdentity:
+        case .create, .createWithSSHIdentity, .createFromForm:
             guard let parameters = request.create else { return .failure("Missing creation parameters.") }
             if let problem = parameters.sshIdentityProblem { return .failure(problem) }
             guard (request.command == .createWithSSHIdentity) == parameters.hasExplicitSSHIdentity else {
                 return .failure("Explicit SSH selection requires an identity and the create-with-ssh-identity command.")
             }
-            return await createMachine(parameters)
+            return await createMachine(parameters, fromForm: request.command == .createFromForm)
         case .usbList:
             guard usb.availability == .available else {
                 return .failure(USBPassthrough.Failure.unavailable(usb.availability).localizedDescription)
@@ -57,7 +57,7 @@ extension MachineHost {
                 }
                 distribution = found
             }
-            let listing = SetupScriptCatalog.listing()
+            let listing = SetupScriptCatalog.listing(in: scriptsDirectory)
             let scripts = listing.scripts.filter { script in distribution.map(script.supports) ?? true }.map { script in
                 SetupScriptSummary(
                     id: script.id, name: script.name, summary: script.summary, category: script.category, systems: script.systems,
@@ -66,7 +66,7 @@ extension MachineHost {
                 )
             }
             // Where a script of one's own goes, and which of the files there aren't taken for one.
-            let folder = (SetupScriptCatalog.userDirectory.path as NSString).abbreviatingWithTildeInPath
+            let folder = (scriptsDirectory.path as NSString).abbreviatingWithTildeInPath
             let skipped = listing.skipped.map { "Not a setup script: \($0.fileName). \($0.reason)" }
             let note = (["Your own scripts go in \(folder)."] + skipped).joined(separator: "\n")
             return ControlResponse(ok: true, note: note, setupScripts: scripts)

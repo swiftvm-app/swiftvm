@@ -7,6 +7,9 @@ extension MachineHost {
     /// request mustn't clear an error that the client hasn't seen yet.
     func clientAction(_ request: ControlRequest) async throws -> ControlResponse? {
         switch request.command {
+        case .distributions, .scriptCatalog, .readSetupScript, .saveSetupScript, .makeScriptsDirectory, .validateSetup,
+             .restoreImage, .detectWindowsISO, .inspectWindowsISO, .nameAvailable, .validateAccount:
+            return try await creationChoice(request)
         case .addMachine:
             let url = try request.localURL()
             guard url.pathExtension == VMBundle.pathExtension else {

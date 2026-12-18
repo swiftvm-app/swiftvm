@@ -92,6 +92,7 @@ public final class MachineHost {
     @ObservationIgnored var isClosingDown = false
 
     let guestAgentProgram: URL?
+    let scriptsDirectory: URL
 
     @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
     @ObservationIgnored public var initialWindowsDisplay: (@MainActor () -> DisplayConfiguration)?
@@ -101,9 +102,11 @@ public final class MachineHost {
 
     public init(
         qemuInstallation: QEMUInstallation?, guestAgentProgram: URL?, ownership: LibraryOwnership? = nil,
-        defaultsDomain: String? = AppIdentity.current.bundleIdentifier, sshWriter: SSHConfigWriter? = nil
+        defaultsDomain: String? = AppIdentity.current.bundleIdentifier, sshWriter: SSHConfigWriter? = nil,
+        scriptsDirectory: URL = SetupScriptCatalog.userDirectory
     ) throws {
         self.guestAgentProgram = guestAgentProgram
+        self.scriptsDirectory = scriptsDirectory
         libraryOwnership = try ownership ?? LibraryOwnership()
         library = VMLibrary(rootDirectory: libraryOwnership.directory)
         templates = VMTemplateLibrary(rootDirectory: libraryOwnership.directory)

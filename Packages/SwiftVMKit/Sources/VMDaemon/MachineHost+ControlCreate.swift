@@ -24,28 +24,52 @@ extension MachineHost {
         }
     }
 
-    func createMachine(_ parameters: ControlRequest.CreateParameters) async -> ControlResponse {
+    func createMachine(_ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
+        if fromForm {
+            guard let name = parameters.name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return .failure("Enter a name for the virtual machine.")
+            }
+            if let count = parameters.cpuCount, !(1...HostResources.cpuCount).contains(count), parameters.template == nil {
+                return .failure("Choose between 1 and \(HostResources.cpuCount) processors.")
+            }
+            if parameters.logsInAutomatically != nil, parameters.distribution != ControlRequest.CreateParameters.macOS {
+                return .failure("Automatic login is a macOS setting.")
+            }
+        } else if parameters.installerURL != nil || parameters.scriptSources != nil || parameters.windowsDisplay != nil
+                    || parameters.fullName != nil || parameters.logsInAutomatically != nil {
+            return .failure("These settings need create-from-form.")
+        }
         if let template = parameters.template {
-            return await createMachine(fromTemplate: template, parameters)
+            return await createMachine(fromTemplate: template, parameters, fromForm: fromForm)
         }
         if parameters.distribution == ControlRequest.CreateParameters.windows {
-            return await createWindowsMachine(parameters)
+            return await createWindowsMachine(parameters, fromForm: fromForm)
         }
         let isMac = parameters.distribution == ControlRequest.CreateParameters.macOS
+        let installer: LinuxInstallerRequest.Media?
+        if fromForm, !isMac, parameters.installerPath != nil || parameters.installerURL != nil {
+            do {
+                installer = try parameters.linuxInstaller()
+            } catch {
+                return .failure(error.localizedDescription)
+            }
+        } else {
+            installer = nil
+        }
         let distribution = DistributionCatalog.quickCreate.first { $0.id == parameters.distribution }
-        guard isMac || distribution != nil else {
+        guard isMac || distribution != nil || installer != nil else {
             let systems = [ControlRequest.CreateParameters.macOS, ControlRequest.CreateParameters.windows] + DistributionCatalog.quickCreate.map(\.id)
             return .failure("Unknown system “\(parameters.distribution)”. Available: \(systems.joined(separator: ", ")).")
         }
-        if parameters.installerPath != nil {
+        if installer == nil, parameters.installerPath != nil || parameters.installerURL != nil {
             return .failure("--iso is for Windows. Linux installs from its image, and macOS from a restore image (--ipsw).")
         }
         let family: GuestFamily = isMac ? .macOS : .linux
         var setupScripts: [SetupScript] = []
-        if let asked = parameters.scripts, !asked.isEmpty {
+        if parameters.scripts?.isEmpty == false {
             guard let distribution else { return .failure("A setup script is for a Linux image, not for macOS.") }
             do {
-                setupScripts = try SetupScriptCatalog.scripts(for: asked, distribution: distribution)
+                setupScripts = try await parameters.selectedScripts(for: distribution, in: scriptsDirectory)
             } catch SetupScript.ScriptError.unknown(let name, let system, let available) {
                 return .failure(SetupScript.ScriptError.unknown(name: name, system: system, available: available).localizedDescription)
             } catch {
@@ -123,7 +147,14 @@ extension MachineHost {
         }
 
         let start: () -> MachineCreation
-        if let distribution {
+        if let installer {
+            let request = LinuxInstallerRequest(
+                name: name, media: installer, cpuCount: cpuCount, memorySize: memorySize, diskCapacity: diskCapacity,
+                nestedVirtualization: usesNestedVirtualization, compressesDisk: compressesDisk,
+                acceleratesGraphics: acceleratesGraphics, location: location
+            )
+            start = { self.create(request) }
+        } else if let distribution {
             // A name that was asked for has to be one Linux takes. Without one, the Mac user's is made to fit.
             let userName = parameters.user ?? CloudInitSeed.userName(from: NSUserName())
             if let problem = CloudInitSeed.problem(withUserName: userName) {
@@ -175,9 +206,7 @@ extension MachineHost {
                 }
                 // Without the key nothing signs in over SSH by itself, so Remote Login stays off, as it
                 // does when the form is told the same.
-                let provisioning = GuestProvisioning(
-                    fullName: NSFullUserName(), userName: userName, password: password, enablesRemoteLogin: installsSSHKey
-                )
+                let provisioning = parameters.macAccount(user: userName, password: password)
                 do {
                     try provisioning.validateForMacOS()
                 } catch {
@@ -204,11 +233,12 @@ extension MachineHost {
             )
             start = { self.create(request) }
         }
-        return await finishCreating(named: name, starting: parameters.start, start)
+        return await finishCreating(named: name, starting: parameters.start, fromForm: fromForm, start)
     }
 
     /// Installs Windows into a new machine, from Microsoft's download or the disc that `--iso` names.
-    private func createWindowsMachine(_ parameters: ControlRequest.CreateParameters) async -> ControlResponse {
+    private func createWindowsMachine(_ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
+        guard parameters.installerURL == nil else { return .failure("Choose a local Windows installer or download Windows.") }
         guard parameters.scripts == nil else { return .failure("Setup scripts are for Linux machines.") }
         guard parameters.rosetta == nil else { return .failure("Rosetta is for Linux guests. Windows on Arm runs x86-64 programs by itself.") }
         guard parameters.nestedVirtualization == nil else { return .failure("--nested-virt is for Linux guests.") }
@@ -261,15 +291,25 @@ extension MachineHost {
         let selectedKey: SSHKeyManager.KeyPair?
         do { selectedKey = try await selectedSSHKey(for: parameters) }
         catch { return .failure(error.localizedDescription) }
+        let display: DisplayConfiguration
+        if let size = parameters.windowsDisplay {
+            guard (1...8192).contains(size.width), (1...8192).contains(size.height), (1...4).contains(size.scale) else {
+                return .failure("Choose a valid Windows display size and scale.")
+            }
+            display = DisplayConfiguration(widthInPixels: size.width, heightInPixels: size.height,
+                                           pixelsPerInch: Int((size.scale * 72).rounded()), adapter: .framebuffer)
+        } else {
+            display = initialWindowsDisplay?() ?? DisplayConfiguration(widthInPixels: 2560, heightInPixels: 1600, adapter: .framebuffer)
+        }
         let request = WindowsInstallRequest(
             name: name,
             media: media,
             cpuCount: parameters.cpuCount ?? HostResources.recommendedCPUCount(for: .windows),
             memorySize: parameters.memoryGigabytes.map { UInt64($0) * HostResources.gibibyte } ?? HostResources.recommendedMemorySize(for: .windows),
             diskCapacity: parameters.diskGigabytes.map { UInt64($0) * HostResources.gibibyte } ?? HostResources.recommendedDiskCapacity(for: .windows),
-            display: initialWindowsDisplay?() ?? DisplayConfiguration(widthInPixels: 2560, heightInPixels: 1600, adapter: .framebuffer),
+            display: display,
             userName: userName,
-            fullName: NSFullUserName(),
+            fullName: parameters.fullName ?? NSFullUserName(),
             password: password,
             installsSSHKey: parameters.installsSSHKey ?? true,
             selectedSSHKey: selectedKey,
@@ -277,14 +317,15 @@ extension MachineHost {
             acceleratesGraphics: parameters.acceleratesGraphics ?? false,
             location: location
         )
-        return await finishCreating(named: name, starting: parameters.start) { self.create(request) }
+        return await finishCreating(named: name, starting: parameters.start, fromForm: fromForm) { self.create(request) }
     }
 
     /// Makes a machine from a template, which brings its system, its account and whatever was set up
     /// in it. Its name, its hardware and where it is kept are the new machine's own.
-    private func createMachine(fromTemplate identifier: String, _ parameters: ControlRequest.CreateParameters) async -> ControlResponse {
+    private func createMachine(fromTemplate identifier: String, _ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
         guard parameters.user == nil, parameters.password == nil, parameters.restoreImagePath == nil,
-              parameters.installerPath == nil, parameters.scripts == nil, parameters.rosetta == nil,
+              parameters.installerPath == nil, parameters.installerURL == nil, parameters.scripts == nil, parameters.rosetta == nil,
+              parameters.fullName == nil, parameters.logsInAutomatically == nil, parameters.windowsDisplay == nil,
               parameters.nestedVirtualization == nil,
               parameters.installsSSHKey == nil, parameters.compressed == nil, parameters.acceleratesGraphics == nil
         else {
@@ -329,7 +370,7 @@ extension MachineHost {
             memorySize: parameters.memoryGigabytes.map { UInt64($0) * HostResources.gibibyte },
             diskCapacity: diskCapacity, location: location
         )
-        return await finishCreating(named: name, starting: parameters.start) { self.create(request) }
+        return await finishCreating(named: name, starting: parameters.start, fromForm: fromForm) { self.create(request) }
     }
 
     /// The folder a machine is to be created in, made sure that it can be kept there. `nil` is the folder
@@ -346,7 +387,7 @@ extension MachineHost {
 
     /// Has `start` create the machine called `name`, waits until it is in the library, starts it if
     /// that was asked for, and answers for all of it.
-    private func finishCreating(named name: String, starting startsMachine: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
+    private func finishCreating(named name: String, starting startsMachine: Bool, fromForm: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
         // The app could quit or another request could claim the name while checking an image or key.
         guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
         guard !isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
@@ -359,7 +400,7 @@ extension MachineHost {
             // Machines made from the command line are often worked by scripts and AI agents, which
             // shouldn't be handed whatever was copied on this Mac. `swiftvm share-clipboard` turns it on.
             var note: String?
-            if machine.configuration.clipboard.isShared {
+            if !fromForm, machine.configuration.clipboard.isShared {
                 do {
                     try machine.updateConfiguration { $0.clipboard.isShared = false }
                 } catch {
@@ -371,7 +412,7 @@ extension MachineHost {
                     return .failure("“\(machine.name)” was created but not started, because \(AppIdentity.current.name) is quitting.")
                 }
                 await machine.start()
-                if let error = machine.lastError {
+                if let error = machine.lastError, !fromForm {
                     machine.lastError = nil
                     return .failure("\(error.title): \(error.message)" + (note.map { " " + $0 } ?? ""))
                 }
@@ -381,7 +422,7 @@ extension MachineHost {
             return response
         case .failure(let error):
             // The caller reports the failure; don't leave a failed row behind in the menu bar panel.
-            dismissFailedCreations(named: name)
+            if !fromForm { dismissFailedCreations(named: name) }
             // Called off from the menu bar panel, or by `swiftvm delete` in another terminal.
             if error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return .failure("Creating “\(name)” was cancelled.")

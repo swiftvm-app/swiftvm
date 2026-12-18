@@ -29,11 +29,6 @@ extension MachineHost {
             edited.display.heightInPixels = height
         }
         if let resize = changes.automaticallyResizes { edited.display.automaticallyResizes = resize }
-        if let output = changes.outputEnabled { edited.audio.outputEnabled = output }
-        if let input = changes.inputEnabled {
-            guard edited.engine != .qemu else { throw VMError.invalidConfiguration("QEMU has no microphone.") }
-            edited.audio.inputEnabled = input
-        }
         if let tpm = changes.tpm {
             guard edited.os.family == .windows else { throw VMError.invalidConfiguration("A TPM is for Windows guests.") }
             edited.boot.tpm = tpm
@@ -49,12 +44,17 @@ extension MachineHost {
                 edited.boot.nestedVirtualization = nested
             }
         }
-        if linux, let shared = changes.sharesClipboard { edited.clipboard.isShared = shared }
+        if let shared = changes.sharesClipboard, linux, shared != edited.clipboard.isShared, machine.state != .stopped {
+            throw VMError.invalidConfiguration("Shut down “\(machine.name)” before changing clipboard sharing.")
+        }
         // The settings window disables these controls until shutdown, including during suspension.
         guard machine.state == .stopped || edited == machine.configuration else {
             throw VMError.invalidConfiguration("Shut down “\(machine.name)” before changing its hardware.")
         }
 
+        // The toolbar saves sound changes during a run for the next boot.
+        if let output = changes.outputEnabled { edited.audio.outputEnabled = output }
+        if let input = changes.inputEnabled { edited.audio.inputEnabled = input }
         if let name = changes.name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { edited.name = name }
         if let user = changes.sshUser?.trimmingCharacters(in: .whitespacesAndNewlines) {
             guard user.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else {

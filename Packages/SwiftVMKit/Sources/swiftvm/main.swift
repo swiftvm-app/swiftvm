@@ -1048,12 +1048,12 @@ case "ssh":
     fail("Couldn't run ssh: \(String(cString: strerror(errno)))")
 
 default:
-    // What is left takes a machine and nothing else. The USB commands are spelled `usb …`, above.
-    let others: [ControlRequest.Command] = [
-        .create, .createWithSSHIdentity, .list, .quit, .usbList, .usbAttach, .usbDetach, .usbAuto, .scripts, .job, .control, .allowAccessibility, .move,
-        .templates, .saveTemplate, .deleteTemplate, .renameTemplate, .shutdownOnce, .cloneCopyOnWrite, .subscribe,
+    // Only these commands take a machine and nothing else. A new socket request mustn't
+    // become a command-line command by itself.
+    let machineCommands: [ControlRequest.Command] = [
+        .start, .forceStop, .suspend, .discardState, .pause, .resume, .restart, .open, .delete, .plug, .unplug,
     ]
-    guard let command = ControlRequest.Command(rawValue: commandName), !others.contains(command) else {
+    guard let command = machineCommands.first(where: { $0.rawValue == commandName }) else {
         fail("Unknown command “\(commandName)”.\n\n\(overview)")
     }
     let response = send(ControlRequest(command: command, machine: requireMachine()))

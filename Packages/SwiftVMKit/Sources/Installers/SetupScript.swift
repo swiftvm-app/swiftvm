@@ -509,13 +509,17 @@ public enum SetupScriptCatalog {
     /// - Parameter distribution: The system they are wanted for, to say what there is for it when a name
     ///   isn't known. Whether each fits that system is for ``Swift/Collection/problem(for:memorySize:diskCapacity:maximumMemorySize:)``.
     public static func scripts(
-        for references: [String], distribution: LinuxDistribution, in directory: URL = userDirectory
+        for references: [String], distribution: LinuxDistribution, in directory: URL = userDirectory,
+        fileSources: [String: String] = [:]
     ) throws -> [SetupScript] {
         // Read once: the folder may change between one script and the next.
         let catalog = all(in: directory)
         return try references.map { reference in
             if reference.hasPrefix("/") {
-                return try SetupScript(contentsOf: URL(fileURLWithPath: reference))
+                let url = URL(fileURLWithPath: reference)
+                // A form keeps the file it read when the user picked it, even if the file changes.
+                if let source = fileSources[reference] { return try SetupScript(source: source, fileName: url.lastPathComponent) }
+                return try SetupScript(contentsOf: url)
             }
             guard let found = catalog.first(where: { $0.id == reference.lowercased() }) else {
                 throw SetupScript.ScriptError.unknown(

@@ -113,6 +113,18 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         /// ``ControlRequest/password``.
         case allowAccessibility = "allow-accessibility"
 
+        case createFromForm = "create-from-form"
+        case distributions
+        case scriptCatalog = "script-catalog"
+        case readSetupScript = "read-setup-script"
+        case saveSetupScript = "save-setup-script"
+        case makeScriptsDirectory = "make-scripts-directory"
+        case validateSetup = "validate-setup"
+        case restoreImage = "restore-image"
+        case detectWindowsISO = "detect-windows-iso"
+        case inspectWindowsISO = "inspect-windows-iso"
+        case nameAvailable = "name-available"
+        case validateAccount = "validate-account"
         case configure
         case startRecovery = "start-recovery"
         case restartAtWindowSize = "restart-at-window-size"
@@ -187,9 +199,15 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         public var password: String?
         /// macOS: absolute path of a restore image (IPSW) to install instead of downloading the latest.
         public var restoreImagePath: String?
-        /// Windows: absolute path of an installer disc image (ISO) to install instead of downloading
-        /// Windows from Microsoft.
+        /// An absolute path to a Windows ISO or, for create-from-form, a Linux installer ISO.
         public var installerPath: String?
+        /// Only a URL listed for this distribution in the host's installer catalog is accepted.
+        public var installerURL: String?
+        public var fullName: String?
+        public var logsInAutomatically: Bool?
+        public var windowsDisplay: DisplayPixels?
+        /// The contents of files picked for one machine, keyed by their absolute paths in scripts.
+        public var scriptSources: [String: String]?
         /// Linux: the setup scripts to run on the first start, in this order. Each is a name from the
         /// list of `scripts`, or the absolute path of a file: what starts with a `/`.
         public var scripts: [String]?
@@ -226,7 +244,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
             installerPath: String? = nil,
             scripts: [String]? = nil, location: String? = nil, rosetta: Bool? = nil, nestedVirtualization: Bool? = nil,
             compressed: Bool? = nil, acceleratesGraphics: Bool? = nil, installsSSHKey: Bool? = nil,
-            sshIdentityPath: String? = nil, usesManagedSSHKey: Bool? = nil, template: String? = nil, start: Bool = true
+            sshIdentityPath: String? = nil, usesManagedSSHKey: Bool? = nil, template: String? = nil, start: Bool = true,
+            installerURL: String? = nil, fullName: String? = nil, logsInAutomatically: Bool? = nil,
+            windowsDisplay: DisplayPixels? = nil, scriptSources: [String: String]? = nil
         ) {
             self.distribution = distribution
             self.name = name
@@ -237,6 +257,11 @@ public struct ControlRequest: Codable, Sendable, Equatable {
             self.password = password
             self.restoreImagePath = restoreImagePath
             self.installerPath = installerPath
+            self.installerURL = installerURL
+            self.fullName = fullName
+            self.logsInAutomatically = logsInAutomatically
+            self.windowsDisplay = windowsDisplay
+            self.scriptSources = scriptSources
             self.scripts = scripts
             self.location = location
             self.rosetta = rosetta
@@ -271,6 +296,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         }
     }
 
+    public var scriptSource: String?
     public var changes: ConfigurationChanges?
     public var messageID: UUID?
     public var creationID: UUID?
@@ -332,8 +358,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         control: ControlCall? = nil, timeout: Double? = nil, location: String? = nil, template: String? = nil,
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
         shutdownMechanism: String? = nil, changes: ConfigurationChanges? = nil, messageID: UUID? = nil,
-        creationID: UUID? = nil, decision: QuitDecision? = nil
+        creationID: UUID? = nil, decision: QuitDecision? = nil, scriptSource: String? = nil
     ) {
+        self.scriptSource = scriptSource
         self.changes = changes
         self.messageID = messageID
         self.creationID = creationID
@@ -619,6 +646,11 @@ public struct SetupScriptSummary: Codable, Sendable, Equatable {
     public var minimumDiskGigabytes: Int?
     /// Whether the app brings it. Otherwise it is from the user's folder of scripts.
     public var isBuiltIn: Bool
+    /// Additional metadata for the setup chooser. The command-line listing omits it.
+    public var isDesktop: Bool?
+    public var requiresPassword: Bool?
+    public var restartsWhenDone: Bool?
+    public var recommendsGraphicsAcceleration: Bool?
 
     public init(
         id: String, name: String, summary: String? = nil, category: String? = nil, systems: [String] = [],
@@ -745,6 +777,15 @@ public struct ControlResponse: Codable, Sendable, Equatable {
     public var networkInterfaces: [NetworkInterface]?
     /// The selected request's delivery, separately from what the app observed afterwards.
     public var shutdown: Shutdown?
+    public var distributions: [Distribution]?
+    public var scriptCatalog: ScriptCatalog?
+    public var scriptSource: String?
+    public var scriptsDirectory: String?
+    public var usesPreparedImage: Bool?
+    public var restoreImage: RestoreImage?
+    public var looksLikeWindows: Bool?
+    public var windowsLanguage: String?
+    public var nameAvailable: Bool?
 
     public init(
         ok: Bool, error: String? = nil, machines: [MachineSummary] = [], snapshots: [SnapshotSummary]? = nil, note: String? = nil,

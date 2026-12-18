@@ -42,7 +42,8 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
             qemuInstallation: nil, guestAgentProgram: nil,
             ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil,
             sshWriter: SSHConfigWriter(generatedConfigURL: directory.appending(path: "ssh_config"),
-                                       userConfigURL: directory.appending(path: ".ssh/config"))
+                                       userConfigURL: directory.appending(path: ".ssh/config")),
+            scriptsDirectory: directory.appending(path: "Scripts")
         )
         host.library.backendProvider = backend
     }
@@ -95,8 +96,10 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         #expect(machine.configuration == saved)
         var live = ControlRequest.ConfigurationChanges()
         live.capturesSystemKeys = !saved.keyboard.capturesSystemKeys
+        live.outputEnabled = !saved.audio.outputEnabled
         try #require(try await send(.init(command: .configure, machine: id, changes: live)).ok)
         #expect(backend.capturesSystemKeys == live.capturesSystemKeys)
+        #expect(try machine.bundle.loadConfiguration().audio.outputEnabled == live.outputEnabled)
         await machine.forceStop()
     }
 
