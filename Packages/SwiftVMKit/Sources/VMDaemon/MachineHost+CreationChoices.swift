@@ -5,6 +5,18 @@ import VMCore
 import VZEngine
 
 extension MachineHost {
+    static func suggestedUserName(for family: GuestFamily, from name: String) -> String {
+        switch family {
+        case .linux:
+            return CloudInitSeed.userName(from: name)
+        case .macOS:
+            let candidate = GuestProvisioning.problem(withUserName: name) == nil ? name : CloudInitSeed.userName(from: name)
+            return GuestProvisioning.problem(withUserName: candidate) == nil ? candidate : "user"
+        case .windows:
+            return WindowsSetup.problem(withUserName: name) == nil ? name : "user"
+        }
+    }
+
     func creationChoice(_ request: ControlRequest) async throws -> ControlResponse {
         var reply = ControlResponse(ok: true)
         switch request.command {
@@ -15,7 +27,7 @@ extension MachineHost {
             reply.nameAvailable = !name.isEmpty && !isNameTaken(name)
         case .validateAccount:
             guard let form = request.create else { return .failure("Missing account.") }
-            if let problem = try form.accountProblem() { return .failure(problem) }
+            if let problem = try form.accountProblem(interactive: request.interactive == true) { return .failure(problem) }
         case .restoreImage:
             let image: MacRestoreImage
             if request.location != nil {
@@ -29,7 +41,7 @@ extension MachineHost {
             reply.restoreImage = .init(
                 os: image.guestOS, majorVersion: image.majorVersion, supportsProvisioning: image.supportsProvisioning,
                 minimumCPUCount: image.requirements?.minimumCPUCount, minimumMemorySize: image.requirements?.minimumMemorySize,
-                isCached: cached, downloadSize: size
+                isCached: cached, downloadSize: size, minimumProvisioningVersion: GuestProvisioning.minimumMacOSMajorVersion
             )
         case .detectWindowsISO, .inspectWindowsISO:
             let url = try request.localURL()
@@ -78,6 +90,11 @@ extension MachineHost {
             )
         case .readSetupScript:
             let script = try SetupScript(contentsOf: request.localURL())
+            // Only the daemon has the source of scripts picked from the catalog.
+            if let selected = request.create?.scripts, !selected.isEmpty,
+               SetupScriptCatalog.all(in: directory).contains(where: { selected.contains($0.id) && $0.source == script.source }) {
+                return .failure("\(script.name) is added already.")
+            }
             reply.setupScripts = [SetupScriptSummary(script)]
             reply.scriptSource = script.source
         case .saveSetupScript:
@@ -143,19 +160,24 @@ extension ControlRequest.CreateParameters {
         )
     }
 
-    fileprivate func accountProblem() throws -> String? {
+    fileprivate func accountProblem(interactive: Bool) throws -> String? {
         let user = user?.trimmingCharacters(in: .whitespaces) ?? ""
         let password = password ?? ""
         switch distribution {
         case Self.macOS:
             if let problem = GuestProvisioning.problem(withUserName: user) { return problem }
+            if interactive && self.password == nil { return nil }
             guard !password.isEmpty else { return "Enter a password." }
             try macAccount(user: user, password: password).validateForMacOS()
         case Self.windows:
-            return WindowsSetup.problem(withUserName: user) ?? WindowsSetup.problem(withPassword: password)
+            if let problem = WindowsSetup.problem(withUserName: user) { return problem }
+            return interactive && self.password == nil ? nil : WindowsSetup.problem(withPassword: password)
         default:
             if let problem = CloudInitSeed.problem(withUserName: user) { return problem }
-            if installsSSHKey == false && password.isEmpty { return "Set a password or turn on SSH key sign-in." }
+            if installsSSHKey == false && password.isEmpty {
+                return interactive ? "Set a password or turn on SSH key sign-in, otherwise nobody can sign in."
+                    : "Set a password or turn on SSH key sign-in."
+            }
         }
         return nil
     }

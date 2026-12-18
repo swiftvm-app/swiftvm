@@ -95,6 +95,8 @@ the machine's `message`. Dismiss it by ID with `dismiss-message`.
 | `share` and `unshare` by path, `plug`, `unplug`, `share-clipboard`, `automation` | Read configuration errors from `message`. With a pending error, `share-clipboard` and `automation` return Summary only. |
 | `snapshot` | If saving succeeds but resuming fails, the reply includes the saved snapshot. Read the resume error from `message`. |
 | `forward` | Reply after saving the rule. Follow `portForwardStatuses` for the bind result. |
+| `create-from-form` | Select templates by UUID. After acceptance, success returns the machine. Failure or cancellation returns Ack. Follow `creation` and `creationRemoved` for the outcome. |
+| `validate-account` | Omit `password` for macOS or Windows to check just the account name. |
 | `compression`, `save-template`, `move` | Cancellation returns success with Summary, the template list or Ack, respectively. |
 
 ### Machines and power
@@ -201,7 +203,7 @@ needs the disc. A macOS password also requests accessibility access.
 | `distributions` | — | `distributions [Distribution]` with Linux cloud image availability and installers. |
 | `scripts` | `system string?` | `setupScripts [SetupScriptSummary]` and `note string` with folder and skipped files. An optional Linux cloud image ID filters the list. An unknown ID fails. |
 | `script-catalog` | — | `setupScripts [SetupScriptSummary]` with chooser metadata, `scriptsDirectory path` and `scriptCatalog ScriptCatalog`. |
-| `read-setup-script` | `location path` | `scriptSource string` and `setupScripts [SetupScriptSummary]` for the selected file. Invalid scripts fail. |
+| `read-setup-script` | `location path`, `create Create?` | `scriptSource string` and `setupScripts [SetupScriptSummary]` for the selected file. Rejects invalid files and files with the same contents as a catalog script selected in `create.scripts`. |
 | `save-setup-script` | `name string`, `scriptSource string` | `setupScripts [SetupScriptSummary]` for the new file in the user's scripts directory. |
 | `make-scripts-directory` | — | `scriptsDirectory path` after ensuring the directory exists. |
 | `validate-setup` | `create Create` | `usesPreparedImage bool`. Requires a Linux cloud image ID, memory and disk sizes. Checks script compatibility, order and resource requirements. |
@@ -312,7 +314,7 @@ measures space used on the host. Capacity is the virtual size.
 | Installer | `name string`, `url url` |
 | SetupScriptSummary | `id string`, `name string`, `summary string?`, `category string?`, `systems [string]` (empty for any), `minimumMemoryGigabytes int?`, `minimumDiskGigabytes int?`, `isBuiltIn bool`, `isDesktop bool?`, `requiresPassword bool?`, `restartsWhenDone bool?`, `recommendsGraphicsAcceleration bool?` |
 | ScriptCatalog | `skipped [Skipped]`, `newScriptTemplate string`, `maximumPerMachine int`. Each Skipped has `fileName string` and `reason string`. |
-| RestoreImage | `os GuestOS`, `majorVersion int`, `supportsProvisioning bool`, `minimumCPUCount int?`, `minimumMemorySize u64?`, `isCached bool`, `downloadSize int?`. Missing minimums mean this Mac cannot run the image. |
+| RestoreImage | `os GuestOS`, `majorVersion int`, `supportsProvisioning bool`, `minimumProvisioningVersion int?`, `minimumCPUCount int?`, `minimumMemorySize u64?`, `isCached bool`, `downloadSize int?`. Missing minimums mean this Mac cannot run the image. |
 | GuestOS | `family string`, `distribution string?`, `productName string?`, `build string?` |
 | DisplayPixels | `width int`, `height int` in pixels, `scale double` in pixels per point |
 
@@ -451,7 +453,7 @@ initial snapshot. Bring the app forward only when `interactive` is true.
 | `qemu QEMU` | `isAvailable bool`, `canAccelerateGraphics bool`, `canAccelerateWindowsGraphics bool`, `canUseD3DMetal bool` |
 | `windowsGraphics WindowsGraphics` | `d3dMetal url?`, `d3dMetalVersion string?`, `hasRosetta bool`, `directXBackend string?` (`dxmt` or `d3dMetal`) |
 | `isNestedVirtualizationSupported bool`, `isLinuxRosettaInstalled bool`, `cpuCount int`, `maximumGuestMemorySize u64`, `maximumDiskGigabytes int` | Host capabilities and limits |
-| `recommendations [Recommendation]` | Each has `family string`, `cpuCount int`, `memorySize u64` and `diskCapacity u64`. |
+| `recommendations [Recommendation]` | Each has `family string`, `cpuCount int`, `memorySize u64`, `diskCapacity u64` and a suggested `userName string?`. |
 | `generalError Message?`, `templateProblem Message?` | Host and template errors |
 | `unavailableMachines [UnavailableMachine]` | Each has `url url`, `name string`, `sshAlias string?`, `ipv4Addresses [string]` and `reason`. Its `kind string` is `diskNotConnected` with `volumeName string?` or `unreadable` with `message string`. |
 | `templates [Template]` | Each has `template VMTemplate`, `url url?` and `diskGrowthNote string`. |

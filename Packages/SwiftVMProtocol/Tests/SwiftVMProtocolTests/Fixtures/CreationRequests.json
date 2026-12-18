@@ -8,6 +8,7 @@
   {"command":"distributions"},
   {"command":"script-catalog"},
   {"command":"read-setup-script","location":"/tmp/file.sh"},
+  {"command":"read-setup-script","create":{"distribution":"arch","scripts":["omarchy"],"start":true},"location":"/tmp/file.sh"},
   {"command":"save-setup-script","name":"test","scriptSource":"true\n"},
   {"command":"make-scripts-directory"},
   {"command":"validate-setup","create":{"distribution":"arch","name":"Work","memoryGigabytes":8,"diskGigabytes":64,"user":"username","password":"password","scripts":["omarchy","/tmp/file.sh"],"scriptSources":{"/tmp/file.sh":"true\n"},"start":true}},

@@ -44,7 +44,8 @@ extension MachineHost {
                 .init(
                     family: family, cpuCount: HostResources.recommendedCPUCount(for: family),
                     memorySize: HostResources.recommendedMemorySize(for: family),
-                    diskCapacity: HostResources.recommendedDiskCapacity(for: family)
+                    diskCapacity: HostResources.recommendedDiskCapacity(for: family),
+                    userName: Self.suggestedUserName(for: family, from: NSUserName())
                 )
             },
             generalError: generalError, templateProblem: templateProblem, unavailableMachines: library.unavailableMachines,

@@ -40,9 +40,9 @@
         "maximumGuestMemorySize": 30064771072,
         "maximumDiskGigabytes": 8192,
         "recommendations": [
-          {"family": "macOS", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472},
-          {"family": "linux", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 68719476736},
-          {"family": "windows", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472}
+          {"family": "macOS", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"},
+          {"family": "linux", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 68719476736, "userName": "username"},
+          {"family": "windows", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"}
         ],
         "unavailableMachines": [
           {
@@ -250,9 +250,9 @@
       "maximumGuestMemorySize": 30064771072,
       "maximumDiskGigabytes": 8192,
       "recommendations": [
-        {"family": "macOS", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472},
-        {"family": "linux", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 68719476736},
-        {"family": "windows", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472}
+        {"family": "macOS", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"},
+        {"family": "linux", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 68719476736, "userName": "username"},
+        {"family": "windows", "cpuCount": 4, "memorySize": 8589934592, "diskCapacity": 137438953472, "userName": "username"}
       ],
       "unavailableMachines": [
         {

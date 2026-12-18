@@ -44,7 +44,7 @@ extension MachineHost {
             guard (request.command == .createWithSSHIdentity) == parameters.hasExplicitSSHIdentity else {
                 return .failure("Explicit SSH selection requires an identity and the create-with-ssh-identity command.")
             }
-            return await createMachine(parameters, fromForm: request.command == .createFromForm)
+            return await createMachine(parameters, source: request.command == .createFromForm ? (interactive ? .interactiveForm : .form) : .commandLine)
         case .usbList:
             guard usb.availability == .available else {
                 return .failure(USBPassthrough.Failure.unavailable(usb.availability).localizedDescription)

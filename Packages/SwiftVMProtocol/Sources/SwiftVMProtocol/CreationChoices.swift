@@ -57,6 +57,7 @@ extension ControlResponse {
         public let os: GuestOS
         public let majorVersion: Int
         public let supportsProvisioning: Bool
+        public let minimumProvisioningVersion: Int?
         public let minimumCPUCount: Int?
         public let minimumMemorySize: UInt64?
         public let isCached: Bool
@@ -64,11 +65,12 @@ extension ControlResponse {
 
         public init(
             os: GuestOS, majorVersion: Int, supportsProvisioning: Bool, minimumCPUCount: Int?,
-            minimumMemorySize: UInt64?, isCached: Bool, downloadSize: Int64?
+            minimumMemorySize: UInt64?, isCached: Bool, downloadSize: Int64?, minimumProvisioningVersion: Int? = nil
         ) {
             self.os = os
             self.majorVersion = majorVersion
             self.supportsProvisioning = supportsProvisioning
+            self.minimumProvisioningVersion = minimumProvisioningVersion
             self.minimumCPUCount = minimumCPUCount
             self.minimumMemorySize = minimumMemorySize
             self.isCached = isCached

@@ -67,7 +67,7 @@ struct NewMachineWindow: View {
             NewMachineView(request: request) { [model] id, startsImmediately in
                 if startsImmediately {
                     // Not brought forward: nobody asked for it just now, and an installation takes minutes.
-                    model.startShowingWindow(id, activatingApp: false)
+                    model.windows.showMachine(id, activatingApp: false)
                 }
             }
             // A file that is dropped starts the form over with that file chosen.

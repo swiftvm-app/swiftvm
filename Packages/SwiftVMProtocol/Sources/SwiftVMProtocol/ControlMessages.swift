@@ -313,6 +313,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     /// | `share` and `unshare` by path, `plug`, `unplug`, `share-clipboard`, `automation` | Read configuration errors from `message` on the stream. |
     /// | `snapshot` | A failed resume leaves the snapshot in the reply and the error on the stream. |
     /// | `forward` | Reply after saving. Read the bind result from `portForwardStatuses`. |
+    /// | `create-from-form` | Select templates by UUID. After acceptance, success returns the machine. Failure or cancellation returns Ack. Follow `creation` and `creationRemoved` for the outcome. |
+    /// | `validate-account` | Omit `password` for macOS or Windows to check just the account name. |
     /// | `compression`, `save-template`, `move` | Cancellation returns success. |
     public var interactive: Bool?
     /// For delete, the setting shown when the user confirmed removal.

@@ -33,6 +33,23 @@ extension ClientActionTests {
         #expect(vm.configuration.removableImages.first?.readOnly == true)
     }
 
+    @Test func interactiveCreationDistinguishesARejectedFormFromAFailedInstallation() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let iso = directory.appending(path: "Linux.iso")
+        try Data("disc".utf8).write(to: iso)
+        let form = ControlRequest.CreateParameters(
+            distribution: "linux", name: "Linux", diskGigabytes: 8, installerPath: iso.path, start: false
+        )
+        let request = ControlRequest(command: .createFromForm, create: form, interactive: true)
+        try Data().write(to: VMLibrary.stagingDirectory(in: host.library.machinesDirectory))
+        let accepted = try await send(request)
+        #expect(accepted.ok && accepted.machines.isEmpty)
+        #expect(host.creations.first?.errorMessage != nil)
+        // The name is held by the failed row. An attempt to reuse it fails before creation starts.
+        #expect(try await !send(request).ok)
+        #expect(host.creations.count == 1)
+    }
+
     @Test func catalogDownloadsMustBeFromTheSelectedDistribution() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let catalog = try await send(.init(command: .distributions))
@@ -60,6 +77,10 @@ extension ClientActionTests {
         let file = host.scriptsDirectory.appending(path: "work.sh")
         let picked = try await send(.init(command: .readSetupScript, location: file.path))
         let text = try #require(picked.scriptSource)
+        let duplicate = try await send(.init(
+            command: .readSetupScript, create: .init(distribution: "debian-13", scripts: ["work"]), location: file.path
+        ))
+        #expect(!duplicate.ok)
         try Data().write(to: file)
         let catalog = try await send(.init(command: .scriptCatalog))
         let skipped = try #require(catalog.scriptCatalog?.skipped.first)

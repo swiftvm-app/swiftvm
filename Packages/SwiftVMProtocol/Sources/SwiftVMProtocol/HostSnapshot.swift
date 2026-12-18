@@ -165,16 +165,18 @@ public struct HostSnapshot: Codable, Sendable, Equatable {
         public let cpuCount: Int
         public let memorySize: UInt64
         public let diskCapacity: UInt64
+        public let userName: String?
 
         private enum CodingKeys: String, CodingKey {
-            case family, cpuCount, memorySize, diskCapacity
+            case family, cpuCount, memorySize, diskCapacity, userName
         }
 
-        public init(family: GuestFamily, cpuCount: Int, memorySize: UInt64, diskCapacity: UInt64) {
+        public init(family: GuestFamily, cpuCount: Int, memorySize: UInt64, diskCapacity: UInt64, userName: String? = nil) {
             self.family = family
             self.cpuCount = cpuCount
             self.memorySize = memorySize
             self.diskCapacity = diskCapacity
+            self.userName = userName
         }
     }
 

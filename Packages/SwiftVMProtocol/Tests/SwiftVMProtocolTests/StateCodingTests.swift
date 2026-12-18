@@ -82,9 +82,9 @@ import Testing
             isNestedVirtualizationSupported: true, isLinuxRosettaInstalled: true,
             cpuCount: 12, maximumGuestMemorySize: 28 << 30, maximumDiskGigabytes: 8192,
             recommendations: [
-                .init(family: .macOS, cpuCount: 4, memorySize: 8 << 30, diskCapacity: 128 << 30),
-                .init(family: .linux, cpuCount: 4, memorySize: 8 << 30, diskCapacity: 64 << 30),
-                .init(family: .windows, cpuCount: 4, memorySize: 8 << 30, diskCapacity: 128 << 30),
+                .init(family: .macOS, cpuCount: 4, memorySize: 8 << 30, diskCapacity: 128 << 30, userName: "username"),
+                .init(family: .linux, cpuCount: 4, memorySize: 8 << 30, diskCapacity: 64 << 30, userName: "username"),
+                .init(family: .windows, cpuCount: 4, memorySize: 8 << 30, diskCapacity: 128 << 30, userName: "username"),
             ],
             generalError: nil, templateProblem: nil,
             unavailableMachines: [.init(

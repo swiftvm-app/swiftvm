@@ -1,7 +1,5 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
-import VMDaemon
 
 /// What the New Virtual Machine window shows for a machine that is made from a template: which
 /// template, and then the form for that one. With no template saved yet, it says how one is made.
@@ -10,7 +8,7 @@ struct TemplateSourceForm: View {
     @Binding var mode: NewMachineMode
     let onReady: (UUID, Bool) -> Void
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     /// The template that was picked. Until one is, it is the first of the list.
     @State private var templateID: UUID?
 
@@ -29,10 +27,10 @@ struct TemplateSourceForm: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                     ContentUnavailableView(
-                        model.host.templates.isDirectoryMissing ? "Templates Folder Unavailable" : "No Templates Yet",
+                        client.host?.isTemplatesDirectoryMissing == true ? "Templates Folder Unavailable" : "No Templates Yet",
                         systemImage: "square.stack.3d.up",
-                        description: Text(model.host.templates.isDirectoryMissing
-                            ? "The folder for templates, \(model.host.templates.directory.abbreviatedPath), isn't there. If it is on an external disk, connect the disk."
+                        description: Text(client.host?.isTemplatesDirectoryMissing == true
+                            ? "The folder for templates, \(client.host?.templatesDirectory.abbreviatedPath ?? ""), isn't there. If it is on an external disk, connect the disk."
                             : "Set up a virtual machine, shut it down, and choose Save as Template in its menu. Your saved templates will appear here.")
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,15 +42,15 @@ struct TemplateSourceForm: View {
         }
         .frame(height: mode.formHeight)
         // One may have been saved, or put in the folder by hand, since the folder was last read.
-        .onAppear { model.host.templates.load() }
+        .onAppear { client.perform(.init(command: .templates), failure: "Couldn't load templates") }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.host.templates.load()
+            client.perform(.init(command: .templates), failure: "Couldn't load templates")
         }
     }
 
     /// The template that was picked, for as long as it is there, and otherwise the first there is.
     private var template: VMTemplate? {
-        let templates = model.host.templates.templates
+        let templates = client.host?.templates.map(\.template) ?? []
         return templates.first { $0.id == templateID } ?? templates.first
     }
 
@@ -73,10 +71,10 @@ struct TemplateMachineForm: View {
     /// Called when the new machine is in the library; the flag says whether to start it right away.
     let onReady: (UUID, Bool) -> Void
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.dismiss) private var dismiss
 
-    @State private var name = ""
+    @State private var name = MachineName()
     @State private var settings: TemplateMachineSettings
     @State private var sheetMode = NewMachineMode.simple
 
@@ -96,11 +94,6 @@ struct TemplateMachineForm: View {
     private var effectiveMode: NewMachineMode { modeBinding.wrappedValue }
 
     var body: some View {
-        form
-            .onAppear { name = model.host.nameForMachine(from: template) }
-    }
-
-    private var form: some View {
         VStack(spacing: 0) {
             Form {
                 Section {
@@ -109,14 +102,14 @@ struct TemplateMachineForm: View {
                     }
                     if let selection {
                         Picker("Template", selection: selection) {
-                            ForEach(model.host.templates.templates) { template in
+                            ForEach(client.host?.templates.map(\.template) ?? []) { template in
                                 Text(template.name).tag(template.id)
                             }
                         }
                     } else {
                         LabeledContent("Template", value: template.name)
                     }
-                    TextField("Name", text: $name)
+                    MachineNameField(name: $name, suggestion: template.name)
                 } footer: {
                     Text("Makes a virtual machine with everything that was in “\(template.name)” when it was saved, on \(template.createdAt.formatted(date: .abbreviated, time: .omitted)). It gets a name, an address and an SSH name of its own.")
                 }
@@ -147,7 +140,7 @@ struct TemplateMachineForm: View {
                         if let diskProblem {
                             Text(diskProblem).foregroundStyle(.red)
                         } else if growsDisk {
-                            Text("The template's disk is \(templateDiskGigabytes) GB. \(GuestIntegration.diskGrowthNote(for: template.configuration))")
+                            Text("The template's disk is \(templateDiskGigabytes) GB. \(client.host?.templates.first(where: { $0.id == template.id })?.diskGrowthNote ?? "")")
                         }
                     }
 
@@ -160,14 +153,14 @@ struct TemplateMachineForm: View {
             .scrollBounceBehavior(.basedOnSize)
 
             Divider()
-            FormButtons(problem: nameProblem ?? diskProblem, canCreate: canCreate, takesDroppedFiles: source != nil, create: create)
+            FormButtons(problem: name.problem ?? diskProblem, canCreate: canCreate, takesDroppedFiles: source != nil, create: create)
         }
         .frame(height: effectiveMode.formHeight)
     }
 
     private var hardwareSummary: String {
         let memory = Int(settings.memoryGigabytes) == TemplateMachineSettings.memoryGigabytes(of: template)
-            ? template.configuration.memorySize : UInt64(settings.memoryGigabytes) * HostResources.gibibyte
+            ? template.configuration.memorySize : UInt64(settings.memoryGigabytes) << 30
         // Avoid converting an invalid typed disk size; validation is shown beside Create.
         return "\(settings.cpuCount) processors · \(Formatting.bytes(memory)) memory · \(settings.diskGigabytes) GB system disk"
     }
@@ -181,16 +174,16 @@ struct TemplateMachineForm: View {
     // A template may come from a Mac with more of either than this one has. What it has is on offer.
 
     private var maximumCPUCount: Int {
-        max(HostResources.cpuCount, template.configuration.cpuCount)
+        max(client.host?.cpuCount ?? 1, template.configuration.cpuCount)
     }
 
     private var maximumMemoryGigabytes: Double {
-        max(Double(HostResources.maximumGuestMemorySize / HostResources.gibibyte), Double(TemplateMachineSettings.memoryGigabytes(of: template)), 2)
+        max(Double((client.host?.maximumGuestMemorySize ?? 0) >> 30), Double(TemplateMachineSettings.memoryGigabytes(of: template)), 2)
     }
 
     /// A disk can grow, but it can't shrink: the template's size is the least there is.
     private var diskRange: ClosedRange<Int> {
-        templateDiskGigabytes...max(templateDiskGigabytes, HostResources.maximumDiskGigabytes)
+        templateDiskGigabytes...max(templateDiskGigabytes, client.host?.maximumDiskGigabytes ?? templateDiskGigabytes)
     }
 
     private var growsDisk: Bool {
@@ -198,15 +191,6 @@ struct TemplateMachineForm: View {
     }
 
     // MARK: Validation
-
-    private var trimmedName: String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var nameProblem: String? {
-        if trimmedName.isEmpty { return nil }
-        return model.host.isNameTaken(trimmedName) ? "That name is already in use." : nil
-    }
 
     private var diskProblem: String? {
         guard template.configuration.systemDisk != nil else { return nil }
@@ -217,16 +201,14 @@ struct TemplateMachineForm: View {
     }
 
     private var canCreate: Bool {
-        !trimmedName.isEmpty && nameProblem == nil && diskProblem == nil
+        name.isAvailable && diskProblem == nil
     }
 
     // MARK: Create
 
     private func create() {
         guard canCreate else { return }
-        let starts = settings.startsWhenReady
-        model.host.create(settings.request(name: trimmedName, template: template),
-            onReady: { machine in onReady(machine.id, starts) })
+        client.create(settings.request(name: name.trimmed, template: template), onReady: onReady)
         dismiss()
     }
 }

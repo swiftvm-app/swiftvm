@@ -58,7 +58,7 @@ struct TemplatesView: View {
             TemplateMachineForm(template: template) { [model] id, startsImmediately in
                 if startsImmediately {
                     // As for a machine made in the New Virtual Machine window.
-                    model.startShowingWindow(id, activatingApp: false)
+                    model.windows.showMachine(id, activatingApp: false)
                 }
             }
             .frame(width: 520)

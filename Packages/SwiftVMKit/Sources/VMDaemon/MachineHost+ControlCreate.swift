@@ -24,9 +24,13 @@ extension MachineHost {
         }
     }
 
-    func createMachine(_ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
+    enum CreationSource {
+        case commandLine, form, interactiveForm
+    }
+
+    func createMachine(_ parameters: ControlRequest.CreateParameters, source: CreationSource) async -> ControlResponse {
         var parameters = parameters
-        if fromForm {
+        if source != .commandLine {
             parameters.name = parameters.name?.trimmingCharacters(in: .whitespacesAndNewlines)
             parameters.user = parameters.user?.trimmingCharacters(in: .whitespaces)
             guard parameters.name?.isEmpty == false else {
@@ -48,14 +52,14 @@ extension MachineHost {
             return .failure("These settings need create-from-form.")
         }
         if let template = parameters.template {
-            return await createMachine(fromTemplate: template, parameters, fromForm: fromForm)
+            return await createMachine(fromTemplate: template, parameters, source: source)
         }
         if parameters.distribution == ControlRequest.CreateParameters.windows {
-            return await createWindowsMachine(parameters, fromForm: fromForm)
+            return await createWindowsMachine(parameters, source: source)
         }
         let isMac = parameters.distribution == ControlRequest.CreateParameters.macOS
         let installer: LinuxInstallerRequest.Media?
-        if fromForm, !isMac, parameters.installerPath != nil || parameters.installerURL != nil {
+        if source != .commandLine, !isMac, parameters.installerPath != nil || parameters.installerURL != nil {
             do {
                 installer = try parameters.linuxInstaller()
             } catch {
@@ -241,11 +245,11 @@ extension MachineHost {
             )
             start = { self.create(request) }
         }
-        return await finishCreating(named: name, starting: parameters.start, fromForm: fromForm, start)
+        return await finishCreating(named: name, starting: parameters.start, source: source, start)
     }
 
     /// Installs Windows into a new machine, from Microsoft's download or the disc that `--iso` names.
-    private func createWindowsMachine(_ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
+    private func createWindowsMachine(_ parameters: ControlRequest.CreateParameters, source: CreationSource) async -> ControlResponse {
         guard parameters.installerURL == nil else { return .failure("Choose a local Windows installer or download Windows.") }
         guard parameters.scripts == nil else { return .failure("Setup scripts are for Linux machines.") }
         guard parameters.rosetta == nil else { return .failure("Rosetta is for Linux guests. Windows on Arm runs x86-64 programs by itself.") }
@@ -325,12 +329,12 @@ extension MachineHost {
             acceleratesGraphics: parameters.acceleratesGraphics ?? false,
             location: location
         )
-        return await finishCreating(named: name, starting: parameters.start, fromForm: fromForm) { self.create(request) }
+        return await finishCreating(named: name, starting: parameters.start, source: source) { self.create(request) }
     }
 
     /// Makes a machine from a template, which brings its system, its account and whatever was set up
     /// in it. Its name, its hardware and where it is kept are the new machine's own.
-    private func createMachine(fromTemplate identifier: String, _ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
+    private func createMachine(fromTemplate identifier: String, _ parameters: ControlRequest.CreateParameters, source: CreationSource) async -> ControlResponse {
         guard parameters.user == nil, parameters.password == nil, parameters.restoreImagePath == nil,
               parameters.installerPath == nil, parameters.installerURL == nil, parameters.scripts == nil, parameters.rosetta == nil,
               parameters.fullName == nil, parameters.logsInAutomatically == nil, parameters.windowsDisplay == nil,
@@ -339,10 +343,9 @@ extension MachineHost {
         else {
             return .failure("A machine made from a template keeps the template's system and account. Only its name, processors, memory, disk size and folder can be set.")
         }
-        templates.load()
         let template: VMTemplate
         do {
-            template = try findTemplate(identifier)
+            template = try templateForEdit(identifier, interactive: source == .interactiveForm)
         } catch {
             return .failure(error.localizedDescription)
         }
@@ -378,7 +381,7 @@ extension MachineHost {
             memorySize: parameters.memoryGigabytes.map { UInt64($0) * HostResources.gibibyte },
             diskCapacity: diskCapacity, location: location
         )
-        return await finishCreating(named: name, starting: parameters.start, fromForm: fromForm) { self.create(request) }
+        return await finishCreating(named: name, starting: parameters.start, source: source) { self.create(request) }
     }
 
     /// The folder a machine is to be created in, made sure that it can be kept there. `nil` is the folder
@@ -395,7 +398,7 @@ extension MachineHost {
 
     /// Has `start` create the machine called `name`, waits until it is in the library, starts it if
     /// that was asked for, and answers for all of it.
-    private func finishCreating(named name: String, starting startsMachine: Bool, fromForm: Bool, _ start: () -> MachineCreation) async -> ControlResponse {
+    private func finishCreating(named name: String, starting startsMachine: Bool, source: CreationSource, _ start: () -> MachineCreation) async -> ControlResponse {
         // The app could quit or another request could claim the name while checking an image or key.
         guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
         guard !isNameTaken(name) else { return .failure(nameTakenProblem(name)) }
@@ -408,7 +411,7 @@ extension MachineHost {
             // Machines made from the command line are often worked by scripts and AI agents, which
             // shouldn't be handed whatever was copied on this Mac. `swiftvm share-clipboard` turns it on.
             var note: String?
-            if !fromForm, machine.configuration.clipboard.isShared {
+            if source == .commandLine, machine.configuration.clipboard.isShared {
                 do {
                     try machine.updateConfiguration { $0.clipboard.isShared = false }
                 } catch {
@@ -420,7 +423,7 @@ extension MachineHost {
                     return .failure("“\(machine.name)” was created but not started, because \(AppIdentity.current.name) is quitting.")
                 }
                 await machine.start()
-                if let error = machine.lastError, !fromForm {
+                if let error = machine.lastError, source == .commandLine {
                     machine.lastError = nil
                     return .failure("\(error.title): \(error.message)" + (note.map { " " + $0 } ?? ""))
                 }
@@ -429,8 +432,10 @@ extension MachineHost {
             response.note = note
             return response
         case .failure(let error):
+            // An interactive client follows the failed row or its removal on cancellation.
+            if source == .interactiveForm { return ControlResponse(ok: true) }
             // The caller reports the failure; don't leave a failed row behind in the menu bar panel.
-            if !fromForm { dismissFailedCreations(named: name) }
+            if source == .commandLine { dismissFailedCreations(named: name) }
             // Called off from the menu bar panel, or by `swiftvm delete` in another terminal.
             if error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return .failure("Creating “\(name)” was cancelled.")

@@ -43,49 +43,49 @@ extension MachineHost {
         creations.filter { $0.errorMessage == nil }
     }
 
-    /// Starts creating a machine from a cloud image. `onReady` runs once it is in the library.
+    /// Starts creating a machine from a cloud image.
     @discardableResult
-    public func create(_ request: LinuxQuickCreateRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: LinuxQuickCreateRequest) -> MachineCreation {
         let os = GuestOS(family: .linux, distribution: request.distribution.distribution, productName: request.distribution.name)
-        return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
+        return run(MachineCreation(name: request.name, os: os)) { creation in
             try await self.performQuickCreate(request, os: os, creation: creation)
         }
     }
 
     /// Starts creating an empty machine with an installer ISO attached.
     @discardableResult
-    public func create(_ request: LinuxInstallerRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: LinuxInstallerRequest) -> MachineCreation {
         var os = GuestOS(family: .linux)
         if case .download(let distribution, _) = request.media {
             os = GuestOS(family: .linux, distribution: distribution.distribution, productName: distribution.name)
         }
-        return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
+        return run(MachineCreation(name: request.name, os: os)) { creation in
             try await self.performInstallerCreate(request, os: os, creation: creation)
         }
     }
 
     /// Starts installing macOS into a new machine.
     @discardableResult
-    public func create(_ request: MacInstallRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: MacInstallRequest) -> MachineCreation {
         let os = request.image?.guestOS ?? GuestOS(family: .macOS)
-        return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
+        return run(MachineCreation(name: request.name, os: os)) { creation in
             try await self.performMacInstall(request, creation: creation)
         }
     }
 
     /// Starts installing Windows into a new machine.
     @discardableResult
-    public func create(_ request: WindowsInstallRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
+    public func create(_ request: WindowsInstallRequest) -> MachineCreation {
         let os = GuestOS(family: .windows, productName: "Windows 11")
-        return run(MachineCreation(name: request.name, os: os), onReady: onReady) { creation in
+        return run(MachineCreation(name: request.name, os: os)) { creation in
             try await self.performWindowsInstall(request, os: os, creation: creation)
         }
     }
 
     /// Starts making a machine from a template.
     @discardableResult
-    public func create(_ request: TemplateCreateRequest, onReady: @escaping @MainActor (VirtualMachine) -> Void = { _ in }) -> MachineCreation {
-        run(MachineCreation(name: request.name, os: request.template.configuration.os), onReady: onReady) { creation in
+    public func create(_ request: TemplateCreateRequest) -> MachineCreation {
+        run(MachineCreation(name: request.name, os: request.template.configuration.os)) { creation in
             try await self.performTemplateCreate(request, creation: creation)
         }
     }
@@ -103,7 +103,6 @@ extension MachineHost {
 
     private func run(
         _ creation: MachineCreation,
-        onReady: @escaping @MainActor (VirtualMachine) -> Void,
         operation: @escaping @MainActor (MachineCreation) async throws -> VirtualMachine
     ) -> MachineCreation {
         creations.append(creation)
@@ -113,7 +112,6 @@ extension MachineHost {
                 creation.machineID = machine.id
                 creations.removeAll { $0.id == creation.id }
                 creation.onFinish?(.success(machine))
-                onReady(machine)
             } catch {
                 let isCancellation = error is CancellationError || (error as? URLError)?.code == .cancelled
                 if isCancellation {

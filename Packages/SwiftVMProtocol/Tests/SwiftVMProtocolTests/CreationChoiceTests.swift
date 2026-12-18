@@ -25,6 +25,7 @@ import Testing
             .init(command: .distributions),
             .init(command: .scriptCatalog),
             .init(command: .readSetupScript, location: "/tmp/file.sh"),
+            .init(command: .readSetupScript, create: .init(distribution: "arch", scripts: ["omarchy"]), location: "/tmp/file.sh"),
             .init(command: .saveSetupScript, name: "test", scriptSource: "true\n"),
             .init(command: .makeScriptsDirectory),
             .init(command: .validateSetup, create: linux),
@@ -64,7 +65,8 @@ import Testing
         var image = ControlResponse(ok: true)
         image.restoreImage = .init(
             os: .init(family: .macOS, productName: "macOS 27.0", build: "26A434"), majorVersion: 27,
-            supportsProvisioning: true, minimumCPUCount: 2, minimumMemorySize: 4 << 30, isCached: false, downloadSize: 16 << 30
+            supportsProvisioning: true, minimumCPUCount: 2, minimumMemorySize: 4 << 30, isCached: false, downloadSize: 16 << 30,
+            minimumProvisioningVersion: 27
         )
         var detected = ControlResponse(ok: true)
         detected.looksLikeWindows = true
