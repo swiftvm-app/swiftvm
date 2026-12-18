@@ -97,7 +97,7 @@ public final class MachineHost {
 
     @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
     @ObservationIgnored public var initialWindowsDisplay: (@MainActor () -> DisplayConfiguration)?
-    @ObservationIgnored public var showMachine: (@MainActor (VirtualMachine, Bool) -> Bool)?
+    @ObservationIgnored public var showMachine: (@MainActor (VirtualMachine) -> Bool)?
     @ObservationIgnored public var isShowingModal: (@MainActor () -> Bool)?
     @ObservationIgnored public var onQuitUnattended: (@MainActor () -> Void)?
 

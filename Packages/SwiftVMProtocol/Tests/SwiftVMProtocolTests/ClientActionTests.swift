@@ -31,8 +31,8 @@ import Testing
         var windows = ControlRequest.ConfigurationChanges()
         windows.tpm = true
         let requests: [ControlRequest] = [
-            .init(command: .start, machine: id, fromSnapshot: true),
-            .init(command: .delete, machine: id, fromSnapshot: true, deletePermanently: false),
+            .init(command: .start, machine: id, interactive: true),
+            .init(command: .delete, machine: id, interactive: true, deletePermanently: false),
             .init(command: .configure, machine: id, changes: edit),
             .init(command: .configure, machine: id, changes: windows),
             .init(command: .share, machine: id, folders: [.init(path: "/Projects", readOnly: true)]),

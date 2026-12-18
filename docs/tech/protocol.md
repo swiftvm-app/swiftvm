@@ -63,7 +63,7 @@ offering three features.
 | `protocolVersion int` | Highest major version the host speaks, currently 1 |
 | `oldestClientVersion int` | Lowest client version served, currently 1 |
 | `programVersion string` | Host bundle's short version, or `development` without one |
-| `features [string]` | Supported command names other than `hello`, plus `snapshot-actions` for selections from the state stream and `display` when the host serves XPC displays |
+| `features [string]` | Supported command names other than `hello`, plus `interactive` for [interactive requests](#actions-from-the-state-stream) and `display` when the host serves XPC displays |
 
 A host reports its range even to a newer client. Check that the client's
 version falls within it, inclusive, and that each feature is listed before
@@ -76,20 +76,26 @@ that an existing reader would misinterpret calls for a new major version.
 
 ### Actions from the state stream
 
-When the host offers `snapshot-actions`, a client following the state
-stream can send `fromSnapshot: true` for edits and power actions.
-Supply UUIDs for the machine, snapshot and template, and the USB device
-number for attach and detach. A missing ID cannot select another item by
-name or serial number. For `delete`, send `deletePermanently` with the
-boolean the user confirmed. A missing or changed setting prevents deletion.
+When `hello` offers `interactive`, set `"interactive":true` for a request
+sent on behalf of a person acting in a client that follows the state stream.
+Omit it or send `false` for the ordinary command-line behavior below.
+Read `ok` and `error` on every reply. Validation and operations that throw
+still fail the request. An accepted action can report a later failure in
+the machine's `message`. Dismiss it by ID with `dismiss-message`.
 
-Machine errors and notices stay on the stream until dismissed. Read request
-failures from the reply as usual. The `stop` and `restart` replies report
-the state after asking the guest. Follow the stream for completion.
-The `forward` reply confirms that the forward was saved. The stream
-reports whether the port opened.
-Cancelling a disk conversion or template save ends that operation
-without a failure alert.
+| Command | What changes when interactive |
+| --- | --- |
+| All non-stream requests with `machine` | Require the library UUID. Receiving a request leaves `lastError` alone, even if the client hasn't seen it yet. The host doesn't turn that error into a failure reply or clear it on reply. |
+| `revert`, `delete-snapshot`, `rename-snapshot`, `save-template` | A supplied `snapshot` must be a UUID on that machine. |
+| `delete-template`, `rename-template` | Require the template UUID. |
+| `usb-attach`, `usb-detach` | Require the decimal device ID as a string. A missing ID never selects another device by serial number or name. |
+| `delete` | Send `deletePermanently bool` with the value the person confirmed. A missing value or a mismatch with `settings.deletesMachinesPermanently` prevents deletion. Use `dismiss-creation` for a creation. |
+| `stop`, `restart` | Reply with Summary after asking the guest. Follow `state`, `isRestartPending` and `message` for the outcome. A power-button prompt sets `shutdownConfirmation.interactive` to true. |
+| `start`, `start-recovery`, `force-stop`, `pause`, `resume`, `suspend`, `discard-state`, `revert` | Read machine errors from `message` on the stream. |
+| `share` and `unshare` by path, `plug`, `unplug`, `share-clipboard`, `automation` | Read configuration errors from `message`. With a pending error, `share-clipboard` and `automation` return Summary only. |
+| `snapshot` | If saving succeeds but resuming fails, the reply includes the saved snapshot. Read the resume error from `message`. |
+| `forward` | Reply after saving the rule. Follow `portForwardStatuses` for the bind result. |
+| `compression`, `save-template` | Cancellation returns success with Summary or the template list, respectively. |
 
 ### Machines and power
 
@@ -422,10 +428,17 @@ field links a successful creation to the machine, which has its own ID.
 | `setupTitle string?`, `setupActivity string?`, `address string?`, `sshCommand string?` | Setup progress and guest access |
 | `message Message?`, `lastError Message?`, `notice Message?` | Current message, error and notice. A Message has `id uuid`, `title string`, `message string`, `copyableText string?`. |
 | `canSuspend bool`, `isRestartPending bool` | Available power actions and pending start |
+| `shutdownConfirmation ShutdownConfirmation?` | The guest is waiting for someone to confirm shutdown on its screen. |
 | `hasDisplay bool`, `displaySize DisplayPixels?`, `wantedDisplaySize DisplayPixels?`, `hasStartingDisplaySize bool`, `startsAtDisplaySize bool`, `isDisplaySharp bool` | Display presence, actual and requested sizes, startup sizing and sharpness |
 | `offersGuestTools bool`, `isInstallingGuestTools bool`, `guestToolsActionTitle string`, `guestToolsVersion string?` | Installation availability, progress, action label and connected version |
 | `isLocked bool`, `offersLock bool`, `hasAgentMountedSharedFolders bool`, `canShowGuestWindows bool` | Guest access, shared folders and Seamless availability |
 | `usbDevices [USBDevice]`, `portForwardStatuses map<Relay>` | Attached devices and relays keyed by forward UUID. Each Relay has `status string` (`starting`, `listening` or `failed`) and `reason string` on failure. |
+
+`ShutdownConfirmation` has `id uuid` and `interactive bool`. A `stop` or
+`restart` that reaches macOS through the power button sets it until the
+guest stops, the request expires or a forced stop begins. An agent shutdown
+doesn't set it. Show the machine window once per new ID, including on an
+initial snapshot. Bring the app forward only when `interactive` is true.
 
 ### Host state
 

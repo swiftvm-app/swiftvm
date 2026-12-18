@@ -64,7 +64,7 @@ import VMCore
         let unavailable = await host.handle(open)
         #expect(!unavailable.ok)
         #expect(unavailable.error?.contains("SwiftVM app") == true)
-        host.showMachine = { requested, activate in requested === machine && !activate }
+        host.showMachine = { $0 === machine }
         #expect(await host.handle(open).ok)
 
         var askedToQuit = false

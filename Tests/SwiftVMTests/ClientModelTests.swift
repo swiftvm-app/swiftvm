@@ -5,14 +5,16 @@ import Testing
 
 func machineSnapshot(
     _ name: String, id: UUID = UUID(), os: GuestOS = GuestOS(family: .linux, productName: "Ubuntu 26.04 LTS"),
-    state: VMState = .stopped, activity: VMActivity? = nil, error: VMErrorInfo? = nil, notice: VMErrorInfo? = nil
+    state: VMState = .stopped, activity: VMActivity? = nil, error: VMErrorInfo? = nil, notice: VMErrorInfo? = nil,
+    shutdownConfirmation: ShutdownConfirmation? = nil
 ) -> MachineSnapshot {
     MachineSnapshot(
         id: id, bundlePath: "/Machines/\(id).swiftvm",
         configuration: VMConfiguration(id: id, name: name, os: os, cpuCount: 2, memorySize: 4 << 30, disks: []),
         state: state, activity: activity, activityProgress: nil, snapshots: [], usage: nil,
         allocatedDiskSize: 0, diskGrowthNote: "", setupTitle: nil, setupActivity: nil, address: nil, sshCommand: nil,
-        message: error ?? notice, lastError: error, notice: notice, canSuspend: false, isRestartPending: false, hasDisplay: false,
+        message: error ?? notice, lastError: error, notice: notice, canSuspend: false, isRestartPending: false,
+        shutdownConfirmation: shutdownConfirmation, hasDisplay: false,
         displaySize: nil, wantedDisplaySize: nil, hasStartingDisplaySize: false, startsAtDisplaySize: false,
         isDisplaySharp: false, offersGuestTools: false, isInstallingGuestTools: false, guestToolsActionTitle: "",
         guestToolsVersion: nil, isLocked: false, offersLock: false, hasAgentMountedSharedFolders: false,
@@ -65,6 +67,28 @@ func machineSnapshot(
         #expect(model.creations.isEmpty)
         #expect(model.machine(id: second.id) == nil)
         #expect(model.machines == [renamed, third])
+    }
+
+    @Test func eachShutdownConfirmationIsShownOnceAcrossUpdatesAndReconnects() {
+        let model = ClientModel()
+        let id = UUID()
+        let first = ShutdownConfirmation(interactive: false)
+        let second = ShutdownConfirmation(interactive: true)
+        var shown: [ShutdownConfirmation] = []
+        model.onShutdownConfirmation = { machineID, confirmation in
+            #expect(machineID == id)
+            shown.append(confirmation)
+        }
+        let mac = GuestOS(family: .macOS)
+        let waiting = machineSnapshot("Mac", id: id, os: mac, state: .stopping, shutdownConfirmation: first)
+        let snapshot = StateEvent.snapshot(.init(machines: [waiting], creations: [], host: host(cpuCount: 4)))
+        model.apply(snapshot)
+        model.apply(.machine(waiting))
+        model.apply(snapshot)
+        #expect(shown == [first])
+
+        model.apply(.machine(machineSnapshot("Mac", id: id, os: mac, state: .stopping, shutdownConfirmation: second)))
+        #expect(shown == [first, second])
     }
 
     @Test func aFreshSnapshotReplacesMissedChangesAndResetsBackoff() throws {

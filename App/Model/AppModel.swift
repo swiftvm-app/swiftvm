@@ -52,7 +52,13 @@ final class AppModel {
             _ = client.disconnected(error)
         }
         host.onGuestWindowsChange = { [weak self] machine in self?.seamlessSessions[machine.id]?.scheduleUpdate() }
-        host.showMachine = { [windows] machine, activatingApp in windows.showMachine(machine.id, activatingApp: activatingApp) }
+        host.showMachine = { [windows] machine in windows.showMachine(machine.id, activatingApp: false) }
+        client.onShutdownConfirmation = { [windows, weak client] id, confirmation in
+            windows.whenReady {
+                guard client?.machine(id: id)?.shutdownConfirmation == confirmation else { return }
+                windows.showMachine(id, activatingApp: confirmation.interactive)
+            }
+        }
         host.isShowingModal = { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
         host.onQuitUnattended = { AppDelegate.quitUnattended() }
         host.initialWindowsDisplay = { SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()) }

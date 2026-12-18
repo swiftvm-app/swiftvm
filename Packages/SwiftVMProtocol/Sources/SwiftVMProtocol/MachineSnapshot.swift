@@ -1,5 +1,17 @@
 import Foundation
 
+/// A power-button request that the guest asks someone to confirm on its screen.
+/// The ID distinguishes a second request even if the stream coalesces the end of the first.
+public struct ShutdownConfirmation: Codable, Sendable, Equatable, Identifiable {
+    public let id: UUID
+    public let interactive: Bool
+
+    public init(id: UUID = UUID(), interactive: Bool) {
+        self.id = id
+        self.interactive = interactive
+    }
+}
+
 /// The state of one machine, including the host and guest facts its controls depend on.
 public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
@@ -22,6 +34,7 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let notice: VMErrorInfo?
     public let canSuspend: Bool
     public let isRestartPending: Bool
+    public let shutdownConfirmation: ShutdownConfirmation?
 
     public let hasDisplay: Bool
     public let displaySize: DisplayPixels?
@@ -45,7 +58,7 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, bundlePath, configuration, state, activity, activityProgress, snapshots, usage
         case allocatedDiskSize, diskGrowthNote, setupTitle, setupActivity, address, sshCommand
-        case message, lastError, notice, canSuspend, isRestartPending
+        case message, lastError, notice, canSuspend, isRestartPending, shutdownConfirmation
         case hasDisplay, displaySize, wantedDisplaySize, hasStartingDisplaySize, startsAtDisplaySize, isDisplaySharp
         case offersGuestTools, isInstallingGuestTools, guestToolsActionTitle, guestToolsVersion
         case isLocked, offersLock, hasAgentMountedSharedFolders, canShowGuestWindows, usbDevices, portForwardStatuses
@@ -56,7 +69,8 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
         activity: VMActivity?, activityProgress: Double?, snapshots: [VMSnapshot], usage: ResourceUsage?,
         allocatedDiskSize: UInt64, diskGrowthNote: String, setupTitle: String?, setupActivity: String?,
         address: String?, sshCommand: String?, message: VMErrorInfo?, lastError: VMErrorInfo?, notice: VMErrorInfo?,
-        canSuspend: Bool, isRestartPending: Bool, hasDisplay: Bool, displaySize: DisplayPixels?,
+        canSuspend: Bool, isRestartPending: Bool, shutdownConfirmation: ShutdownConfirmation? = nil,
+        hasDisplay: Bool, displaySize: DisplayPixels?,
         wantedDisplaySize: DisplayPixels?, hasStartingDisplaySize: Bool, startsAtDisplaySize: Bool, isDisplaySharp: Bool,
         offersGuestTools: Bool, isInstallingGuestTools: Bool, guestToolsActionTitle: String, guestToolsVersion: String?,
         isLocked: Bool, offersLock: Bool, hasAgentMountedSharedFolders: Bool, canShowGuestWindows: Bool,
@@ -81,6 +95,7 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.notice = notice
         self.canSuspend = canSuspend
         self.isRestartPending = isRestartPending
+        self.shutdownConfirmation = shutdownConfirmation
         self.hasDisplay = hasDisplay
         self.displaySize = displaySize
         self.wantedDisplaySize = wantedDisplaySize

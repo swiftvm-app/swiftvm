@@ -70,6 +70,8 @@ public final class VirtualMachine: Identifiable {
     /// ignored the request or is waiting for someone to confirm it on its screen, so the machine counts as
     /// running again rather than staying stuck in ``VMState/stopping``.
     @ObservationIgnored public var shutdownRequestTimeout: Duration = .seconds(60)
+    /// Only a power-button request can leave the guest waiting for an answer on its screen.
+    package var shutdownConfirmation: ShutdownConfirmation?
     /// How often a shutdown request is repeated until the guest has acted on it. A request that arrives
     /// while the guest is still starting up is lost, because nothing is listening for the power button
     /// yet. Guests that answer with a question on their screen are only ever asked once.
@@ -1050,6 +1052,7 @@ public final class VirtualMachine: Identifiable {
             guard !Task.isCancelled, let self, state == .stopping else { return }
             // Whatever the guest does from here on is its own doing, not a restart we asked for.
             restartsAfterStop = false
+            shutdownConfirmation = nil
             state = .running
         }
     }
@@ -1062,6 +1065,7 @@ public final class VirtualMachine: Identifiable {
 
     private func performForceStop() async {
         guard state.isActive, let backend else { return }
+        shutdownConfirmation = nil
         state = .stopping
         do {
             try await backend.stop()
@@ -1405,6 +1409,7 @@ public final class VirtualMachine: Identifiable {
 
     private func finishStop(restarting: Bool = false) {
         restartsAfterStop = false
+        shutdownConfirmation = nil
         shutdownRequestExpiry?.cancel()
         shutdownRequestExpiry = nil
         // The setup disc and configuration still need this run's ownership.

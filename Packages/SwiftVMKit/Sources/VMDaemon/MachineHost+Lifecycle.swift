@@ -15,17 +15,13 @@ extension MachineHost {
 
     /// Asks the guest to shut down, or to restart once it has.
     ///
-    /// A guest with the guest tools just does it. macOS without them answers with a dialog on its own
-    /// screen, so the machine's window is brought up for someone to see it. Without an answer the machine
-    /// simply stays running.
-    ///
-    /// - Parameter activatingApp: Also bring the app forward for that dialog, for a request that was
-    ///   made by someone at this Mac rather than by the command-line tool.
+    /// macOS answers the power button with a dialog on its own screen. Tell clients who asked
+    /// so they can show the dialog without taking focus for a command-line request.
     @discardableResult
-    public func shutDown(_ machine: VirtualMachine, thenRestart: Bool = false, activatingApp: Bool = false) async -> ShutdownRequest? {
+    public func shutDown(_ machine: VirtualMachine, thenRestart: Bool = false, interactive: Bool = false) async -> ShutdownRequest? {
         let request = thenRestart ? await machine.restart() : await machine.shutDown()
         if request == .powerButton, machine.configuration.asksBeforeShuttingDown {
-            _ = showMachine?(machine, activatingApp)
+            machine.shutdownConfirmation = ShutdownConfirmation(interactive: interactive)
         }
         return request
     }

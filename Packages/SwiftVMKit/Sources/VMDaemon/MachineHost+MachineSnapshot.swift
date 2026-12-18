@@ -31,6 +31,7 @@ extension MachineHost {
             address: address(for: machine), sshCommand: sshCommand(for: machine),
             message: machine.message, lastError: machine.lastError, notice: machine.notice,
             canSuspend: machine.canSuspend, isRestartPending: machine.isRestartPending,
+            shutdownConfirmation: machine.shutdownConfirmation,
             hasDisplay: machine.hasDisplay, displaySize: machine.displaySize, wantedDisplaySize: machine.wantedDisplaySize,
             hasStartingDisplaySize: machine.hasStartingDisplaySize, startsAtDisplaySize: machine.startsAtDisplaySize,
             isDisplaySharp: machine.isDisplaySharp,

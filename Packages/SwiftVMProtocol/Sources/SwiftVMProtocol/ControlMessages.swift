@@ -8,7 +8,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         /// Follow the initial library snapshot with one StateEvent per line.
         case subscribe
         case start
-        /// Ask the guest to shut down and wait until it has.
+        /// Ask the guest to shut down. Only a noninteractive request waits for it to stop.
         case stop
         /// One selected graceful request, without fallback or repetition. Older apps must reject it.
         case shutdownOnce = "shutdown-once"
@@ -297,8 +297,24 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         }
     }
 
-    /// The caller selects items by ID and receives machine messages through the state stream.
-    public var fromSnapshot: Bool?
+    /// True for a request sent on behalf of a person acting in a client that follows the state stream.
+    /// Check for the `interactive` feature first. Omitted or false means ordinary command-line behavior.
+    /// Validation and thrown errors still fail the request.
+    ///
+    /// | Command | What changes when interactive |
+    /// | --- | --- |
+    /// | All non-stream requests with `machine` | Require a library UUID. Receiving the request leaves `lastError` alone. |
+    /// | `revert`, `delete-snapshot`, `rename-snapshot`, `save-template` | Select a snapshot only by UUID when supplied. |
+    /// | `delete-template`, `rename-template` | Select the template only by UUID. |
+    /// | `usb-attach`, `usb-detach` | Require the decimal device ID. |
+    /// | `delete` | Require `deletePermanently` to match the current setting. |
+    /// | `stop`, `restart` | Reply after asking the guest. Follow its state, message and `shutdownConfirmation`. |
+    /// | `start`, `start-recovery`, `force-stop`, `pause`, `resume`, `suspend`, `discard-state`, `revert` | Read machine errors from `message` on the stream. |
+    /// | `share` and `unshare` by path, `plug`, `unplug`, `share-clipboard`, `automation` | Read configuration errors from `message` on the stream. |
+    /// | `snapshot` | A failed resume leaves the snapshot in the reply and the error on the stream. |
+    /// | `forward` | Reply after saving. Read the bind result from `portForwardStatuses`. |
+    /// | `compression`, `save-template` | Cancellation returns success. |
+    public var interactive: Bool?
     /// For delete, the setting shown when the user confirmed removal.
     public var deletePermanently: Bool?
     public var scriptSource: String?
@@ -370,9 +386,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
         shutdownMechanism: String? = nil, changes: ConfigurationChanges? = nil, messageID: UUID? = nil,
         creationID: UUID? = nil, decision: QuitDecision? = nil, scriptSource: String? = nil,
-        itemID: UUID? = nil, folders: [ShareParameters]? = nil, fromSnapshot: Bool? = nil, deletePermanently: Bool? = nil
+        itemID: UUID? = nil, folders: [ShareParameters]? = nil, interactive: Bool? = nil, deletePermanently: Bool? = nil
     ) {
-        self.fromSnapshot = fromSnapshot
+        self.interactive = interactive
         self.deletePermanently = deletePermanently
         self.itemID = itemID
         self.folders = folders

@@ -81,7 +81,7 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         let hello = try #require(reply.hello)
         #expect(reply.ok && !hello.programVersion.isEmpty)
         #expect(hello.offers("subscribe") && hello.offers("configure"))
-        #expect(hello.offers("snapshot-actions"))
+        #expect(hello.offers("interactive"))
         #expect(!hello.offers("display"))
         #expect(try await send(.init(command: .list)).ok)
     }
@@ -184,8 +184,8 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         try machine.updateConfiguration { $0.name = stale }
         let error = VMErrorInfo(title: "Earlier", message: "Disk missing.")
         machine.lastError = error
-        #expect(try await !send(.init(command: .delete, machine: stale, fromSnapshot: true, deletePermanently: false)).ok)
-        #expect(try await send(.init(command: .unplug, machine: machine.id.uuidString, fromSnapshot: true)).ok)
+        #expect(try await !send(.init(command: .delete, machine: stale, interactive: true, deletePermanently: false)).ok)
+        #expect(try await send(.init(command: .unplug, machine: machine.id.uuidString, interactive: true)).ok)
         #expect(machine.configuration.networkInterfaces.first?.isConnected == false)
         #expect(machine.lastError == error)
         #expect(try await send(.init(command: .info, machine: stale)).machines.first?.id == machine.id)
@@ -199,10 +199,10 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         let device = USBDevice(id: 123, vendorID: 1, productID: 2, serialNumber: "456")
         host.usb.deviceDidConnect(device)
         await machine.start()
-        #expect(try await !send(.init(command: .usbAttach, machine: id, usbDevice: "456", fromSnapshot: true)).ok)
+        #expect(try await !send(.init(command: .usbAttach, machine: id, usbDevice: "456", interactive: true)).ok)
         #expect(machine.usbDevices.isEmpty)
-        #expect(try await send(.init(command: .usbAttach, machine: id, usbDevice: "123", fromSnapshot: true)).ok)
-        #expect(try await !send(.init(command: .usbDetach, machine: id, usbDevice: "456", fromSnapshot: true)).ok)
+        #expect(try await send(.init(command: .usbAttach, machine: id, usbDevice: "123", interactive: true)).ok)
+        #expect(try await !send(.init(command: .usbDetach, machine: id, usbDevice: "456", interactive: true)).ok)
         #expect(machine.usbDevices == [device])
         await machine.forceStop()
     }
@@ -212,10 +212,10 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         let machine = try await add(.linux)
         let id = machine.id.uuidString
         try host.settings.setDeletesMachinesPermanently(true)
-        #expect(try await !send(.init(command: .delete, machine: id, fromSnapshot: true)).ok)
-        #expect(try await !send(.init(command: .delete, machine: id, fromSnapshot: true, deletePermanently: false)).ok)
+        #expect(try await !send(.init(command: .delete, machine: id, interactive: true)).ok)
+        #expect(try await !send(.init(command: .delete, machine: id, interactive: true, deletePermanently: false)).ok)
         #expect(host.library.machine(id: machine.id) === machine)
-        #expect(try await send(.init(command: .delete, machine: id, fromSnapshot: true, deletePermanently: true)).ok)
+        #expect(try await send(.init(command: .delete, machine: id, interactive: true, deletePermanently: true)).ok)
         #expect(host.library.machine(id: machine.id) == nil)
     }
 
@@ -250,6 +250,43 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         #expect(try await send(.init(command: .quitDecision, decision: .shutDown)).ok)
         #expect(machine.state == .stopped)
         #expect(try await send(.init(command: .list)).ok)
+    }
+
+    @Test func powerButtonConfirmationLastsUntilShutdownOrExpiry() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.macOS)
+        await machine.start()
+        try #require(machine.configuration.asksBeforeShuttingDown)
+        host.showMachine = { _ in
+            Issue.record("The host tried to show the guest's shutdown dialog.")
+            return true
+        }
+        #expect(host.snapshot(of: machine).shutdownConfirmation == nil)
+        machine.shutdownRequestTimeout = .milliseconds(100)
+        let restart = ControlRequest(command: .restart, machine: machine.id.uuidString, interactive: true)
+        try #require(try await send(restart).ok)
+        let first = try #require(host.snapshot(of: machine).shutdownConfirmation)
+        #expect(first.interactive)
+        try #require(await host.waitForState(of: machine, timeout: .seconds(5), where: { $0 == .running }))
+        #expect(host.snapshot(of: machine).shutdownConfirmation == nil)
+
+        machine.shutdownRequestTimeout = .seconds(30)
+        let stop = ControlRequest(command: .stop, machine: machine.id.uuidString, interactive: true)
+        try #require(try await send(stop).ok)
+        #expect(machine.state == .stopping)
+        let data = try JSONEncoder().encode(host.snapshot(of: machine))
+        let snapshot = try JSONDecoder().decode(MachineSnapshot.self, from: data)
+        let second = try #require(snapshot.shutdownConfirmation)
+        #expect(second.interactive)
+        #expect(second.id != first.id)
+        backend.eventHandler?(.guestDidStop)
+        #expect(host.snapshot(of: machine).shutdownConfirmation == nil)
+
+        await machine.start()
+        #expect(await host.shutDown(machine) == .powerButton)
+        #expect(host.snapshot(of: machine).shutdownConfirmation?.interactive == false)
+        await machine.forceStop()
+        #expect(host.snapshot(of: machine).shutdownConfirmation == nil)
     }
 
     @Test func restartSavesTheDisplaySizeRequestedByTheWindow() async throws {

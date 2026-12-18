@@ -1,6 +1,6 @@
 [
-  {"command":"start","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","fromSnapshot":true},
-  {"command":"delete","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","fromSnapshot":true,"deletePermanently":false},
+  {"command":"start","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","interactive":true},
+  {"command":"delete","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","interactive":true,"deletePermanently":false},
   {"command":"configure","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","changes":{
     "name":"Work","cpuCount":4,"memoryGigabytes":8,"automaticallyResizes":false,
     "widthInPixels":1920,"heightInPixels":1200,"outputEnabled":true,"inputEnabled":false,

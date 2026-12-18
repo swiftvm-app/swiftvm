@@ -11,7 +11,7 @@ nonisolated struct DaemonConnection: Sendable {
     func send(_ request: ControlRequest) async throws -> ControlResponse {
         try await withClient(for: request.command) { client in
             var request = request
-            request.fromSnapshot = true
+            request.interactive = true
             let response = try client.send(request)
             guard response.ok else { throw Problem(response.error ?? "The command failed.") }
             return response
@@ -60,8 +60,8 @@ nonisolated struct DaemonConnection: Sendable {
             guard hello.offers(command.rawValue) else {
                 throw Problem("SwiftVM \(hello.programVersion) doesn't support \(command.rawValue) with protocol version \(ProtocolHello.currentVersion).")
             }
-            guard command == .subscribe || hello.offers("snapshot-actions") else {
-                throw Problem("SwiftVM \(hello.programVersion) can't act on selections from the state stream.")
+            guard command == .subscribe || hello.offers("interactive") else {
+                throw Problem("SwiftVM \(hello.programVersion) doesn't support interactive requests.")
             }
             return descriptor
         } catch {

@@ -34,7 +34,7 @@ extension MachineHost {
         var features = ControlRequest.Command.allCases.filter {
             $0 != .hello && ($0 != .open || showMachine != nil)
         }.map(\.rawValue)
-        features.append("snapshot-actions")
+        features.append("interactive")
         if displayListener != nil { features.append("display") }
         var response = ControlResponse(ok: true)
         response.hello = ProtocolHello(

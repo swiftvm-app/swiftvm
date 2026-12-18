@@ -97,6 +97,9 @@ import Testing
 
     @Test func snapshots() throws {
         try checkFixture("MachineSnapshot", machine)
+        try checkFixture("ShutdownConfirmation", ShutdownConfirmation(
+            id: UUID(uuidString: "41C619EA-1F48-42A5-969F-960FC44C896C")!, interactive: true
+        ))
         try checkFixture("CreationSnapshot", creation)
         try checkFixture("HostSnapshot", host(hasMachine: true))
     }

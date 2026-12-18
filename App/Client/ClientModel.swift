@@ -13,6 +13,7 @@ final class ClientModel {
     var generalError: VMErrorInfo?
     var templateError: VMErrorInfo?
     var machineErrors: [UUID: VMErrorInfo] = [:]
+    @ObservationIgnored var onShutdownConfirmation: ((UUID, ShutdownConfirmation) -> Void)?
     @ObservationIgnored private var retryDelay = Duration.seconds(1)
 
     func machine(id: UUID) -> MachineSnapshot? {
@@ -53,6 +54,7 @@ final class ClientModel {
     func apply(_ event: StateEvent) {
         switch event {
         case .snapshot(let snapshot):
+            let previous = machines
             machines = snapshot.machines
             if !machineErrors.isEmpty {
                 let present = Set(machines.map(\.id))
@@ -62,12 +64,18 @@ final class ClientModel {
             host = snapshot.host
             connectionError = nil
             retryDelay = .seconds(1)
+            for machine in machines where machine.shutdownConfirmation != nil {
+                showConfirmation(for: machine, replacing: previous.first { $0.id == machine.id }?.shutdownConfirmation)
+            }
         case .machine(let machine):
-            if let index = machines.firstIndex(where: { $0.id == machine.id }) {
+            let index = machines.firstIndex { $0.id == machine.id }
+            let previous = index.flatMap { machines[$0].shutdownConfirmation }
+            if let index {
                 machines[index] = machine
             } else {
                 machines.append(machine)
             }
+            showConfirmation(for: machine, replacing: previous)
         case .machineRemoved(let id):
             machines.removeAll { $0.id == id }
             machineErrors[id] = nil
@@ -82,5 +90,11 @@ final class ClientModel {
         case .host(let host):
             self.host = host
         }
+    }
+
+    /// A usage update or a reconnect mustn't bring the same dialog forward again.
+    private func showConfirmation(for machine: MachineSnapshot, replacing previous: ShutdownConfirmation?) {
+        guard let confirmation = machine.shutdownConfirmation, confirmation.id != previous?.id else { return }
+        onShutdownConfirmation?(machine.id, confirmation)
     }
 }
