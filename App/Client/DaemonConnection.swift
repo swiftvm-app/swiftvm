@@ -52,9 +52,11 @@ nonisolated struct DaemonConnection: Sendable {
     /// Negotiate on the very connection that takes the command. Only retry before sending it.
     private func connect(to socket: URL, for command: ControlRequest.Command) throws -> Int32 {
         let descriptor: Int32
+        // The bundled tool checks for an upgrade even when the previous daemon still answers.
+        if command == .subscribe { try startDaemon() }
         do {
             descriptor = try ControlSocket.connect(to: socket)
-        } catch ControlSocketError.appNotRunning {
+        } catch ControlSocketError.appNotRunning where command != .subscribe {
             try startDaemon()
             descriptor = try ControlSocket.connect(to: socket)
         }

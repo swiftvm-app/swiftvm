@@ -3,6 +3,9 @@
 The app and `swiftvm` start the same daemon as needed. Use `swiftvm daemon start` to wait until it's ready, `swiftvm daemon status` to check it, `swiftvm daemon stop` to stop just the daemon, or `swiftvm daemon` to run it in a terminal.
 Opening a machine's window requires a connected app. An open app restarts the daemon if it loses the connection.
 
+The app and CLI replace an older daemon when it’s idle. An older CLI keeps a newer daemon.
+While machines are active or busy, commands use the compatible daemon. `swiftvm daemon status` reports a pending upgrade on stderr.
+
 To run Linux machines on a Linux server or from your own app, use
 [`svm`](../svm/README.md), a separate command line that needs nothing else.
 

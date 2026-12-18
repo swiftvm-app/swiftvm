@@ -4,7 +4,7 @@ import GuestChannel
 import SwiftVMProtocol
 
 extension ControlClient {
-    /// Start a host only before a connection is made. Retrying a request after sending it could
+    /// Start or replace a host only before the command is sent. Retrying a request could
     /// start a machine or change a disk twice.
     public static var commandLine: Self {
         commandLine(until: .distantFuture)
@@ -13,7 +13,7 @@ extension ControlClient {
     public static func commandLine(until deadline: DispatchTime) -> Self {
         ControlClient { socket in
             do {
-                return try ControlSocket.connect(to: socket)
+                return try DaemonAgent.connect(to: socket, until: deadline)
             } catch ControlSocketError.appNotRunning {
                 guard DispatchTime.now() < deadline else { throw ControlSocketError.appNotRunning }
                 return try DaemonAgent.current.startAndConnect(to: socket, until: deadline)
@@ -71,7 +71,7 @@ public struct DaemonAgent {
         var errorDescription: String? { ShownText.line(message, limit: 4096) }
     }
 
-    fileprivate func startAndConnect(to socket: URL, until commandDeadline: DispatchTime) throws -> Int32 {
+    func startAndConnect(to socket: URL, until commandDeadline: DispatchTime) throws -> Int32 {
         do {
             let started = Date()
             let deadline = min(commandDeadline, DispatchTime.now() + 15)

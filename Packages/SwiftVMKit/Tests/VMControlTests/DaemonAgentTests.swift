@@ -4,6 +4,30 @@ import Testing
 @testable import VMControl
 
 @Suite struct DaemonAgentTests {
+    @Test func onlyANewerToolCanStopTheDaemon() {
+        for (newer, older) in [
+            ("1.10.0", "1.9.9"), ("2.0.0-beta.1", "1.99.0"),
+            ("1.2.3-beta.10", "1.2.3-beta.9"), ("1.2.3", "1.2.3-beta.10"),
+        ] {
+            let daemon = ProtocolHello(programVersion: older, features: ["quit"])
+            #expect(DaemonAgent.upgrade(tool: newer, daemon: daemon, stopIfIdle: { true }) == .replace(waitForApp: false))
+            #expect(DaemonAgent.upgrade(tool: newer, daemon: daemon, stopIfIdle: { false }) == .deferred)
+            for tool in [newer, older, "development"] {
+                let current = ProtocolHello(programVersion: newer, features: ["quit"])
+                let decision = DaemonAgent.upgrade(tool: tool, daemon: current) {
+                    Issue.record("Tool \(tool) tried to stop daemon \(newer).")
+                    return true
+                }
+                #expect(decision == .keep)
+            }
+        }
+    }
+
+    @Test func anUpgradeWaitsForAnAppThatCouldOpenWindows() {
+        let daemon = ProtocolHello(programVersion: "1.0.0", features: ["quit", "open"])
+        #expect(DaemonAgent.upgrade(tool: "1.0.1", daemon: daemon, stopIfIdle: { true }) == .replace(waitForApp: true))
+    }
+
     @Test func aCustomHomeGetsItsOwnJobAndLog() {
         let program = "/Applications/SwiftVM Dev Host.app/Contents/MacOS/swiftvm"
         let agent = DaemonAgent(identity: .development, program: program, environment: ["SWIFTVM_HOME": "/tmp/unused/../swiftvm test/"])

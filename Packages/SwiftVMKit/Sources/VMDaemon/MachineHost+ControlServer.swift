@@ -36,10 +36,7 @@ extension MachineHost {
         features.append("interactive")
         if displayListener != nil { features.append("display") }
         var response = ControlResponse(ok: true)
-        response.hello = ProtocolHello(
-            programVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
-            features: features
-        )
+        response.hello = ProtocolHello(programVersion: DaemonAgent.programVersion, features: features)
         return response
     }
 }

@@ -303,6 +303,18 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         #expect(host.snapshot(of: machine).shutdownConfirmation == nil)
     }
 
+    @Test func theDaemonCannotQuitBetweenRunsOfARestartingGuest() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        await machine.start()
+        backend.eventHandler?(.guestDidRestart)
+        try #require(machine.state == .stopped && machine.isRestartPending)
+        #expect(host.quitUnattended(cancellingCreations: false) != nil)
+        #expect(host.library.allowsStarting)
+        try #require(await host.waitForState(of: machine, timeout: .seconds(5), where: { $0 == .running }))
+        await machine.forceStop()
+    }
+
     @Test func restartSavesTheDisplaySizeRequestedByTheWindow() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try await add(.windows)

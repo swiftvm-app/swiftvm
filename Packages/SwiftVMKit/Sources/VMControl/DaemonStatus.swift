@@ -6,7 +6,7 @@ import SwiftVMProtocol
 extension DaemonAgent {
     /// Ask the kernel who owns this connection. The app and a daemon started in a terminal
     /// can both answer without any job loaded in launchd.
-    private struct Host {
+    struct Host {
         let pid: pid_t
         let program: String
         var isDaemon: Bool { URL(fileURLWithPath: program).lastPathComponent == "swiftvm" }
@@ -18,7 +18,15 @@ extension DaemonAgent {
                 throw ControlSocketError.system("identify the SwiftVM host", errno)
             }
             var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
-            let length = proc_pidpath(peer, &buffer, UInt32(buffer.count))
+            var length = proc_pidpath(peer, &buffer, UInt32(buffer.count))
+            // An update can unlink the running executable. Trust launchd's path only for
+            // the job whose PID the kernel identified on this connection.
+            if length <= 0, errno == ENOENT {
+                if let job = try current.loadedJob(), job.pid == peer {
+                    return Self(pid: peer, program: job.program)
+                }
+                length = proc_name(peer, &buffer, UInt32(buffer.count))
+            }
             guard length > 0 else { throw ControlSocketError.system("locate the SwiftVM host", errno) }
             return Self(pid: peer, program: String(decoding: buffer.prefix(Int(length)), as: UTF8.self))
         }
@@ -28,7 +36,7 @@ extension DaemonAgent {
         let agent = try current
         let host: Host?
         do {
-            let socket = try ControlSocket.connect(to: ControlPaths.socket)
+            let socket = try connect(to: ControlPaths.socket, until: .distantFuture, reportingStatus: true)
             defer { close(socket) }
             host = try Host.connected(to: socket)
         } catch ControlSocketError.appNotRunning {
@@ -58,15 +66,21 @@ extension DaemonAgent {
         guard try Host.connected(to: socket).isDaemon else {
             throw Problem("The app is hosting these machines. Use swiftvm quit to quit it.")
         }
+        let response = try stop(over: socket)
+        guard response.ok else { throw Problem(response.error ?? "The daemon couldn't quit.") }
+    }
+
+    static func stop(over socket: Int32) throws -> ControlResponse {
         var request = ControlRequest(command: .quit)
         request.daemonOnly = true
         let response = try ControlClient().exchange(request, over: socket)
-        guard response.ok else { throw Problem(response.error ?? "The daemon couldn't quit.") }
+        guard response.ok else { return response }
         // The reply precedes shutdown. Wait for the daemon to close this connection so the next
         // command can take the library immediately.
         var event = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
         let result = poll(&event, 1, 15_000)
         guard result >= 0 else { throw ControlSocketError.system("wait for the daemon to quit", errno) }
         guard result > 0 else { throw Problem("The daemon hasn't finished quitting after 15 seconds.") }
+        return response
     }
 }

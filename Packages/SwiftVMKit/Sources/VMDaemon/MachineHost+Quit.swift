@@ -125,7 +125,7 @@ extension MachineHost {
     /// the app to terminate. No machine can start between the check and the quit.
     public func quitUnattended(cancellingCreations: Bool) -> String? {
         // Quitting from the command line never puts up the dialog that asks what to do with machines.
-        guard activeMachines.isEmpty else {
+        guard !library.machines.contains(where: { $0.state.isActive || $0.isRestartPending }) else {
             return "Stop or suspend the running virtual machines first."
         }
         let creating = creationsInProgress
