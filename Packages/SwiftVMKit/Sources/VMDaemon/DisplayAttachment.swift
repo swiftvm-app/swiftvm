@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import QEMUEngine
 import SwiftVMProtocol
 import VMCore
 import VZEngine
@@ -12,8 +13,10 @@ final class DisplayAttachment {
     private var peer: xpc_connection_t?
     private let host: MachineHost
     private var display: VZDisplay?
+    private var qemu: QEMUDisplay?
+    private var windows: DisplayWindows?
     private var machine: VirtualMachine?
-    private weak var backend: VZBackend?
+    private weak var backend: (any VMBackend)?
     private var surfaces = DisplaySurfaces()
     private let cursor = DisplayCursor()
     private var observation: Task<Void, Never>?
@@ -38,17 +41,30 @@ final class DisplayAttachment {
         let what = string(message, Key.what)
         if what == Key.detach { detach(); return }
         if what == Key.attach {
-            guard display == nil, !host.isClosingDown, !host.isQuittingUnattended,
+            guard machine == nil, !host.isClosingDown, !host.isQuittingUnattended,
                   let id = UUID(uuidString: string(message, Key.machineID)),
                   let machine = host.library.machine(id: id),
-                  let backend = try? machine.drivableBackend() as? VZBackend else { detach(); return }
+                  let backend = try? machine.drivableBackend() else { detach(); return }
             self.machine = machine
             self.backend = backend
-            display = backend.attachDisplay { [weak self] surface, scale in
-                guard let self, let peer = self.peer, authorized else { return }
-                surfaces.offer(surface, scale: scale, to: peer)
+            if let backend = backend as? VZBackend {
+                display = backend.attachDisplay { [weak self] surface, scale in
+                    guard let self, let peer = self.peer, authorized else { return }
+                    surfaces.offer(surface, scale: scale, to: peer)
+                }
+                cursor.replay(for: backend, to: peer)
+            } else if let source = (backend as? QEMUBackend)?.displays {
+                qemu = source.attach { [weak self] picture, scale, damage, alpha in
+                    guard let self, let peer = self.peer, authorized else { return }
+                    surfaces.offer(picture.surface, scale: scale, damage: damage, alpha: alpha, to: peer)
+                } cursor: { [weak self] shape in
+                    guard let self, let peer = self.peer, authorized else { return }
+                    cursor.send(shape, to: peer)
+                }
+            } else {
+                detach()
+                return
             }
-            cursor.replay(for: backend, to: peer)
             // Revoke access even if neither the picture nor the client's input changes.
             observation = Task { [weak self] in
                 let access = Observations { self?.authorized == true }
@@ -59,22 +75,40 @@ final class DisplayAttachment {
             }
             return
         }
-        guard let display, authorized else { detach(); return }
+        guard let machine, authorized else { detach(); return }
         switch what {
         case Key.release:
-            surfaces.release(xpc_dictionary_get_int64(message, Key.sequence), to: peer)
+            if surfaces.release(xpc_dictionary_get_int64(message, Key.sequence), to: peer) { qemu?.released() }
         case Key.focusLost:
-            display.focusLost()
+            display?.focusLost()
+            qemu?.controls.focusLost()
         case Key.resize:
             let width = xpc_dictionary_get_int64(message, Key.width)
             let height = xpc_dictionary_get_int64(message, Key.height)
             let scale = xpc_dictionary_get_double(message, Key.scale)
             guard (1...16384).contains(width), (1...16384).contains(height), scale.isFinite, scale > 0 else { return }
-            display.resize(CGSize(width: Int(width), height: Int(height)), scale: scale) { [weak self] error in
+            if let qemu, scale <= 16 { qemu.resize(width: Int(width), height: Int(height), scale: scale) }
+            display?.resize(CGSize(width: Int(width), height: Int(height)), scale: scale) { [weak self] error in
                 self?.machine?.lastError = VMErrorInfo(title: "Couldn't resize the display", message: error.localizedDescription)
             }
+        case Key.regions:
+            if let active = DisplayWindows.hasRegions(message) { qemu?.setRegions(active) }
+        case Key.windows:
+            guard let qemu else { return }
+            if xpc_dictionary_get_bool(message, Key.enabled) {
+                guard windows == nil, machine.canShowGuestWindows else { return }
+                windows = DisplayWindows(machine: machine, display: qemu) { [weak self] event in
+                    guard let self, let peer = self.peer, authorized else { return }
+                    xpc_connection_send_message(peer, event)
+                }
+            } else {
+                windows?.stop()
+                windows = nil
+            }
+        case Key.activateWindow, Key.moveWindow, Key.resizeWindow, Key.hitTest:
+            windows?.receive(what, message)
         default:
-            do { try input(what, message, display) }
+            do { try input(what, message) }
             catch { detach() }
         }
     }
@@ -84,6 +118,10 @@ final class DisplayAttachment {
         self.peer = nil
         observation?.cancel()
         cursor.stop()
+        windows?.stop()
+        windows = nil
+        qemu?.detach()
+        qemu = nil
         display?.detach()
         display = nil
         machine = nil
@@ -100,7 +138,7 @@ final class DisplayAttachment {
         xpc_dictionary_get_string(message, key).map { String(cString: $0) } ?? ""
     }
 
-    private func input(_ what: String, _ message: xpc_object_t, _ display: VZDisplay) throws {
+    private func input(_ what: String, _ message: xpc_object_t) throws {
         func integer(_ key: String) -> Int { Int(xpc_dictionary_get_int64(message, key)) }
         func number(_ key: String) -> Double? {
             guard let field = xpc_dictionary_get_value(message, key), xpc_get_type(field) == XPC_TYPE_DOUBLE else { return nil }
@@ -119,7 +157,8 @@ final class DisplayAttachment {
             case "flagsChanged": type = .flagsChanged
             default: return
             }
-            try display.key(
+            qemu?.controls.key(type, code: code, flags: flags, repeating: xpc_dictionary_get_bool(message, Key.isRepeat))
+            try display?.key(
                 type, code: code, flags: flags, characters: string(message, Key.characters),
                 ignoringModifiers: string(message, Key.charactersIgnoringModifiers), repeating: xpc_dictionary_get_bool(message, Key.isRepeat)
             )
@@ -130,7 +169,12 @@ final class DisplayAttachment {
         let phase = NSEvent.Phase(rawValue: UInt(bitPattern: integer(Key.phase)))
         switch what {
         case Key.pointer:
-            try display.pointer(
+            if let qemu {
+                guard ["enter", "move", "down", "drag", "up"].contains(action) else { return }
+                qemu.controls.pointer(action, at: point, buttons: integer(Key.buttons), flags: flags)
+                return
+            }
+            try display?.pointer(
                 action, at: point, buttons: integer(Key.buttons), button: integer(Key.button),
                 count: min(3, max(1, integer(Key.clickCount))), flags: flags
             )
@@ -138,13 +182,16 @@ final class DisplayAttachment {
             if action == "exit" { cursor.stop() }
         case Key.scroll:
             guard let dx = number(Key.deltaX), let dy = number(Key.deltaY), abs(dx) <= 1_000_000, abs(dy) <= 1_000_000 else { return }
-            try display.scroll(
+            qemu?.controls.scroll(
+                at: point, delta: CGPoint(x: dx, y: dy), precise: xpc_dictionary_get_bool(message, Key.precise), startsGesture: phase == .began
+            )
+            try display?.scroll(
                 at: point, delta: CGPoint(x: dx, y: dy), precise: xpc_dictionary_get_bool(message, Key.precise),
                 phase: phase, momentum: NSEvent.Phase(rawValue: UInt(bitPattern: integer(Key.momentumPhase))), flags: flags
             )
         case Key.magnify:
             guard let amount = number(Key.magnification) else { return }
-            display.magnify(at: point, by: amount, phase: phase, flags: flags)
+            display?.magnify(at: point, by: amount, phase: phase, flags: flags)
         default: break
         }
     }

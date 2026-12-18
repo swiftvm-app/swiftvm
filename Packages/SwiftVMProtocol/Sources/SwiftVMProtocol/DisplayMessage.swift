@@ -82,4 +82,25 @@ public enum DisplayMessage {
     /// Array of rectangle dictionaries with signed integer guest window IDs.
     public static let regions = "regions"
     public static let windowID = "windowID"
+
+    /// A windows request sets enabled (boolean). A windows event gives the integer
+    /// screen width and height and an array of window rectangles, front to back.
+    public static let windows = "windows"
+    public static let enabled = "enabled"
+    /// String title and boolean attributes of each window in the array.
+    public static let title = "title"
+    public static let focused = "focused"
+    public static let popup = "popup"
+    public static let maximized = "maximized"
+    public static let resizable = "resizable"
+    /// Requests carry windowID. Move adds x and y, resize also adds width and height.
+    public static let activateWindow = "activate-window"
+    public static let moveWindow = "move-window"
+    public static let resizeWindow = "resize-window"
+    /// Hit-test adds x, y and a signed integer request number. The hit reply echoes
+    /// the request number and gives the boolean titleBar result.
+    public static let hitTest = "hit-test"
+    public static let hit = "hit"
+    public static let request = "request"
+    public static let titleBar = "titleBar"
 }

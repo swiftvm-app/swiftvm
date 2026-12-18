@@ -6,6 +6,7 @@ import VMNetworking
 /// Starts the machines that run on QEMU, on the same network as every other machine.
 @MainActor
 public final class QEMUBackendProvider: VMBackendProvider {
+    package var streamsDisplay = false
     private let networkManager: NetworkManager
     /// The QEMU inside the app. `nil` in a copy of the app that was built without it.
     private let installation: QEMUInstallation?
@@ -77,11 +78,13 @@ public final class QEMUBackendProvider: VMBackendProvider {
         let network = configuration.networkInterfaces.contains(where: \.usesSharedNetwork)
             ? try await networkManager.acquireDefaultNetwork(for: machine.id) : nil
         do {
-            return try QEMUBackend(
+            let backend = try QEMUBackend(
                 configuration: configuration, bundle: machine.bundle, ownership: ownership, installation: installation, adapter: adapter,
                 directX: directX, network: network, console: console,
                 pressesKeyToBootInstaller: Self.bootsInstaller(configuration, bundle: machine.bundle)
             )
+            if streamsDisplay { backend.streamDisplay() }
+            return backend
         } catch {
             networkManager.release(user: machine.id)
             throw error

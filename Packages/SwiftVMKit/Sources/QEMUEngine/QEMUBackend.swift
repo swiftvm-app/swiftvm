@@ -30,6 +30,8 @@ public final class QEMUBackend: VMBackend {
     /// key is pressed, which nobody is there to do.
     private let pressesKeyToBootInstaller: Bool
 
+    private let redraw = Redraw()
+    package private(set) var displays: QEMUDisplaySource?
     private let screen: RFBClient?
     private let spice: SpiceClient?
     private let input: any GuestScreenInput
@@ -149,36 +151,57 @@ public final class QEMUBackend: VMBackend {
             eventHandler?(.displayResized(width: Int(size.width), height: Int(size.height)))
         }
         guard let screen else { return }
-        let redraw = Redraw()
-        screen.onResize = { [weak self] _ in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, let picture = self.screen?.picture else { return }
-                    self.screenViews.forEach { $0.show(picture) }
-                    self.eventHandler?(.displayResized(width: picture.width, height: picture.height))
-                }
-            }
+        redraw.deliver = { [weak self] in
+            guard let self, let (picture, _) = redraw.take() else { return }
+            screenViews.forEach { $0.show(picture) }
+            displayDidUpdate()
         }
-        screen.onUpdate = { [weak self] _ in
-            guard redraw.claim() else { return }
-            DispatchQueue.main.async {
-                redraw.release()
-                MainActor.assumeIsolated {
-                    guard let self, let picture = self.screen?.picture else { return }
-                    self.screenViews.forEach { $0.show(picture) }
-                    self.displayDidUpdate()
-                }
-            }
+        screen.onResize = { [weak self, redraw] picture in
+            let width = picture.width, height = picture.height
+            DispatchQueue.main.async { self?.eventHandler?(.displayResized(width: width, height: height)) }
+            redraw.offer(picture, damage: nil)
+        }
+        screen.onUpdate = { [weak screen, redraw] damage in
+            if let picture = screen?.picture { redraw.offer(picture, damage: damage) }
         }
         screen.onCursor = { [weak self] cursor in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    if let displays = self.displays {
+                        displays.show(cursor: cursor.flatMap { cursor in
+                            guard let pixels = cursor.image.dataProvider?.data else { return nil }
+                            return GuestCursor(
+                                width: cursor.image.width, height: cursor.image.height,
+                                hotspotX: Int(cursor.hotSpot.x), hotspotY: Int(cursor.hotSpot.y), pixels: pixels as Data
+                            )
+                        })
+                        return
+                    }
                     self.cursor = cursor
                     self.screenViews.forEach { $0.show(cursor: cursor) }
                 }
             }
         }
+    }
+
+    /// The daemon has no window to drive CocoaSpice's renderer. Select the stream
+    /// before QEMU starts so that the boot picture is available to the first viewer.
+    func streamDisplay() {
+        let source = QEMUDisplaySource(input: input, scale: Double(configuration.display.pixelsPerInch) / 72, redraw: redraw) { [weak self] size in
+            guard let self else { return }
+            if startsAtDisplaySize {
+                eventHandler?(.displaySizeWanted(size))
+            } else {
+                requestDisplaySize(width: size.width, height: size.height, scale: size.scale)
+            }
+        }
+        if let spice {
+            guard spice.stream(SpiceFrames(frame: { [redraw] in redraw.offer($0, damage: $1) }, cursor: { [weak source] cursor in
+                DispatchQueue.main.async { [weak source] in source?.show(cursor: cursor) }
+            })) else { return }
+        }
+        displays = source
     }
 
     public func makeRegionView() -> (any GuestRegionView)? {
@@ -231,6 +254,7 @@ public final class QEMUBackend: VMBackend {
     }
 
     public func showPointer(_ cursor: GuestCursor?) {
+        if let displays { displays.show(pointer: cursor); return }
         pointer = cursor
         screenViews.forEach { $0.show(pointer: cursor) }
     }
@@ -952,24 +976,5 @@ public final class QEMUBackend: VMBackend {
             _ = fcntl(end, F_SETFD, FD_CLOEXEC)
         }
         return (ends[0], ends[1])
-    }
-}
-
-/// Says whether a redraw is on its way to the main thread already.
-private final class Redraw: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isPending = false
-
-    /// Takes the next redraw on, unless one is on its way.
-    func claim() -> Bool {
-        lock.withLock {
-            guard !isPending else { return false }
-            isPending = true
-            return true
-        }
-    }
-
-    func release() {
-        lock.withLock { isPending = false }
     }
 }

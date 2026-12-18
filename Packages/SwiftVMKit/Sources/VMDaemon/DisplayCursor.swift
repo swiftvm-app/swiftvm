@@ -1,4 +1,5 @@
 import AppKit
+import GuestChannel
 import SwiftVMProtocol
 import VZEngine
 import XPC
@@ -50,6 +51,21 @@ final class DisplayCursor {
         send(shape, to: peer)
     }
 
+    func send(_ cursor: GuestCursor?, to peer: xpc_connection_t) {
+        guard let cursor, (1...1024).contains(cursor.width), (1...1024).contains(cursor.height),
+              cursor.pixels.count == cursor.width * cursor.height * 4 else {
+            lastShape = nil
+            let message = displayMessage(Key.cursor)
+            xpc_dictionary_set_bool(message, Key.visible, false)
+            xpc_dictionary_set_string(message, Key.mode, "absolute")
+            xpc_connection_send_message(peer, message)
+            return
+        }
+        let hotspot = cursor.clampedHotspot
+        let shape = Shape(width: cursor.width, height: cursor.height, hotspot: CGPoint(x: hotspot.x, y: hotspot.y), pixels: cursor.pixels)
+        if shape != lastShape { send(shape, to: peer) }
+    }
+
     private func send(_ shape: Shape, to peer: xpc_connection_t) {
         lastShape = shape
         let message = displayMessage(Key.cursor)
@@ -70,6 +86,13 @@ final class DisplayCursor {
         let height: Int
         let hotspot: CGPoint
         let pixels: Data
+
+        init(width: Int, height: Int, hotspot: CGPoint, pixels: Data) {
+            self.width = width
+            self.height = height
+            self.hotspot = hotspot
+            self.pixels = pixels
+        }
 
         @MainActor init?(_ cursor: NSCursor) {
             let image = cursor.image

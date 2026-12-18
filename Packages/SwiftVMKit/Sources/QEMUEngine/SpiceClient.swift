@@ -72,6 +72,12 @@ final class SpiceClient: GuestScreenInput, @unchecked Sendable {
         }
     }
 
+    @MainActor func stream(_ sink: SpiceFrames) -> Bool {
+        guard let stream = runtime.stream(to:) else { return false }
+        stream(sink)
+        return true
+    }
+
     @MainActor func open() async throws {
         try await withCheckedThrowingContinuation { continuation in
             opening = continuation

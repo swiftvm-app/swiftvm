@@ -1,5 +1,8 @@
 import Foundation
+import GuestChannel
+import SwiftVMProtocol
 import Testing
+import XPC
 @testable import VMDaemon
 
 @Suite struct DisplayTests {
@@ -27,5 +30,26 @@ import Testing
     @Test func anotherUserCannotAttach() {
         #expect(DisplayListener.accepts(peerUID: { geteuid() }))
         #expect(!DisplayListener.accepts(peerUID: { geteuid() ^ 1 }))
+    }
+
+    @Test @MainActor func seamlessKeepsSignedWindowIDsAndGuestGeometry() throws {
+        typealias Key = DisplayMessage
+        let list = GuestWindowList(width: 1920, height: 1200, windows: [
+            GuestWindow(id: .min, title: "Guest", x: -40, y: 20, width: 800, height: 400, isResizable: true, isFocused: true),
+            GuestWindow(id: .max, x: 0, y: 0, width: 1920, height: 1200, isMaximized: true),
+        ])
+        let message = DisplayWindows.event(list)
+        let windows = try #require(xpc_dictionary_get_array(message, Key.windows))
+        let front = try #require(xpc_array_get_dictionary(windows, 0))
+        #expect(xpc_dictionary_get_int64(front, Key.windowID) == .min)
+        #expect(xpc_dictionary_get_double(front, Key.x) == -40)
+        #expect(xpc_dictionary_get_bool(front, Key.focused) && xpc_dictionary_get_bool(front, Key.resizable))
+        let request = displayMessage(Key.regions)
+        xpc_dictionary_set_value(request, Key.regions, windows)
+        #expect(DisplayWindows.hasRegions(request) == true)
+        xpc_dictionary_set_double(front, Key.y, .infinity)
+        #expect(DisplayWindows.hasRegions(request) == nil)
+        xpc_dictionary_set_value(request, Key.regions, xpc_array_create_empty())
+        #expect(DisplayWindows.hasRegions(request) == false)
     }
 }

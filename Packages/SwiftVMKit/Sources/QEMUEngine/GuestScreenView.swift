@@ -49,13 +49,8 @@ public final class GuestScreenView: NSView, GuestRegionView {
     /// isn't made again: resizing asks for it at every step.
     private var pointerCursor: (pointer: GuestCursor, scale: CGFloat, cursor: NSCursor)?
     private var cursor: NSCursor
+    private let controls: ScreenControls
     private var buttons: RFBClient.Buttons = []
-    /// The PC keys that are down, by their scancode, to let go of when the view loses the keyboard.
-    private var keysDown: Set<UInt16> = []
-    private var modifiersDown: Set<UInt16> = []
-    private var wheel = WheelNotches()
-    /// Where the pointer was put last, in pixels of the display.
-    private var lastPlace: (x: Int, y: Int)?
     private var resizeRequest: Task<Void, Never>?
     private var trackingArea: NSTrackingArea?
     /// Takes the release of a key pressed with Command, which AppKit keeps from the view, while the
@@ -71,6 +66,7 @@ public final class GuestScreenView: NSView, GuestRegionView {
 
     init(input: any GuestScreenInput, content: NSView? = nil) {
         self.client = input
+        controls = ScreenControls(input)
         cursor = Self.hiddenCursor
         super.init(frame: NSRect(x: 0, y: 0, width: 1024, height: 768))
         wantsLayer = true
@@ -290,10 +286,9 @@ public final class GuestScreenView: NSView, GuestRegionView {
         trackingArea = area
     }
 
-    private func sendPointer(_ event: NSEvent) {
+    private func sendPointer(_ event: NSEvent, action: String = "move") {
         guard let place = pixel(at: convert(event.locationInWindow, from: nil)) else { return }
-        lastPlace = place
-        client.pointer(x: place.x, y: place.y, buttons: buttons)
+        controls.pointer(action, at: CGPoint(x: place.x, y: place.y), buttons: Int(buttons.rawValue), flags: event.modifierFlags)
     }
 
     override public func mouseMoved(with event: NSEvent) { sendPointer(event) }
@@ -303,14 +298,12 @@ public final class GuestScreenView: NSView, GuestRegionView {
 
     override public func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        // Control-click is a right click on a Mac.
-        buttons.insert(event.modifierFlags.contains(.control) && modifiersDown.isEmpty ? .right : .left)
-        sendPointer(event)
+        buttons.insert(.left)
+        sendPointer(event, action: "down")
     }
 
     override public func mouseUp(with event: NSEvent) {
         buttons.remove(.left)
-        buttons.remove(.right)
         sendPointer(event)
     }
 
@@ -336,64 +329,20 @@ public final class GuestScreenView: NSView, GuestRegionView {
 
     override public func scrollWheel(with event: NSEvent) {
         guard let place = pixel(at: convert(event.locationInWindow, from: nil)) else { return }
-        // The Mac has already turned the direction around if it is set to; what is left is the way
-        // the user means to scroll, and a wheel turned up scrolls up in Windows too.
-        let notches = wheel.notches(
-            deltaX: event.scrollingDeltaX, deltaY: event.scrollingDeltaY,
+        controls.scroll(
+            at: CGPoint(x: place.x, y: place.y), delta: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
             precise: event.hasPreciseScrollingDeltas, startsGesture: event.phase == .began
         )
-        for _ in 0..<min(abs(notches.y), 10) {
-            let turn: RFBClient.Buttons = notches.y > 0 ? .wheelUp : .wheelDown
-            client.pointer(x: place.x, y: place.y, buttons: buttons.union(turn))
-            client.pointer(x: place.x, y: place.y, buttons: buttons)
-        }
-        for _ in 0..<min(abs(notches.x), 10) {
-            let turn: RFBClient.Buttons = notches.x > 0 ? .wheelLeft : .wheelRight
-            client.pointer(x: place.x, y: place.y, buttons: buttons.union(turn))
-            client.pointer(x: place.x, y: place.y, buttons: buttons)
-        }
     }
 
     // MARK: The keyboard
 
-    override public func keyDown(with event: NSEvent) {
-        // The guest repeats a key that is held by itself.
-        guard !event.isARepeat, let code = PCKeys.scancode(forMacKey: event.keyCode) else { return }
-        keysDown.insert(code)
-        client.key(code, down: true)
-    }
+    override public func keyDown(with event: NSEvent) { sendKey(event) }
+    override public func keyUp(with event: NSEvent) { sendKey(event) }
+    override public func flagsChanged(with event: NSEvent) { sendKey(event) }
 
-    override public func keyUp(with event: NSEvent) {
-        guard let code = PCKeys.scancode(forMacKey: event.keyCode), keysDown.remove(code) != nil else { return }
-        client.key(code, down: false)
-    }
-
-    /// The bit of an event's modifier flags that says a modifier key is down, by the Mac's key code:
-    /// the flags tell the left one from the right.
-    private static let modifierBits: [UInt16: UInt] = [
-        0x38: 0x02, 0x3C: 0x04, // Shift
-        0x3B: 0x01, 0x3E: 0x2000, // Control
-        0x3A: 0x20, 0x3D: 0x40, // Option
-        0x37: 0x08, 0x36: 0x10, // Command
-    ]
-
-    override public func flagsChanged(with event: NSEvent) {
-        guard let code = PCKeys.scancode(forMacKey: event.keyCode) else { return }
-        if event.keyCode == 0x39 {
-            // Caps Lock says when it changes, not when it is pressed and let go: each change is a press.
-            client.key(code, down: true)
-            client.key(code, down: false)
-            return
-        }
-        guard let bit = Self.modifierBits[event.keyCode] else { return }
-        // Whether the key is down now, not that it changed: one that was held as the view got the
-        // keyboard changes only once here, as it is let go, and isn't down in the guest.
-        let isDown = event.modifierFlags.rawValue & bit != 0
-        if isDown, modifiersDown.insert(code).inserted {
-            client.key(code, down: true)
-        } else if !isDown, modifiersDown.remove(code) != nil {
-            client.key(code, down: false)
-        }
+    private func sendKey(_ event: NSEvent) {
+        controls.key(event.type, code: event.keyCode, flags: event.modifierFlags, repeating: event.type == .keyDown && event.isARepeat)
     }
 
     /// Shortcuts that would go to the app's menus go to the guest instead, while it is meant to have them.
@@ -448,25 +397,9 @@ public final class GuestScreenView: NSView, GuestRegionView {
         releaseEverything()
     }
 
-    /// Lets go of every key and button: what is held while the view loses the keyboard would otherwise
-    /// stay held in the guest. Command-Tab away from the window does that.
     private func releaseEverything() {
-        // The Windows key let go of with nothing pressed in between opens the Start menu. Control in
-        // between keeps it closed.
-        let windowsKeys = [0x37, 0x36].compactMap { PCKeys.scancode(forMacKey: $0) }
-        if !modifiersDown.isDisjoint(with: windowsKeys), let control = PCKeys.scancode(forMacKey: 0x3B), !modifiersDown.contains(control) {
-            client.key(control, down: true)
-            client.key(control, down: false)
-        }
-        for code in keysDown.union(modifiersDown) {
-            client.key(code, down: false)
-        }
-        keysDown = []
-        modifiersDown = []
-        if !buttons.isEmpty, let lastPlace {
-            buttons = []
-            client.pointer(x: lastPlace.x, y: lastPlace.y, buttons: [])
-        }
+        buttons = []
+        controls.focusLost()
     }
 }
 

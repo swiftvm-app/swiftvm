@@ -49,62 +49,40 @@ public final class RFBClient: @unchecked Sendable {
         let width: Int
         let height: Int
         var pixels: [UInt8]
-        var slots: [(surface: IOSurface, damage: CGRect)] = []
-        var nextSlot = 0
-
-        var bounds: CGRect { CGRect(x: 0, y: 0, width: width, height: height) }
+        let pool: DisplayPool
+        var bounds: CGRect { pool.bounds }
 
         init(width: Int, height: Int) throws {
-            guard width > 0, height > 0 else { throw RFBError.malformed }
+            guard width > 0, height > 0, let pool = DisplayPool(width: width, height: height, format: RFBClient.pixelFormat)
+            else { throw RFBError.malformed }
             self.width = width
             self.height = height
+            self.pool = pool
             pixels = [UInt8](repeating: 0, count: width * height * 4)
-            let properties: [IOSurfacePropertyKey: any Sendable] = [
-                .width: width, .height: height, .bytesPerElement: 4, .pixelFormat: RFBClient.pixelFormat,
-            ]
-            for _ in 0..<3 {
-                guard let surface = IOSurface(properties: properties) else { throw RFBError.malformed }
-                slots.append((surface, bounds))
-            }
-        }
-
-        func record(_ damage: CGRect) {
-            let clipped = damage.intersection(bounds)
-            guard !clipped.isEmpty else { return }
-            for index in slots.indices {
-                slots[index].damage = slots[index].damage.union(clipped)
-            }
         }
 
         func nextPicture() throws -> Picture? {
-            for offset in slots.indices {
-                let index = (nextSlot + offset) % slots.count
-                let slot = slots[index]
-                guard !slot.surface.isInUse else { continue }
-                let surface = slot.surface
-                let damage = slot.damage
-                if !damage.isEmpty {
-                    guard surface.lock(options: [], seed: nil) == 0 else { throw RFBError.malformed }
-                    defer { surface.unlock(options: [], seed: nil) }
-                    let x = Int(damage.minX), y = Int(damage.minY)
-                    let rowLength = Int(damage.width) * 4
-                    pixels.withUnsafeBytes { bytes in
-                        let source = bytes.baseAddress! + (y * width + x) * 4
-                        let destination = surface.baseAddress + y * surface.bytesPerRow + x * 4
-                        if rowLength == width * 4, rowLength == surface.bytesPerRow {
-                            destination.copyMemory(from: source, byteCount: rowLength * Int(damage.height))
-                        } else {
-                            for row in 0..<Int(damage.height) {
-                                (destination + row * surface.bytesPerRow).copyMemory(from: source + row * width * 4, byteCount: rowLength)
-                            }
+            guard let slot = pool.take() else { return nil }
+            let surface = slot.surface
+            let damage = slot.damage
+            if !damage.isEmpty {
+                guard surface.lock(options: [], seed: nil) == 0 else { throw RFBError.malformed }
+                defer { surface.unlock(options: [], seed: nil) }
+                let x = Int(damage.minX), y = Int(damage.minY)
+                let rowLength = Int(damage.width) * 4
+                pixels.withUnsafeBytes { bytes in
+                    let source = bytes.baseAddress! + (y * width + x) * 4
+                    let destination = surface.baseAddress + y * surface.bytesPerRow + x * 4
+                    if rowLength == width * 4, rowLength == surface.bytesPerRow {
+                        destination.copyMemory(from: source, byteCount: rowLength * Int(damage.height))
+                    } else {
+                        for row in 0..<Int(damage.height) {
+                            (destination + row * surface.bytesPerRow).copyMemory(from: source + row * width * 4, byteCount: rowLength)
                         }
                     }
                 }
-                slots[index].damage = .null
-                nextSlot = (index + 1) % slots.count
-                return Picture(surface: surface, width: width, height: height)
             }
-            return nil
+            return Picture(surface: surface, width: width, height: height)
         }
     }
 
@@ -387,7 +365,7 @@ public final class RFBClient: @unchecked Sendable {
 
     private func completedPicture(changed: CGRect) throws -> Picture {
         guard let framebuffer else { throw RFBError.malformed }
-        framebuffer.record(changed)
+        framebuffer.pool.record(changed)
         while !lock.withLock({ isClosed }) {
             if let picture = try framebuffer.nextPicture() { return picture }
             // All three frames are still in use. Keep memory bounded without holding the input
