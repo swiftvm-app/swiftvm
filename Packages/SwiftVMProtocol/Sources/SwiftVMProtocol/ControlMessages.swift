@@ -112,6 +112,29 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         /// Have a macOS guest let its guest tools read the screen, by answering its question with
         /// ``ControlRequest/password``.
         case allowAccessibility = "allow-accessibility"
+
+        case configure
+        case startRecovery = "start-recovery"
+        case restartAtWindowSize = "restart-at-window-size"
+        case addMachine = "add-machine"
+        case forgetMachine = "forget-machine"
+        case dismissMessage = "dismiss-message"
+        case dismissCreation = "dismiss-creation"
+        case cancelMove = "cancel-move"
+        case cancelConversion = "cancel-conversion"
+        case cancelTemplateSave = "cancel-template-save"
+        case installToolsAutomatically = "install-tools-automatically"
+        case quitDecision = "quit-decision"
+        case setMachinesDirectory = "set-machines-directory"
+        case setTemplatesDirectory = "set-templates-directory"
+        case setDownloadsDirectory = "set-downloads-directory"
+        case setDeletesMachinesPermanently = "set-deletes-machines-permanently"
+        case setPrefersDXMT = "set-prefers-dxmt"
+        case setSSHInclude = "set-ssh-include"
+        case refreshGraphics = "refresh-graphics"
+        case installD3DMetal = "install-d3dmetal"
+        case removeD3DMetal = "remove-d3dmetal"
+        case installRosetta = "install-rosetta"
     }
 
     public struct ForwardParameters: Codable, Sendable, Equatable {
@@ -248,6 +271,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         }
     }
 
+    public var changes: ConfigurationChanges?
+    public var messageID: UUID?
+    public var creationID: UUID?
+    public var decision: QuitDecision?
     public var command: Command
     /// Name, SSH alias or UUID of the machine the command applies to.
     public var machine: String?
@@ -304,8 +331,13 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         password: String? = nil, isOn: Bool? = nil, usbDevice: String? = nil, system: String? = nil, job: JSONValue? = nil,
         control: ControlCall? = nil, timeout: Double? = nil, location: String? = nil, template: String? = nil,
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
-        shutdownMechanism: String? = nil
+        shutdownMechanism: String? = nil, changes: ConfigurationChanges? = nil, messageID: UUID? = nil,
+        creationID: UUID? = nil, decision: QuitDecision? = nil
     ) {
+        self.changes = changes
+        self.messageID = messageID
+        self.creationID = creationID
+        self.decision = decision
         self.command = command
         self.machine = machine
         self.create = create

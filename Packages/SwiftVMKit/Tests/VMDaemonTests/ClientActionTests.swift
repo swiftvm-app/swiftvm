@@ -1,0 +1,173 @@
+import AppKit
+import SSHIntegration
+import SwiftVMProtocol
+import Testing
+import VMControl
+import VMCore
+@testable import VMDaemon
+
+@MainActor
+private final class ClientBackend: VMBackendProvider, VMBackend {
+    var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
+    let displayView = NSView()
+    let canRequestStop = true
+    var startedInRecovery = false
+    var capturesSystemKeys: Bool?
+
+    func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend { self }
+    func backendDidStop(for machine: VirtualMachine) {}
+    func start(options: VMStartOptions) async throws { startedInRecovery = options.startsInRecovery }
+    func requestStop() throws {}
+    func stop() async throws {}
+    func pause() async throws {}
+    func resume() async throws {}
+    func saveState(to url: URL) async throws { try Data("memory".utf8).write(to: url) }
+    func setNetworkInterface(_ id: UUID, connected: Bool) throws {}
+    func setSharedFolders(_ folders: [SharedFolder]) throws {}
+    func attachRemovableImage(_ image: RemovableImage) async throws {}
+    func detachRemovableImage(_ id: UUID) async throws {}
+    func setCapturesSystemKeys(_ captures: Bool) { capturesSystemKeys = captures }
+    func connectToGuest(port: UInt32) async throws -> FileHandle { throw POSIXError(.ECONNRESET) }
+    func invalidate() {}
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct ClientActionTests {
+    let directory = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
+    let host: MachineHost
+    private let backend = ClientBackend()
+
+    init() throws {
+        host = try MachineHost(
+            qemuInstallation: nil, guestAgentProgram: nil,
+            ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil,
+            sshWriter: SSHConfigWriter(generatedConfigURL: directory.appending(path: "ssh_config"),
+                                       userConfigURL: directory.appending(path: ".ssh/config"))
+        )
+        host.library.backendProvider = backend
+    }
+
+    func send(_ request: ControlRequest) async throws -> ControlResponse {
+        let wire = try JSONEncoder().encode(request)
+        let reply = await host.handle(try JSONDecoder().decode(ControlRequest.self, from: wire))
+        return try JSONDecoder().decode(ControlResponse.self, from: JSONEncoder().encode(reply))
+    }
+
+    private func add(_ family: GuestFamily) async throws -> VirtualMachine {
+        let configuration = VMConfiguration(
+            name: family.displayName, os: GuestOS(family: family), cpuCount: 2, memorySize: 2 << 30,
+            disks: [], networkInterfaces: [.init()], ssh: .init(user: "username")
+        )
+        let bundle = try VMBundle.create(at: directory.appending(path: "\(family.rawValue).swiftvm"), configuration: configuration)
+        if family == .macOS { try Data("aux".utf8).write(to: bundle.auxiliaryStorageURL) }
+        let added = try await send(.init(command: .addMachine, location: bundle.url.path))
+        try #require(added.machines.first?.id == configuration.id)
+        return try #require(host.library.machine(id: configuration.id))
+    }
+
+    @Test func settingsKeepTheSSHIdentityAndApplyOnlyLiveEditsWhileRunning() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        let id = machine.id.uuidString
+        try machine.updateConfiguration { $0.ssh.identityFile = "/keys/private" }
+        var changes = ControlRequest.ConfigurationChanges()
+        changes.name = " Work "
+        changes.sshAlias = "My Work"
+        changes.sshPort = 2222
+        changes.macAddress = "02:01:02:03:04:05"
+        changes.secureBoot = true
+        try #require(try await send(.init(command: .configure, machine: id, changes: changes)).ok)
+        let saved = try machine.bundle.loadConfiguration()
+        #expect(saved.name == "Work")
+        #expect(saved.ssh.alias == "my-work")
+        #expect(saved.ssh.port == 2222)
+        #expect(saved.ssh.identityFile == "/keys/private")
+        #expect(saved.networkInterfaces.first?.macAddress == changes.macAddress)
+        #expect(saved.boot.secureBoot)
+        let other = try await add(.macOS)
+        var conflict = ControlRequest.ConfigurationChanges()
+        conflict.sshAlias = "my-work"
+        #expect(try await !send(.init(command: .configure, machine: other.id.uuidString, changes: conflict)).ok)
+        await machine.start()
+        try #require(machine.state == .running)
+        changes.memoryGigabytes = 1
+        #expect(try await !send(.init(command: .configure, machine: id, changes: changes)).ok)
+        #expect(machine.configuration == saved)
+        var live = ControlRequest.ConfigurationChanges()
+        live.capturesSystemKeys = !saved.keyboard.capturesSystemKeys
+        try #require(try await send(.init(command: .configure, machine: id, changes: live)).ok)
+        #expect(backend.capturesSystemKeys == live.capturesSystemKeys)
+        await machine.forceStop()
+    }
+
+    @Test func onlyTheMessageAndCreationSeenByTheClientAreDismissed() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        machine.notice = .init(title: "Notice", message: "Earlier")
+        machine.lastError = .init(title: "Error", message: "Later")
+        let dismiss = ControlRequest(command: .dismissMessage, machine: machine.id.uuidString, messageID: machine.notice?.id)
+        #expect(try await send(dismiss).ok)
+        #expect(machine.message?.message == "Later")
+        #expect(try await send(.init(command: .dismissMessage, machine: machine.id.uuidString, messageID: machine.lastError?.id)).ok)
+        #expect(machine.message?.message == "Earlier")
+        let creation = MachineCreation(name: machine.name, os: machine.configuration.os)
+        host.creations = [creation]
+        #expect(try await send(.init(command: .dismissCreation, creationID: creation.id)).ok)
+        #expect(host.creations.isEmpty)
+        #expect(host.library.machine(id: machine.id) === machine)
+    }
+
+    @Test func recoveryAndQuitLeaveTheDaemonAvailable() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.macOS)
+        try #require(try await send(.init(command: .startRecovery, machine: machine.id.uuidString)).ok)
+        #expect(backend.startedInRecovery)
+        #expect(try await send(.init(command: .quitDecision, decision: .leaveRunning)).ok)
+        #expect(machine.state == .running)
+        #expect(try await send(.init(command: .quitDecision, decision: .suspend)).ok)
+        #expect(machine.state == .suspended)
+        #expect(host.library.allowsStarting)
+        try #require(try await send(.init(command: .start, machine: machine.id.uuidString)).ok)
+        #expect(try await send(.init(command: .quitDecision, decision: .shutDown)).ok)
+        #expect(machine.state == .stopped)
+        #expect(try await send(.init(command: .list)).ok)
+    }
+
+    @Test func cancelTargetsOnlyTheRequestedWork() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        let move = Task<Void, any Error> {}
+        let conversion = Task<Void, any Error> {}
+        host.moves[machine.id] = move
+        host.conversions[machine.id] = conversion
+        #expect(try await send(.init(command: .cancelMove, machine: machine.id.uuidString)).ok)
+        #expect(move.isCancelled)
+        #expect(!conversion.isCancelled)
+    }
+
+    @Test func toolsOfferTheDiscWhenThereIsNoWayToSignIn() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        await machine.start()
+        try #require(try await send(.init(command: .installToolsAutomatically, machine: machine.id.uuidString)).ok)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while machine.message == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(machine.notice?.copyableText == host.guestToolsInstallCommand(for: machine))
+        #expect(machine.configuration.removableImages.count == 1)
+        await machine.forceStop()
+    }
+
+    @Test func hostSettingsAndResetsReachTheSameStores() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let downloads = directory.appending(path: "ISOs")
+        #expect(try await send(.init(command: .setDownloadsDirectory, location: downloads.path)).ok)
+        #expect(host.downloader.cacheDirectory.path == downloads.path)
+        #expect(try await send(.init(command: .setDownloadsDirectory)).ok)
+        #expect(host.isUsingDefaultDownloadsDirectory)
+        #expect(try await send(.init(command: .setSSHInclude, isOn: true)).ok)
+        #expect(host.sshWriter.isIncludeInstalled)
+        #expect(try await send(.init(command: .setPrefersDXMT, isOn: true)).ok)
+        #expect(host.settings.prefersDXMT)
+        #expect(try await !send(.init(command: .installRosetta)).ok)
+    }
+}

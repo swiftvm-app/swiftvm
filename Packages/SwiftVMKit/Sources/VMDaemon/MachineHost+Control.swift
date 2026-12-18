@@ -10,6 +10,11 @@ extension MachineHost {
         // A malformed job invalidates the whole request, even when the command doesn't use it.
         if let value = request.job, await value.guestJob() == nil { return .failure("The request couldn't be understood.") }
         guard !isQuittingUnattended, !isClosingDown else { return .failure("\(AppIdentity.current.name) is quitting.") }
+        do {
+            if let response = try await clientAction(request) { return response }
+        } catch {
+            return .failure(error.localizedDescription)
+        }
         switch request.command {
         case .list:
             if let identifier = request.machine {
@@ -549,7 +554,7 @@ extension MachineHost {
                 return .failure(error.localizedDescription)
             }
             return templatesResponse()
-        case .list, .info, .subscribe, .console, .vsock, .job, .control, .create, .createWithSSHIdentity, .quit, .usbList, .networkInterfaces, .scripts, .templates, .deleteTemplate, .renameTemplate:
+        default:
             break
         }
 

@@ -1,0 +1,123 @@
+import Foundation
+import SwiftVMProtocol
+import VMCore
+
+extension MachineHost {
+    /// These requests come from a client following the state stream. In particular, receiving a
+    /// request mustn't clear an error that the client hasn't seen yet.
+    func clientAction(_ request: ControlRequest) async throws -> ControlResponse? {
+        switch request.command {
+        case .addMachine:
+            let url = try request.localURL()
+            guard url.pathExtension == VMBundle.pathExtension else {
+                return .failure("Choose a .swiftvm bundle.")
+            }
+            return success(try library.add(VMBundle(url: url)))
+        case .forgetMachine:
+            let url = try request.localURL()
+            guard let machine = library.unavailableMachines.first(where: { $0.url.path == url.path }) else {
+                return .failure("No unavailable machine at “\(url.path)”.")
+            }
+            library.forget(machine)
+        case .dismissMessage:
+            guard let id = request.messageID else { return .failure("Missing message ID.") }
+            if request.machine != nil {
+                let machine = try clientMachine(request)
+                if machine.message?.id == id { machine.dismissMessage() }
+            } else if generalError?.id == id {
+                generalError = nil
+            } else if templateProblem?.id == id {
+                templateProblem = nil
+            }
+        case .dismissCreation:
+            guard let id = request.creationID else { return .failure("Missing creation ID.") }
+            if let creation = creations.first(where: { $0.id == id }) { dismiss(creation) }
+        case .configure:
+            guard let changes = request.changes else { return .failure("Missing machine settings.") }
+            try configure(clientMachine(request), changes: changes)
+        case .startRecovery:
+            let machine = try clientMachine(request)
+            guard machine.configuration.os.family == .macOS, machine.state == .stopped,
+                  machine.activity == nil, !machine.isRestartPending else {
+                return .failure("Start in Recovery needs a stopped macOS machine.")
+            }
+            await machine.start(inRecovery: true)
+            if let error = machine.lastError { return .failure(error.message) }
+        case .restartAtWindowSize:
+            let machine = try clientMachine(request)
+            guard machine.state == .running, machine.activity == nil, machine.startsAtDisplaySize,
+                  machine.wantedDisplaySize != nil else {
+                return .failure("“\(machine.name)” isn't ready to restart at the window's size.")
+            }
+            try machine.startAtWantedDisplaySize()
+            await shutDown(machine, thenRestart: true)
+        case .cancelMove:
+            cancelMove(of: try clientMachine(request))
+        case .cancelConversion:
+            cancelConversion(of: try clientMachine(request))
+        case .cancelTemplateSave:
+            cancelTemplateSave(of: try clientMachine(request))
+        case .installToolsAutomatically:
+            let machine = try clientMachine(request)
+            guard offersGuestTools(for: machine), !isInstallingGuestTools(on: machine) else {
+                return .failure("Guest tools installation isn't available for “\(machine.name)” right now.")
+            }
+            installGuestToolsReportingResult(on: machine)
+        case .quitDecision:
+            guard let decision = request.decision else { return .failure("Missing quit decision.") }
+            await applyQuitDecision(decision)
+        case .setMachinesDirectory:
+            try setMachinesDirectory(request.folder())
+        case .setTemplatesDirectory:
+            try setTemplatesDirectory(request.folder())
+        case .setDownloadsDirectory:
+            try setDownloadsDirectory(request.folder())
+        case .setDeletesMachinesPermanently:
+            try settings.setDeletesMachinesPermanently(request.switchValue())
+        case .setPrefersDXMT:
+            try settings.setPrefersDXMT(request.switchValue())
+        case .setSSHInclude:
+            let previous = generalError?.id
+            try setSSHIncludeInstalled(request.switchValue())
+            if let error = generalError, error.id != previous { return .failure(error.message) }
+        case .refreshGraphics:
+            windowsGraphics.refresh()
+        case .installD3DMetal:
+            try await windowsGraphics.installD3DMetal(from: request.localURL())
+        case .removeD3DMetal:
+            try windowsGraphics.removeD3DMetal()
+        case .installRosetta:
+            guard request.isOn == true else { return .failure("Confirm Apple's Rosetta license before installing.") }
+            try await windowsGraphics.installRosetta()
+        default:
+            return nil
+        }
+        return ControlResponse(ok: true)
+    }
+
+    /// A client uses the ID from the snapshot. A stale ID must never fall back to another machine's name.
+    private func clientMachine(_ request: ControlRequest) throws -> VirtualMachine {
+        guard let id = request.machine.flatMap(UUID.init(uuidString:)), let machine = library.machine(id: id) else {
+            throw VMError.invalidConfiguration("Choose a machine in the library by ID.")
+        }
+        return machine
+    }
+}
+
+extension ControlRequest {
+    func localURL() throws -> URL {
+        guard let location, location.hasPrefix("/"), !location.contains("\0") else {
+            throw VMError.invalidConfiguration("Choose a file or folder by its absolute path.")
+        }
+        return URL(fileURLWithPath: location)
+    }
+
+    fileprivate func folder() throws -> URL? {
+        try location == nil ? nil : localURL()
+    }
+
+    fileprivate func switchValue() throws -> Bool {
+        guard let isOn else { throw VMError.invalidConfiguration("Missing on or off.") }
+        return isOn
+    }
+}

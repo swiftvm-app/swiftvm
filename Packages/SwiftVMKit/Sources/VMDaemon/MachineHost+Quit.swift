@@ -73,6 +73,27 @@ extension MachineHost {
         })
     }
 
+    /// The client confirms cancellation of outstanding work before sending a stop decision.
+    /// Leaving the guests running just detaches that client. Neither choice quits the daemon.
+    func applyQuitDecision(_ decision: ControlRequest.QuitDecision) async {
+        guard decision != .leaveRunning else { return }
+        closeDown()
+        defer { cancelUnattendedQuit() }
+        while true {
+            switch prepareToQuit(confirmCancellation: { _ in true }, chooseAction: { _ in
+                decision == .suspend ? .suspend : .shutDown
+            }) {
+            case .retryWhenIdle:
+                await waitForWorkOnMachineFiles()
+            case .afterStopping(let task):
+                await task.value
+                return
+            case .now, .cancel:
+                return
+            }
+        }
+    }
+
     func cancelCreations() {
         for creation in creations {
             creation.task?.cancel()
