@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import GuestChannel
 import Observation
 import SwiftVMProtocol
@@ -175,7 +175,7 @@ public final class VirtualMachine: Identifiable {
     /// Whether the guest has shut down, or is about to, in order to be started again right away.
     public var isRestartPending: Bool { restartsAfterStop || isAboutToRestart }
 
-    /// A client can check for a display without asking the backend to create its view.
+    /// Whether a viewer can attach to this run.
     public var hasDisplay: Bool { backend != nil }
 
     /// Only the authenticated app display may use the guest's keyboard and screen while
@@ -183,9 +183,6 @@ public final class VirtualMachine: Identifiable {
     package var displayBackend: (any VMBackend)? {
         state.isActive ? backend : nil
     }
-
-    /// The guest display, available while the machine is active.
-    public var displayView: NSView? { backend?.displayView }
 
     /// Whether the guest takes a new display size only as it starts. Older Windows 3D drivers don't
     /// add modes while running; until the guest confirms support, keep the pixel-for-pixel boot size.
@@ -241,27 +238,10 @@ public final class VirtualMachine: Identifiable {
             && agent.offers(GuestFeature.seamless)
     }
 
-    /// A new view of part of the guest's display, for one of its windows. `nil` while the machine isn't
-    /// active, or its engine can't show part of the display.
-    public func makeRegionView() -> (any GuestRegionView)? {
-        guard state.isActive else { return nil }
-        return backend?.makeRegionView()
-    }
-
     /// Asks the guest's display to be this many pixels, at `scale` pixels to a point, as the machine's
     /// window does when it changes size.
     public func requestDisplaySize(width: Int, height: Int, scale: Double) {
         backend?.requestDisplaySize(width: width, height: height, scale: scale)
-    }
-
-    /// Calls `body` once the guest's display has next been drawn anew, or soon after if nothing changes
-    /// on it; at once while the machine isn't active. See ``VMBackend/afterDisplayUpdate(_:)``.
-    public func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void) {
-        guard let backend else {
-            body()
-            return
-        }
-        backend.afterDisplayUpdate(body)
     }
 
     /// Presses keys of the machine's own keyboard, for someone at this Mac: the Windows key that opens
@@ -327,9 +307,6 @@ public final class VirtualMachine: Identifiable {
                         throw error
                     }
                 }
-            }
-            if previous.keyboard != updated.keyboard {
-                backend.setCapturesSystemKeys(updated.keyboard.capturesSystemKeys)
             }
         }
         onConfigurationChange?(self)

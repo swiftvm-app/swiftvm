@@ -10,7 +10,6 @@ public enum MachineDaemon {
         let application = NSApplication.shared
         application.setActivationPolicy(.prohibited)
         let host = try MachineHost.forDaemon()
-        host.qemuProvider?.streamsDisplay = true
         let idle = DaemonIdleMonitor(host: host)
         let signals = [SIGTERM, SIGINT].map { number in
             signal(number, SIG_IGN)

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import GuestChannel
 import SwiftVMProtocol
@@ -10,7 +9,6 @@ import Testing
 @MainActor
 private final class AgentBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     let canRequestStop = true
     /// What the agent says it does, in its hello.
     var features = [GuestFeature.exec]
@@ -64,7 +62,6 @@ private final class AgentBackend: VMBackend {
     func setSharedFolders(_ folders: [SharedFolder]) throws {}
     func attachRemovableImage(_ image: RemovableImage) async throws {}
     func detachRemovableImage(_ id: UUID) async throws {}
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {}
     func invalidate() {}
 
     func connectToGuest(port: UInt32) async throws -> FileHandle {

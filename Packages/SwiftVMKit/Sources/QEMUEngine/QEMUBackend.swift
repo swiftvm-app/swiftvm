@@ -37,24 +37,13 @@ public final class QEMUBackend: VMBackend {
     private let input: any GuestScreenInput
     /// QEMU's end of the display's line, until it has been handed over.
     private var screenEnd: Int32
-    private let view: GuestScreenView
     /// Older Windows 3D drivers take a new size only as they start. The guest confirms whether its
-    /// active driver can resize; until then the view only reports the size that would fit sharply.
+    /// active driver can resize; until then the viewer only reports the size that would fit sharply.
     private let needsDisplayResizeSupport: Bool
     private var hasDisplayResizeSupport = false
     private var startsAtDisplaySize: Bool {
         needsDisplayResizeSupport && configuration.display.automaticallyResizes && !hasDisplayResizeSupport
     }
-    /// The views of parts of the display that are open: windows of the guest's apps on the Mac.
-    private let regionViews = NSHashTable<GuestScreenView>.weakObjects()
-    /// The views of part of the VNC client's picture that haven't been closed.
-    private var openRegions = 0
-    /// The guest's pointer as the display last drew it, for a view of part of it that opens later.
-    private var cursor: RFBClient.Cursor?
-    /// The pointer the guest hands over for the Mac to draw, for a view of part of it that opens later.
-    private var pointer: GuestCursor?
-    /// What waits for the display's next picture. See ``afterDisplayUpdate(_:)``.
-    private var afterUpdate: [@MainActor () -> Void] = []
     private var process: QEMUProcess?
     /// The machine's TPM, while it has one.
     private var tpm: QEMUProcess?
@@ -102,7 +91,6 @@ public final class QEMUBackend: VMBackend {
             screen = nil
             screenEnd = -1
             input = spice
-            view = GuestScreenView(input: spice, content: spice.view)
         } else {
             let (app, engine) = try Self.socketPair(SOCK_STREAM)
             // macOS gives a local stream just 8 KB by default. A frame is several MB: give QEMU's
@@ -115,80 +103,16 @@ public final class QEMUBackend: VMBackend {
             spice = nil
             input = screen
             screenEnd = engine
-            view = GuestScreenView(client: screen)
+            screen.streamsDisplay = true
         }
         needsDisplayResizeSupport = adapter == .virtioGPU3D && configuration.os.family == .windows
-        view.capturesSystemKeys = configuration.keyboard.capturesSystemKeys
-        // Wait for the guest to confirm that its active 3D driver can add modes.
-        view.resizesGuest = adapter != .framebuffer && configuration.display.automaticallyResizes && !startsAtDisplaySize
         connectScreen()
     }
 
     // MARK: Display
 
-    public var displayView: NSView { view }
-
-    /// Every view that shows the display, all of it or part of it.
-    private var screenViews: [GuestScreenView] {
-        [view] + regionViews.allObjects
-    }
-
-    /// Passes what the display's client hears on to the views, on the main thread. A display that
-    /// changes faster than the screen is drawn is drawn once for all of it.
+    /// Start streaming before QEMU boots so the first viewer can see even an idle display.
     private func connectScreen() {
-        view.onFittingSize = { [weak self] size in
-            guard let self else { return }
-            if startsAtDisplaySize {
-                eventHandler?(.displaySizeWanted(size))
-            } else if screen != nil, view.resizesGuest {
-                // The agent sets the scale that goes with the size. SPICE says itself what it asked for.
-                eventHandler?(.displaySizeRequested(width: size.width, height: size.height, scale: size.scale))
-            }
-        }
-        spice?.onResize = { [weak self] size in
-            guard let self else { return }
-            screenViews.forEach { $0.show(size: size) }
-            eventHandler?(.displayResized(width: Int(size.width), height: Int(size.height)))
-        }
-        guard let screen else { return }
-        redraw.deliver = { [weak self] in
-            guard let self, let (picture, _) = redraw.take() else { return }
-            screenViews.forEach { $0.show(picture) }
-            displayDidUpdate()
-        }
-        screen.onResize = { [weak self, redraw] picture in
-            let width = picture.width, height = picture.height
-            DispatchQueue.main.async { self?.eventHandler?(.displayResized(width: width, height: height)) }
-            redraw.offer(picture, damage: nil)
-        }
-        screen.onUpdate = { [weak screen, redraw] damage in
-            if let picture = screen?.picture { redraw.offer(picture, damage: damage) }
-        }
-        screen.onCursor = { [weak self] cursor in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if let displays = self.displays {
-                        displays.show(cursor: cursor.flatMap { cursor in
-                            guard let pixels = cursor.image.dataProvider?.data else { return nil }
-                            return GuestCursor(
-                                width: cursor.image.width, height: cursor.image.height,
-                                hotspotX: Int(cursor.hotSpot.x), hotspotY: Int(cursor.hotSpot.y), pixels: pixels as Data
-                            )
-                        })
-                        return
-                    }
-                    self.cursor = cursor
-                    self.screenViews.forEach { $0.show(cursor: cursor) }
-                }
-            }
-        }
-    }
-
-    /// The daemon has no window to drive CocoaSpice's renderer. Select the stream
-    /// before QEMU starts so that the boot picture is available to the first viewer.
-    func streamDisplay() {
-        screen?.streamsDisplay = true
         let source = QEMUDisplaySource(input: input, scale: Double(configuration.display.pixelsPerInch) / 72, redraw: redraw) { [weak self] size in
             guard let self else { return }
             if startsAtDisplaySize {
@@ -198,43 +122,34 @@ public final class QEMUBackend: VMBackend {
             }
         }
         if let spice {
+            spice.onResize = { [weak self] size in
+                self?.eventHandler?(.displayResized(width: Int(size.width), height: Int(size.height)))
+            }
             guard spice.stream(SpiceFrames(frame: { [redraw] in redraw.offer($0, damage: $1) }, cursor: { [weak source] cursor in
                 DispatchQueue.main.async { [weak source] in source?.show(cursor: cursor) }
             })) else { return }
         }
         displays = source
-    }
-
-    public func makeRegionView() -> (any GuestRegionView)? {
-        let region: GuestScreenView
-        if let spice {
-            // A display library from before views of part of the display has none to give.
-            guard let content = spice.makeRegion() else { return nil }
-            region = GuestScreenView(input: spice, content: content.view)
-            region.onRegionChange = { content.region = $0 ?? .zero }
-            region.onClose = { content.close() }
-            region.show(size: spice.size)
-        } else if let screen {
-            region = GuestScreenView(client: screen)
-            if let picture = screen.picture {
-                region.show(picture)
-            }
-            region.show(cursor: cursor)
-            // What the guest has behind its windows is no part of any of them.
-            openRegions += 1
-            screen.clearsBackdrop = true
-            region.onClose = { [weak self, weak screen] in
-                guard let self else { return }
-                openRegions -= 1
-                if openRegions == 0 { screen?.clearsBackdrop = false }
-            }
-        } else {
-            return nil
+        guard let screen else { return }
+        screen.onResize = { [weak self, redraw] picture in
+            let width = picture.width, height = picture.height
+            DispatchQueue.main.async { self?.eventHandler?(.displayResized(width: width, height: height)) }
+            redraw.offer(picture, damage: nil)
         }
-        region.show(pointer: pointer)
-        region.capturesSystemKeys = view.capturesSystemKeys
-        regionViews.add(region)
-        return region
+        screen.onUpdate = { [weak screen, redraw] damage in
+            if let picture = screen?.picture { redraw.offer(picture, damage: damage) }
+        }
+        screen.onCursor = { [weak source] cursor in
+            DispatchQueue.main.async { [weak source] in
+                source?.show(cursor: cursor.flatMap { cursor in
+                    guard let pixels = cursor.image.dataProvider?.data else { return nil }
+                    return GuestCursor(
+                        width: cursor.image.width, height: cursor.image.height,
+                        hotspotX: Int(cursor.hotSpot.x), hotspotY: Int(cursor.hotSpot.y), pixels: pixels as Data
+                    )
+                })
+            }
+        }
     }
 
     public func requestDisplaySize(width: Int, height: Int, scale: Double) {
@@ -251,31 +166,10 @@ public final class QEMUBackend: VMBackend {
     public func setLiveDisplayResizing(_ enabled: Bool) {
         guard needsDisplayResizeSupport else { return }
         hasDisplayResizeSupport = enabled
-        view.resizesGuest = enabled && configuration.display.automaticallyResizes
     }
 
     public func showPointer(_ cursor: GuestCursor?) {
-        if let displays { displays.show(pointer: cursor); return }
-        pointer = cursor
-        screenViews.forEach { $0.show(pointer: cursor) }
-    }
-
-    public func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void) {
-        afterUpdate.append(body)
-        // A display that doesn't change says nothing. SPICE's draws without saying at all: what the
-        // guest says comes about a picture before the picture does.
-        let wait: Duration = screen == nil ? .milliseconds(40) : .milliseconds(100)
-        Task { [weak self] in
-            try? await Task.sleep(for: wait)
-            self?.displayDidUpdate()
-        }
-    }
-
-    private func displayDidUpdate() {
-        guard !afterUpdate.isEmpty else { return }
-        let waiting = afterUpdate
-        afterUpdate = []
-        waiting.forEach { $0() }
+        displays?.show(pointer: cursor)
     }
 
     // MARK: Host process
@@ -743,10 +637,6 @@ public final class QEMUBackend: VMBackend {
         for waiting in removals.removeValue(forKey: device) ?? [] {
             waiting.resume()
         }
-    }
-
-    public func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {
-        screenViews.forEach { $0.capturesSystemKeys = capturesSystemKeys }
     }
 
     // MARK: Guest socket

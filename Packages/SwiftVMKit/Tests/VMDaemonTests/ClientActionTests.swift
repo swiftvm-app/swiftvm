@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import SSHIntegration
 import SwiftVMProtocol
 import Testing
@@ -9,13 +9,11 @@ import VMCore
 @MainActor
 private final class ClientBackend: VMBackendProvider, VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     let canRequestStop = true
     var canSaveState = true
     var duringStart: (() async -> Void)?
     var duringSave: (() async -> Void)?
     var startedInRecovery = false
-    var capturesSystemKeys: Bool?
 
     func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend {
         await duringStart?()
@@ -36,7 +34,6 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
     func attachRemovableImage(_ image: RemovableImage) async throws {}
     func detachRemovableImage(_ id: UUID) async throws {}
     func attachUSBDevice(_ device: USBDevice) async throws {}
-    func setCapturesSystemKeys(_ captures: Bool) { capturesSystemKeys = captures }
     func connectToGuest(port: UInt32) async throws -> FileHandle { throw POSIXError(.ECONNRESET) }
     func invalidate() {}
 }
@@ -123,7 +120,7 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         live.capturesSystemKeys = !saved.keyboard.capturesSystemKeys
         live.outputEnabled = !saved.audio.outputEnabled
         try #require(try await send(.init(command: .configure, machine: id, changes: live)).ok)
-        #expect(backend.capturesSystemKeys == live.capturesSystemKeys)
+        #expect(host.snapshot(of: machine).configuration.keyboard.capturesSystemKeys == live.capturesSystemKeys)
         #expect(try machine.bundle.loadConfiguration().audio.outputEnabled == live.outputEnabled)
         await machine.forceStop()
     }

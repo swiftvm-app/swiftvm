@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import GuestChannel
 import SwiftVMProtocol
 
@@ -104,9 +104,6 @@ public struct GuestProvisioning: Sendable, Hashable {
 public protocol VMBackend: AnyObject {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)? { get set }
 
-    /// The view that shows the guest display and receives input. Created once and reused.
-    var displayView: NSView { get }
-
     /// Whether the guest can be asked to shut down gracefully right now.
     var canRequestStop: Bool { get }
     /// Whether the complete running machine, including its display device, can be saved to disk.
@@ -131,8 +128,6 @@ public protocol VMBackend: AnyObject {
     func attachRemovableImage(_ image: RemovableImage) async throws
     /// Unplugs a drive the guest started with or that was plugged in later.
     func detachRemovableImage(_ id: UUID) async throws
-    /// Sends shortcuts such as Command-Tab to the guest, or leaves them to the host.
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool)
     /// Hands a USB device of this Mac to the running guest. The Mac is without it until it is detached.
     func attachUSBDevice(_ device: USBDevice) async throws
     /// Gives a USB device that the guest was handed back to this Mac.
@@ -158,9 +153,6 @@ public protocol VMBackend: AnyObject {
     /// waiting for the backend object itself to be deallocated.
     func invalidate()
 
-    /// A new view of part of the guest's display, which takes input over that part as ``displayView``
-    /// does over all of it: one window of the guest on the Mac. `nil` for an engine that can't show one.
-    func makeRegionView() -> (any GuestRegionView)?
     /// Asks the guest's display to be this many pixels, at `scale` pixels to a point, as a window that
     /// shows it would.
     func requestDisplaySize(width: Int, height: Int, scale: Double)
@@ -169,24 +161,10 @@ public protocol VMBackend: AnyObject {
     /// Draws the pointer the guest hands over instead of the one it draws itself, in the guest's pixels, or
     /// none: while the guest hides it, or draws it itself. See ``GuestFeature/nativePointer``.
     func showPointer(_ cursor: GuestCursor?)
-    /// Calls `body` once the display has next been drawn anew, or soon after if nothing changes on it:
-    /// for something the guest says on another line than its display's, such as where its windows
-    /// are, to be shown together with the picture that goes with it.
-    func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void)
 
     /// The process on this Mac that runs the guest, whose use of the processor and memory is the
     /// machine's. `nil` while it can't be told, or for an engine without one.
     func hostProcessID() async -> pid_t?
-}
-
-/// A view that shows one part of a machine's display, and passes on what the mouse and the keyboard do
-/// over it. See ``VMBackend/makeRegionView()``.
-@MainActor
-public protocol GuestRegionView: NSView {
-    /// The part of the display shown, in its pixels from the top left corner. `nil` is all of it.
-    var region: CGRect? { get set }
-    /// Lets go of what the view draws with. It shows nothing after that.
-    func close()
 }
 
 extension VMBackend {
@@ -212,17 +190,11 @@ extension VMBackend {
 
     public func detachUSBDevice(_ id: USBDevice.ID) async throws {}
 
-    public func makeRegionView() -> (any GuestRegionView)? { nil }
-
     public func requestDisplaySize(width: Int, height: Int, scale: Double) {}
 
     public func setLiveDisplayResizing(_ enabled: Bool) {}
 
     public func showPointer(_ cursor: GuestCursor?) {}
-
-    public func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void) {
-        body()
-    }
 
     public func hostProcessID() async -> pid_t? { nil }
 }

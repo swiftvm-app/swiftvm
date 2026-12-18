@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import GuestChannel
 import SwiftVMProtocol
@@ -8,7 +7,6 @@ import Testing
 @MainActor
 final class FakeBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     var canRequestStop = true
     var canSaveState = true
     var pauseCount = 0
@@ -52,7 +50,6 @@ final class FakeBackend: VMBackend {
     /// Drives plugged into the running guest, in order.
     var drives: [RemovableImage] = []
     var driveError: (any Error)?
-    var capturesSystemKeys: Bool?
     var liveDisplayResizing = false
     var displayRequests: [DisplayPixels] = []
 
@@ -70,10 +67,6 @@ final class FakeBackend: VMBackend {
     func detachRemovableImage(_ id: UUID) async throws {
         if let driveError { throw driveError }
         drives.removeAll { $0.id == id }
-    }
-
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {
-        self.capturesSystemKeys = capturesSystemKeys
     }
 
     func connectToGuest(port: UInt32) async throws -> FileHandle {

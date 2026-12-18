@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import SwiftVMProtocol
 import Testing
@@ -8,7 +7,6 @@ import Testing
 @MainActor
 private final class DriveBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     let canRequestStop = true
     var starts: [VMStartOptions] = []
     var stopCount = 0
@@ -20,7 +18,6 @@ private final class DriveBackend: VMBackend {
     var whileSaving: (() -> Void)?
     /// Allows a file to become unwritable only after revert has passed its preflight and staging.
     var whileStopping: (() throws -> Void)?
-    var capturesSystemKeys: Bool?
 
     func start(options: VMStartOptions) async throws {
         starts.append(options)
@@ -50,10 +47,6 @@ private final class DriveBackend: VMBackend {
     func detachRemovableImage(_ id: UUID) async throws {
         if let driveError { throw driveError }
         drives.removeAll { $0.id == id }
-    }
-
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {
-        self.capturesSystemKeys = capturesSystemKeys
     }
 
     func connectToGuest(port: UInt32) async throws -> FileHandle {
@@ -187,16 +180,6 @@ private struct Scratch {
             try await machine.attachImage(RemovableImage(url: try scratch.makeImage(named: "other.iso")))
         }
         #expect(machine.configuration.removableImages == [image])
-    }
-
-    @Test func keyCaptureAppliesToARunningGuest() async throws {
-        defer { scratch.cleanUp() }
-        let machine = try scratch.makeMachine()
-        #expect(machine.configuration.keyboard.capturesSystemKeys)
-        await machine.start()
-
-        try machine.updateConfiguration { $0.keyboard.capturesSystemKeys = false }
-        #expect(scratch.provider.backend.capturesSystemKeys == false)
     }
 }
 
