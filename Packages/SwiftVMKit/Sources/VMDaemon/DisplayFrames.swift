@@ -12,9 +12,20 @@ struct DisplayFrames<Picture> {
         let damage: CGRect?
     }
 
+    private let now: () -> ContinuousClock.Instant
     private var sequence: Int64 = 0
-    private(set) var inFlight: Frame?
+    private var inFlight: Frame?
     private var pending: Frame?
+    private(set) var releaseDeadline: ContinuousClock.Instant?
+
+    init(now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
+    }
+
+    var timedOut: Bool {
+        guard let releaseDeadline else { return false }
+        return now() >= releaseDeadline
+    }
 
     mutating func offer(_ picture: Picture, damage: CGRect?) -> Frame? {
         var redraw = damage
@@ -29,6 +40,7 @@ struct DisplayFrames<Picture> {
     mutating func release(_ number: Int64) -> Frame? {
         guard inFlight?.sequence == number else { return nil }
         inFlight = nil
+        releaseDeadline = nil
         return sendNext()
     }
 
@@ -37,6 +49,8 @@ struct DisplayFrames<Picture> {
         self.pending = nil
         sequence = pending.sequence
         inFlight = pending
+        // Queuing a replacement or receiving a stale release can't extend this frame's time.
+        releaseDeadline = now() + .seconds(2)
         return pending
     }
 }
@@ -69,10 +83,11 @@ struct DisplaySurfaces {
         }
     }
 
-    mutating func release(_ sequence: Int64, to peer: xpc_connection_t) -> Bool {
-        guard frames.inFlight?.sequence == sequence else { return false }
+    var releaseDeadline: ContinuousClock.Instant? { frames.releaseDeadline }
+    var timedOut: Bool { frames.timedOut }
+
+    mutating func release(_ sequence: Int64, to peer: xpc_connection_t) {
         if let frame = frames.release(sequence) { send(frame, to: peer) }
-        return true
     }
 
     private mutating func send(_ frame: DisplayFrames<DisplayPicture>.Frame, to peer: xpc_connection_t) {

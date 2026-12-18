@@ -5,6 +5,8 @@ public enum DisplayMessage {
     public static let what = "what"
     public static let attach = "attach"
     public static let detach = "detach"
+    /// Optional string explaining why the daemon detached this viewer.
+    public static let reason = "reason"
     public static let frameReady = "frame-ready"
     public static let release = "release"
     public static let cursor = "cursor"
@@ -21,7 +23,7 @@ public enum DisplayMessage {
     public static let surface = "surface"
     /// Integer local to this connection.
     public static let slot = "slot"
-    /// Integer identifying the frame to release after the last GPU read.
+    /// Integer identifying the frame to release after the last GPU read, within two seconds.
     public static let sequence = "sequence"
     /// Integer dimensions in pixels for a surface, cursor, resize or rectangle.
     public static let width = "width"

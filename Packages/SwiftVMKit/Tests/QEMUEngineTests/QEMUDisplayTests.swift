@@ -92,17 +92,25 @@ private final class RecordedInput: GuestScreenInput {
             seen.append(surface.baseAddress.load(as: UInt32.self))
             surface.unlock(options: .readOnly, seed: nil)
         }, cursor: { _ in })
-        let second = source.attach(frame: { _, _, _, _ in }, cursor: { _ in })
+        var held: RFBClient.Picture?
+        let second = source.attach(frame: { picture, _, _, _ in
+            if held == nil { held = picture }
+        }, cursor: { _ in })
         for value in UInt32(1)...10 {
             withUnsafeBytes(of: value) { bytes in
                 frames.canvas(bytes.baseAddress!, width: 1, height: 1, stride: 4, rgb555: false, damage: .null)
             }
             if value <= 2 { redraw.deliver() }
-            if value == 1 { first.released() }
         }
-        #expect(seen == [1])
+        #expect(seen == [1, 2])
+        redraw.deliver()
+        #expect(seen == [1, 2, 10])
+        let surface = try #require(held?.surface)
+        surface.lock(options: .readOnly, seed: nil)
+        let original = surface.baseAddress.load(as: UInt32.self)
+        surface.unlock(options: .readOnly, seed: nil)
+        #expect(original == 1)
         second.detach()
-        #expect(seen == [1, 10])
         first.detach()
     }
 

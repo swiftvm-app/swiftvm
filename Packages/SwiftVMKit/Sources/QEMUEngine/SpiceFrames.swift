@@ -32,7 +32,8 @@ final class SpiceFrames: NSObject, SVMGuestDisplaySink {
         guard !dirty.isEmpty else { return nil }
         pool.record(dirty)
         changes = changes.union(dirty)
-        guard let slot = pool.take() else { return nil }
+        guard let slot = pool.take(replacingHeld: true) else { return nil }
+        if let replaced = slot.replaced { textures[replaced] = nil }
         let picture = RFBClient.Picture(surface: slot.surface, width: slot.surface.width, height: slot.surface.height)
         return (picture, slot.damage)
     }

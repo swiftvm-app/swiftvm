@@ -18,6 +18,7 @@ final class DisplayAttachment {
     private var machine: VirtualMachine?
     private weak var backend: (any VMBackend)?
     private var surfaces = DisplaySurfaces()
+    private var releaseTimer: Task<Void, Never>?
     private let cursor = DisplayCursor()
     private var observation: Task<Void, Never>?
 
@@ -49,14 +50,12 @@ final class DisplayAttachment {
             self.backend = backend
             if let backend = backend as? VZBackend {
                 display = backend.attachDisplay { [weak self] surface, scale in
-                    guard let self, let peer = self.peer, authorized else { return }
-                    surfaces.offer(surface, scale: scale, to: peer)
+                    self?.offer(surface, scale: scale)
                 }
                 cursor.replay(for: backend, to: peer)
             } else if let source = (backend as? QEMUBackend)?.displays {
                 qemu = source.attach { [weak self] picture, scale, damage, alpha in
-                    guard let self, let peer = self.peer, authorized else { return }
-                    surfaces.offer(picture.surface, scale: scale, damage: damage, alpha: alpha, to: peer)
+                    self?.offer(picture.surface, scale: scale, damage: damage, alpha: alpha)
                 } cursor: { [weak self] shape in
                     guard let self, let peer = self.peer, authorized else { return }
                     cursor.send(shape, to: peer)
@@ -78,7 +77,8 @@ final class DisplayAttachment {
         guard let machine, authorized else { detach(); return }
         switch what {
         case Key.release:
-            if surfaces.release(xpc_dictionary_get_int64(message, Key.sequence), to: peer) { qemu?.released() }
+            guard !surfaces.timedOut else { detachForTimeout(); return }
+            surfaces.release(xpc_dictionary_get_int64(message, Key.sequence), to: peer)
         case Key.focusLost:
             display?.focusLost()
             qemu?.controls.focusLost()
@@ -113,9 +113,29 @@ final class DisplayAttachment {
         }
     }
 
-    private func detach(reply: Bool = true) {
+    private func offer(_ surface: IOSurface, scale: Double, damage: CGRect? = nil, alpha: String = "opaque") {
+        guard let peer, authorized else { return }
+        surfaces.offer(surface, scale: scale, damage: damage, alpha: alpha, to: peer)
+        // One sleeper per viewer checks the current frame at the previous deadline.
+        // A busy display needs no task per frame and an idle one stops waking.
+        guard releaseTimer == nil else { return }
+        releaseTimer = Task { [weak self] in
+            while let deadline = self?.surfaces.releaseDeadline {
+                do { try await Task.sleep(until: deadline) } catch { return }
+                if self?.surfaces.timedOut == true { self?.detachForTimeout(); return }
+            }
+            self?.releaseTimer = nil
+        }
+    }
+
+    private func detachForTimeout() {
+        detach(reason: "The viewer did not release a display frame within two seconds.")
+    }
+
+    private func detach(reply: Bool = true, reason: String? = nil) {
         guard let peer else { return }
         self.peer = nil
+        releaseTimer?.cancel()
         observation?.cancel()
         cursor.stop()
         windows?.stop()
@@ -127,8 +147,14 @@ final class DisplayAttachment {
         machine = nil
         surfaces = DisplaySurfaces()
         if reply {
-            xpc_connection_send_message(peer, displayMessage(Key.detach))
+            let message = displayMessage(Key.detach)
+            if let reason { xpc_dictionary_set_string(message, Key.reason, reason) }
+            xpc_connection_send_message(peer, message)
             xpc_connection_send_barrier(peer) { xpc_connection_cancel(peer) }
+            // A hung peer's full receive queue can prevent the send barrier from running.
+            if reason != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { xpc_connection_cancel(peer) }
+            }
         } else {
             xpc_connection_cancel(peer)
         }

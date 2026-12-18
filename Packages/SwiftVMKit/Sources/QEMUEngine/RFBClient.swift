@@ -61,8 +61,8 @@ public final class RFBClient: @unchecked Sendable {
             pixels = [UInt8](repeating: 0, count: width * height * 4)
         }
 
-        func nextPicture() throws -> Picture? {
-            guard let slot = pool.take() else { return nil }
+        func nextPicture(streaming: Bool) throws -> Picture? {
+            guard let slot = pool.take(replacingHeld: streaming) else { return nil }
             let surface = slot.surface
             let damage = slot.damage
             if !damage.isEmpty {
@@ -137,6 +137,8 @@ public final class RFBClient: @unchecked Sendable {
     }
 
     private let descriptor: Int32
+    /// Set before the reader starts. Only the daemon bounds how long a viewer can hold a frame.
+    var streamsDisplay = false
     private let lock = NSLock()
     /// Writes go out one at a time, and never on the thread that reads.
     private let writer = DispatchQueue(label: "app.swiftvm.rfb.write", qos: .userInteractive)
@@ -367,7 +369,7 @@ public final class RFBClient: @unchecked Sendable {
         guard let framebuffer else { throw RFBError.malformed }
         framebuffer.pool.record(changed)
         while !lock.withLock({ isClosed }) {
-            if let picture = try framebuffer.nextPicture() { return picture }
+            if let picture = try framebuffer.nextPicture(streaming: streamsDisplay) { return picture }
             // All three frames are still in use. Keep memory bounded without holding the input
             // writer up, and check for close even if the views never release their pictures.
             Thread.sleep(forTimeInterval: 0.002)

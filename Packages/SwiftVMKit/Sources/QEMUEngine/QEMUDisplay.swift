@@ -36,13 +36,11 @@ package final class QEMUDisplaySource {
         return display
     }
 
-    // Viewers share one sent slot. The reader can then always replace the pending
-    // picture with its next completed write, even if the main queue falls behind.
-    fileprivate func sendNext() {
-        let active = viewers.allObjects
-        guard !active.contains(where: \.reading), let (picture, damage) = redraw.take() else { return }
+    // Each attachment tracks its own releases and replaces its own pending frame.
+    private func sendNext() {
+        guard let (picture, damage) = redraw.take() else { return }
         self.picture = picture
-        for viewer in active { viewer.show(picture, scale: scale, damage: damage) }
+        for viewer in viewers.allObjects { viewer.show(picture, scale: scale, damage: damage) }
     }
 
     func show(cursor: GuestCursor?) {
@@ -80,7 +78,6 @@ package final class QEMUDisplaySource {
     fileprivate func remove(_ display: QEMUDisplay) {
         viewers.remove(display)
         if display.hasRegions { refreshBackdrop() }
-        if display.reading { sendNext() }
     }
 }
 
@@ -91,8 +88,6 @@ package final class QEMUDisplay {
     private let frame: (RFBClient.Picture, Double, CGRect?, String) -> Void
     fileprivate let cursor: (GuestCursor?) -> Void
     private var resizeRequest: Task<Void, Never>?
-    fileprivate var reading = false
-    private var needsReplay = false
     fileprivate var hasRegions = false
     fileprivate var reportsWindows = false
 
@@ -109,15 +104,7 @@ package final class QEMUDisplay {
 
     fileprivate func show(_ picture: RFBClient.Picture, scale: Double, damage: CGRect?) {
         let alpha = hasRegions ? (source.vnc == nil ? "backdropKey" : "premultiplied") : "opaque"
-        reading = true
-        frame(picture, scale, needsReplay ? nil : damage, alpha)
-        needsReplay = false
-    }
-
-    package func released() {
-        reading = false
-        source.sendNext()
-        if needsReplay { source.replay(to: self) }
+        frame(picture, scale, damage, alpha)
     }
 
     package func resize(width: Int, height: Int, scale: Double) {
@@ -135,8 +122,7 @@ package final class QEMUDisplay {
         // VNC sends a full picture when the backdrop changes. In every other case
         // the display can be idle, so replay it with the new alpha interpretation.
         guard !source.refreshBackdrop() else { return }
-        needsReplay = true
-        if !reading { source.replay(to: self) }
+        source.replay(to: self)
     }
 
     /// The agent hides the taskbar while reporting windows. Only the first and last

@@ -6,6 +6,26 @@ import XPC
 @testable import VMDaemon
 
 @Suite struct DisplayTests {
+    @Test func onlyTheFrameInFlightCanTimeOut() throws {
+        var now = ContinuousClock.now
+        var frames = DisplayFrames<Int>(now: { now })
+        let offered = frames.offer(1, damage: nil)
+        let first = try #require(offered)
+        now += .milliseconds(1999)
+        #expect(!frames.timedOut)
+        #expect(frames.offer(2, damage: nil) == nil)
+        #expect(frames.release(first.sequence + 1) == nil)
+        let stuck = frames
+        let released = frames.release(first.sequence)
+        let second = try #require(released)
+        now += .milliseconds(2)
+        #expect(stuck.timedOut)
+        #expect(!frames.timedOut)
+        #expect(frames.release(second.sequence) == nil)
+        now += .seconds(3)
+        #expect(!frames.timedOut)
+    }
+
     @Test func onlyTheMatchingReleaseSendsTheNewestPictureWithAllMissedDamage() throws {
         var frames = DisplayFrames<Int>()
         let firstFrame = frames.offer(1, damage: nil)

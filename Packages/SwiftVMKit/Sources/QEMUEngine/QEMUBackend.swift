@@ -188,6 +188,7 @@ public final class QEMUBackend: VMBackend {
     /// The daemon has no window to drive CocoaSpice's renderer. Select the stream
     /// before QEMU starts so that the boot picture is available to the first viewer.
     func streamDisplay() {
+        screen?.streamsDisplay = true
         let source = QEMUDisplaySource(input: input, scale: Double(configuration.display.pixelsPerInch) / 72, redraw: redraw) { [weak self] size in
             guard let self else { return }
             if startsAtDisplaySize {
