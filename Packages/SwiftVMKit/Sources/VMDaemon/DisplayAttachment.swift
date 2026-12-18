@@ -27,9 +27,9 @@ final class DisplayAttachment {
         self.host = host
     }
 
-    private var authorized: Bool {
+    private var isCurrent: Bool {
         guard let backend, let machine else { return false }
-        return (try? machine.drivableBackend()) === backend
+        return machine.displayBackend === backend
     }
 
     func receive(_ message: xpc_object_t) {
@@ -46,7 +46,7 @@ final class DisplayAttachment {
             guard machine == nil, !host.isClosingDown, !host.isQuittingUnattended,
                   let id = UUID(uuidString: string(message, Key.machineID)),
                   let machine = host.library.machine(id: id),
-                  let backend = try? machine.drivableBackend() else { detach(); return }
+                  let backend = machine.displayBackend else { detach(); return }
             self.machine = machine
             self.backend = backend
             if let backend = backend as? VZBackend {
@@ -58,16 +58,16 @@ final class DisplayAttachment {
                 qemu = source.attach { [weak self] picture, scale, damage, alpha in
                     self?.offer(picture.surface, scale: scale, damage: damage, alpha: alpha)
                 } cursor: { [weak self] shape in
-                    guard let self, let peer = self.peer, authorized else { return }
+                    guard let self, let peer = self.peer, isCurrent else { return }
                     cursor.send(shape, to: peer)
                 }
             } else {
                 detach()
                 return
             }
-            // Revoke access even if neither the picture nor the client's input changes.
+            // Detach when the run ends even if the picture and input are idle.
             observation = Task { [weak self] in
-                let access = Observations { self?.authorized == true }
+                let access = Observations { self?.isCurrent == true }
                 for await allowed in access where !allowed {
                     self?.detach()
                     break
@@ -75,7 +75,7 @@ final class DisplayAttachment {
             }
             return
         }
-        guard let machine, authorized else { detach(); return }
+        guard let machine, isCurrent else { detach(); return }
         switch what {
         case Key.release:
             guard !surfaces.timedOut else { detachForTimeout(); return }
@@ -99,7 +99,7 @@ final class DisplayAttachment {
             if xpc_dictionary_get_bool(message, Key.enabled) {
                 guard windows == nil, machine.canShowGuestWindows else { return }
                 windows = DisplayWindows(machine: machine, display: qemu) { [weak self] event in
-                    guard let self, let peer = self.peer, authorized else { return }
+                    guard let self, let peer = self.peer, isCurrent else { return }
                     xpc_connection_send_message(peer, event)
                 }
             } else {
@@ -126,7 +126,7 @@ final class DisplayAttachment {
     }
 
     private func offer(_ surface: IOSurface, scale: Double, damage: CGRect? = nil, alpha: String = "opaque") {
-        guard let peer, authorized else { return }
+        guard let peer, isCurrent else { return }
         surfaces.offer(surface, scale: scale, damage: damage, alpha: alpha, to: peer)
         // One sleeper per viewer checks the current frame at the previous deadline.
         // A busy display needs no task per frame and an idle one stops waking.

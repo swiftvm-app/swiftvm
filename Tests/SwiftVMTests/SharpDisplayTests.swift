@@ -14,10 +14,4 @@ import Testing
         // Even sizes, which every driver takes as they are.
         #expect(wide.width % 2 == 0 && wide.height % 2 == 0)
     }
-
-    @Test func itStartsAtTheScaleOfTheScreen() {
-        // The guest is told its scale as so many pixels to 72 points.
-        let display = SharpDisplay.configuration(startingAt: DisplayPixels(width: 2688, height: 1680, scale: 2))
-        #expect(display.pixelsPerInch == 144)
-    }
 }

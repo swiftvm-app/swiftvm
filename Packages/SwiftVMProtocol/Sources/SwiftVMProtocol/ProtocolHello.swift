@@ -4,6 +4,8 @@ public struct ProtocolHello: Codable, Sendable, Equatable {
     /// Readers ignore unknown fields and events. Bump only for a change an old reader would
     /// misread, which the compatibility rules forbid.
     public static let currentVersion = 1
+    public static let openWindow = "openWindow"
+    public static let appQuit = "appQuit"
 
     public let protocolVersion: Int
     public let oldestClientVersion: Int
@@ -24,9 +26,10 @@ public struct ProtocolHello: Codable, Sendable, Equatable {
 }
 
 extension ControlRequest {
-    public static func hello(name: String) -> Self {
+    public static func hello(name: String, features: [String]? = nil) -> Self {
         var request = Self(command: .hello, name: name)
         request.protocolVersion = ProtocolHello.currentVersion
+        request.features = features
         return request
     }
 }

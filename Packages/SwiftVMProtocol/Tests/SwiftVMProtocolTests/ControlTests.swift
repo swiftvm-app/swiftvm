@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct ControlSocketTests {
     @Test func helloChecksBothVersionAndFeatures() throws {
-        try checkFixture("HelloRequest", ControlRequest.hello(name: "SwiftVM"))
+        try checkFixture("HelloRequest", ControlRequest.hello(name: "SwiftVM", features: [ProtocolHello.openWindow, ProtocolHello.appQuit]))
         var response = ControlResponse(ok: true)
         response.hello = ProtocolHello(programVersion: "0.1.0", features: ["subscribe", "display", "configure"])
         try checkFixture("HelloResponse", response)
@@ -54,6 +54,10 @@ import Testing
         let plain = try JSONEncoder().encode(ControlRequest(command: .quit))
         #expect(String(decoding: plain, as: UTF8.self) == #"{"command":"quit"}"#)
         #expect(try JSONDecoder().decode(ControlRequest.self, from: plain).cancelsCreations == nil)
+
+        var stop = ControlRequest(command: .quit)
+        stop.daemonOnly = true
+        try checkFixture("DaemonStop", stop)
 
         let insisting = ControlRequest(command: .quit, cancelsCreations: true)
         #expect(try JSONDecoder().decode(ControlRequest.self, from: JSONEncoder().encode(insisting)) == insisting)

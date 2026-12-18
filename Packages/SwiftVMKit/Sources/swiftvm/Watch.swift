@@ -45,6 +45,8 @@ struct Watch {
             try line(creation.name, creation.errorMessage == nil ? creation.status : "failed to create", percent(creation.fraction))
         case .machineRemoved(let id), .creationRemoved(let id):
             try line(names.removeValue(forKey: id) ?? id.uuidString, "removed")
+        case .openWindow, .appQuit:
+            break
         case .host:
             try line("Host changed")
         }

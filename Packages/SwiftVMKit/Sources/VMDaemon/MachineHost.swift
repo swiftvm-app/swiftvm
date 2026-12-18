@@ -95,11 +95,7 @@ public final class MachineHost {
     let guestAgentProgram: URL?
     let scriptsDirectory: URL
 
-    @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
-    @ObservationIgnored public var initialWindowsDisplay: (@MainActor () -> DisplayConfiguration)?
-    @ObservationIgnored public var showMachine: (@MainActor (VirtualMachine) -> Bool)?
-    @ObservationIgnored public var isShowingModal: (@MainActor () -> Bool)?
-    @ObservationIgnored public var onQuitUnattended: (@MainActor () -> Void)?
+    @ObservationIgnored let appClients = NSHashTable<StateSubscription>.weakObjects()
 
     public init(
         qemuInstallation: QEMUInstallation?, guestAgentProgram: URL?, ownership: LibraryOwnership? = nil,
@@ -163,7 +159,6 @@ public final class MachineHost {
             self?.syncClipboardSharing()
         }
         observeGuestClipboards()
-        library.onGuestWindowsChange = { [weak self] machine in self?.onGuestWindowsChange?(machine) }
         library.sharedFoldersPlace = { [weak self] machine in self?.sharedFoldersPlace(for: machine) }
         library.onMachineResume = { [weak self] machine in self?.correctClock(of: machine) }
         library.onMachineStart = { [weak self] machine in self?.usb.machineDidStart(machine) }

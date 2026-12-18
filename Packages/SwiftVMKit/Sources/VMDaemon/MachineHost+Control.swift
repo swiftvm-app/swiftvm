@@ -98,6 +98,10 @@ extension MachineHost {
             if let problem = quitUnattended(cancellingCreations: request.cancelsCreations == true) {
                 return .failure(problem)
             }
+            if request.daemonOnly != true, await !quitApps() {
+                cancelUnattendedQuit()
+                return .failure("\(AppIdentity.current.name) has a dialog open in one of its windows. Close it first.")
+            }
             return ControlResponse(ok: true)
         default:
             break
@@ -193,10 +197,11 @@ extension MachineHost {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         case .open:
-            guard let showMachine else { return .failure("Opening a window needs the SwiftVM app.") }
-            guard showMachine(machine) else {
-                return .failure("\(AppIdentity.current.name) has only just opened and can't show a window yet. Try again in a moment.")
+            var opened = false
+            for client in appClients.allObjects where client.opensWindows {
+                if client.openWindow(machine.id) { opened = true }
             }
+            guard opened else { return .failure("Opening a window needs the SwiftVM app.") }
         case .delete:
             guard !machine.state.isActive else { return .failure("Stop “\(machine.name)” before deleting it.") }
             let summary = summary(of: machine)

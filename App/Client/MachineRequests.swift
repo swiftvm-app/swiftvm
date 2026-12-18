@@ -2,6 +2,17 @@ import Foundation
 import SwiftVMProtocol
 
 extension ClientModel {
+    func addMachine(at url: URL) async -> UUID? {
+        do {
+            let response = try await connection.send(.init(command: .addMachine, location: url.path))
+            guard let machine = response.machines.first else { throw ControlSocketError.invalidMessage }
+            return machine.id
+        } catch {
+            generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
+            return nil
+        }
+    }
+
     /// Commands without a form of their own report failures in the machine window or the panel.
     func perform(_ command: ControlRequest.Command, on machine: MachineSnapshot) {
         let title = switch command {

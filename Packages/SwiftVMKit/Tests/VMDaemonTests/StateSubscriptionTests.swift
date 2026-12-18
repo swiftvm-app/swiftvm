@@ -22,8 +22,8 @@ import VMCore
         #expect(changes.mark(.host, now: start + .seconds(1)) == start + .milliseconds(1100))
     }
 
-    @MainActor @Test(.timeLimit(.minutes(1)))
-    func subscriptionStartsWithASnapshotAndFollowsTheMachine() async throws {
+    @MainActor @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func subscriptionStartsWithASnapshotAndFollowsTheMachine(app: Bool) async throws {
         let directory = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let host = try MachineHost(
@@ -47,7 +47,13 @@ import VMCore
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         try #require(setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)) == 0)
         // Queue the complete request before serve reads it so no pool thread has to wait on the socket.
-        var request = try JSONEncoder().encode(ControlRequest(command: .subscribe))
+        var request = Data()
+        if app {
+            let hello = ControlRequest.hello(name: "App", features: [ProtocolHello.openWindow, ProtocolHello.appQuit])
+            request.append(try JSONEncoder().encode(hello))
+            request.append(UInt8(ascii: "\n"))
+        }
+        request.append(try JSONEncoder().encode(ControlRequest(command: .subscribe)))
         request.append(UInt8(ascii: "\n"))
         let sent = request.withUnsafeBytes { send(client, $0.baseAddress, $0.count, MSG_DONTWAIT) }
         try #require(sent == request.count)
@@ -57,6 +63,10 @@ import VMCore
             )
         }
 
+        if app {
+            let hello = try JSONDecoder().decode(ControlResponse.self, from: await nextLine(client))
+            try #require(hello.ok)
+        }
         let response = try JSONDecoder().decode(ControlResponse.self, from: await nextLine(client))
         try #require(response.ok)
         guard case .snapshot(let snapshot) = try await StateEvent.read(nextLine(client)) else {
@@ -64,6 +74,13 @@ import VMCore
             return
         }
         #expect(snapshot.machines.map(\.state) == [.suspended])
+        let open = ControlRequest(command: .open, machine: machine.name)
+        if app {
+            try #require(await host.handle(open).ok)
+            #expect(try await StateEvent.read(nextLine(client)) == .openWindow(machine.id))
+        } else {
+            #expect(await host.handle(open).error == "Opening a window needs the SwiftVM app.")
+        }
         machine.discardSavedState()
         try #require(machine.state == .stopped)
         let update = try await StateEvent.read(nextLine(client))
@@ -79,8 +96,19 @@ import VMCore
         }
         #expect(moved.subnet == subnet.description)
         #expect(moved.hostAddress == subnet.hostAddress.description)
+        let quit = Task { await host.handle(ControlRequest(command: .quit)) }
+        if app {
+            guard case .appQuit = try await StateEvent.read(nextLine(client)) else {
+                Issue.record("Expected a request to quit.")
+                return
+            }
+        } else {
+            #expect(await quit.value.ok)
+        }
         shutdown(client, SHUT_RDWR)
         await subscription.value
+        #expect(await quit.value.ok)
+        #expect(host.appClients.allObjects.isEmpty)
     }
 
     private func nextLine(_ client: Int32) async throws -> Data {

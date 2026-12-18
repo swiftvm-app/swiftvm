@@ -58,7 +58,9 @@ extension DaemonAgent {
         guard try Host.connected(to: socket).isDaemon else {
             throw Problem("The app is hosting these machines. Use swiftvm quit to quit it.")
         }
-        let response = try ControlClient().exchange(ControlRequest(command: .quit), over: socket)
+        var request = ControlRequest(command: .quit)
+        request.daemonOnly = true
+        let response = try ControlClient().exchange(request, over: socket)
         guard response.ok else { throw Problem(response.error ?? "The daemon couldn't quit.") }
         // The reply precedes shutdown. Wait for the daemon to close this connection so the next
         // command can take the library immediately.

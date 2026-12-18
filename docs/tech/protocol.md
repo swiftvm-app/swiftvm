@@ -1,7 +1,7 @@
 # Daemon protocol
 
-A client uses `control.sock` for requests and state, and a separate XPC
-connection for each display. The app can also host the control socket.
+The daemon serves requests and state on `control.sock`. The SwiftVM app
+also uses a separate XPC connection for each display.
 Use [hello](#version-and-features) to discover what the host provides.
 
 ## Control socket
@@ -47,7 +47,7 @@ retrying a change. A failure or lost reply can follow a completed action.
 
 | Command | Request fields | Result |
 | --- | --- | --- |
-| `hello` | `protocolVersion int`, `name string` | `hello Hello`. Supply a positive major version and a nonblank client name. |
+| `hello` | `protocolVersion int`, `name string`, `features [string]?` | `hello Hello`. Supply a positive major version and a nonblank client name. |
 
 `hello` is optional. The CLI sends commands directly. A negotiating client
 can send the following line and receive the second line from a host
@@ -108,7 +108,7 @@ the machine's `message`. Dismiss it by ID with `dismiss-message`.
 | `add-machine` | `location path` | Summary of the imported `.swiftvm` package. |
 | `forget-machine` | `location path` | Ack. Remove an unavailable package's library entry, leaving its files alone. |
 | `delete` | `machine string` | Pre-deletion summary. Refuses active machines. For a creation, cancel it or clear its failure and return `note string`. |
-| `open` | `machine string` | Summary. Show the machine window. Requires an app hosting the socket with a window handler. |
+| `open` | `machine string` | Summary. Show the machine window. Requires a subscriber offering `openWindow`. |
 | `start` | `machine string` | Summary. Boot or restore suspended memory. |
 | `start-recovery` | `machine uuid` | Ack. Boot an idle, stopped macOS machine in Recovery. |
 | `stop` | `machine string` | Summary after shutdown. Fails if the guest stays up. |
@@ -248,7 +248,7 @@ empty string when supplying a template.
 | `install-d3dmetal` | `location path` | Ack. Install D3DMetal from the selected source. |
 | `remove-d3dmetal` | — | Ack. Remove the host's D3DMetal installation. |
 | `install-rosetta` | `isOn bool` | Ack. Requires true after the user accepts Apple's license. |
-| `quit` | `cancelsCreations bool?` | Ack before host exit. Active guests, file operations and open dialogs block quit. Work in progress on new machines requires explicit cancellation. |
+| `quit` | `cancelsCreations bool?`, `daemonOnly bool?` | Ack before host exit. `daemonOnly` skips the apps and their dialogs. Active guests, file operations and open dialogs block quit. Work in progress on new machines requires explicit cancellation. |
 | `quit-decision` | `decision string` | Ack. `leaveRunning` leaves work alone. After user confirmation, `suspend` or `shutDown` cancels pending work and stops guests, forcing a stop if needed. Retry after transitions or pending restarts. The daemon stays available. |
 
 | Changes fields | Rules |
@@ -396,7 +396,7 @@ A successful end frame reports delivery. Inspect the last result for a step erro
 ## State stream
 
 After the `subscribe` reply, read one JSON object per line with `event string`
-and `payload`. Send nothing. Further input or EOF ends the subscription.
+and a `payload` where listed. Send nothing. Further input or EOF ends the subscription.
 
 | Event | Payload | Apply in receive order |
 | --- | --- | --- |
@@ -406,6 +406,8 @@ and `payload`. Send nothing. Further input or EOF ends the subscription.
 | `creation` | CreationSnapshot | Add or replace the whole creation by ID. |
 | `creationRemoved` | UUID string | Remove that creation. |
 | `host` | HostSnapshot | Replace the whole host, including settings, templates and unavailable machines. |
+| `openWindow` | UUID string | Show that machine for `open`. Only subscribers that offered `openWindow` in `hello.features` on this connection receive it. |
+| `appQuit` | Deadline in uptime nanoseconds (DispatchTime) | Only subscribers that offered `appQuit` in `hello.features` receive it after quit checks. Quit without prompting before the two-second deadline. After that the daemon refuses quit and the app ignores the event. |
 
 The first change opens a 100 ms window. Each changed entity contributes
 at most its latest value or removal. Unchanged values drop out. Different
@@ -465,8 +467,12 @@ initial snapshot. Bring the app forward only when `interactive` is true.
 
 Check for `display` in the hello reply. A foreground daemon without a
 registered Mach service cannot offer it. Connect to the launchd service
-in the user's GUI session. Only the same user can attach. The daemon
-checks the peer's effective UID on connection and on each message.
+in the user's GUI session. Only the SwiftVM app can attach. The daemon
+checks the peer's effective UID on connection and on each message. XPC
+requires a valid signature with the matching app identifier (`com.swiftvm.app`
+or `com.swiftvm.app.dev`) and the daemon's own Apple Team ID. Only a
+development daemon signed ad hoc accepts a valid signature with the
+development identifier alone. This checks no team identity.
 
 1. Start with `com.swiftvm.app.host` or `com.swiftvm.app.dev.host` for a development bundle.
 2. With a nonempty `SWIFTVM_HOME`, append `.home-` and the first four bytes of SHA-256 of the standardized data directory path in UTF-8, as eight lowercase hex digits. Use Foundation's `standardizedFileURL.path`. For example, `/private/tmp/test` becomes `/tmp/test`.
@@ -488,9 +494,11 @@ XPC binary data. Objects are dictionaries and lists are XPC arrays.
 | `release` | Client | `sequence int`. Return that frame after the last GPU read. |
 | `cursor` | Daemon | `visible bool`, `mode string` (`absolute` or `relative`). A shape supplies `image data?`, `width int?`, `height int?`, `hotspotX double?`, `hotspotY double?`. Pixels are tightly packed premultiplied BGRA, with hotspot in image pixels. |
 
-The machine must be running, unlocked and allow automation. There is no
-separate attach acknowledgment. Loss of access, the end of the run or a
-broken connection tears down the attachment and releases held input.
+The app acts as the person's screen, mouse and keyboard, including when
+the guest is locked against automation or waiting for shutdown confirmation.
+The CLI uses `control.sock` for screenshots and input, subject to lock and
+automation checks. There is no separate attach acknowledgment. The end
+of the run or a broken connection releases held input and ends the attachment.
 
 A `Rect` contains `x double`, `y double`, `width int` and `height int` in
 pixels. Missing visible or damage rectangles mean the full surface.

@@ -64,7 +64,9 @@ nonisolated struct DaemonConnection: Sendable {
                 throw ControlSocketError.system("configure control socket", errno)
             }
             if command == .hello { return descriptor }
-            let response = try ControlClient(socketURL: socket).exchange(.hello(name: AppIdentity.current.name), over: descriptor)
+            let features = command == .subscribe ? [ProtocolHello.openWindow, ProtocolHello.appQuit] : nil
+            let request = ControlRequest.hello(name: AppIdentity.current.name, features: features)
+            let response = try ControlClient(socketURL: socket).exchange(request, over: descriptor)
             guard response.ok, let hello = response.hello else {
                 throw Problem(response.error ?? "The daemon didn't report its protocol version.")
             }
@@ -82,18 +84,8 @@ nonisolated struct DaemonConnection: Sendable {
     }
 
     private func startDaemon() throws {
-        let tool = Process()
-        tool.executableURL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm")
-        tool.arguments = ["daemon", "start"]
-        let errors = Pipe()
-        tool.standardError = errors
-        try tool.run()
-        let data = errors.fileHandleForReading.readDataToEndOfFile()
-        tool.waitUntilExit()
-        guard tool.terminationStatus == 0 else {
-            let reason = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Problem(reason.isEmpty ? "Couldn't start the SwiftVM daemon." : reason)
-        }
+        let tool = Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm")
+        try ToolProcess.run(tool, ["daemon", "start"])
     }
 
     private func events(from descriptor: Int32) -> AsyncThrowingStream<StateEvent, Error> {

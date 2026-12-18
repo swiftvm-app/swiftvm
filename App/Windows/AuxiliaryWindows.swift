@@ -105,12 +105,7 @@ struct NewMachineWindow: View {
         Task {
             var added = false
             for url in bundles {
-                do {
-                    _ = try await model.client.connection.send(.init(command: .addMachine, location: url.path))
-                    added = true
-                } catch {
-                    model.client.generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
-                }
+                if await model.client.addMachine(at: url) != nil { added = true }
             }
             if added, form == nil, original == request.id { dismiss() }
         }

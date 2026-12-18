@@ -1,1 +1,1 @@
-{"command":"hello","name":"SwiftVM","protocolVersion":1}
+{"command":"hello","name":"SwiftVM","protocolVersion":1,"features":["openWindow","appQuit"]}

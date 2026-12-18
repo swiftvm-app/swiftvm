@@ -30,9 +30,8 @@ extension MachineHost {
               request.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
             return .failure("Hello needs a positive protocol version and a client name.")
         }
-        // The app and daemon serve the same requests, but only the app can open a window.
         var features = ControlRequest.Command.allCases.filter {
-            $0 != .hello && ($0 != .open || showMachine != nil)
+            $0 != .hello && ($0 != .open || appClients.allObjects.contains(where: \.opensWindows))
         }.map(\.rawValue)
         features.append("interactive")
         if displayListener != nil { features.append("display") }

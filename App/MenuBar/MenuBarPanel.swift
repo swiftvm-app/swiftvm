@@ -34,7 +34,11 @@ struct MenuBarPanel: View {
                 }
                 .disabled(!UpdateService.shared.canCheckForUpdates)
             }
-            if client.machines.isEmpty, unavailableMachines.isEmpty, client.creations.isEmpty {
+            if client.connectionStatus != nil {
+                Text("SwiftVM will reconnect automatically.")
+                    .foregroundStyle(.secondary)
+                    .padding()
+            } else if client.machines.isEmpty, unavailableMachines.isEmpty, client.creations.isEmpty {
                 emptyState
             } else {
                 PanelScrollArea(maximumHeight: Self.maximumListHeight, scrollTarget: highlight) {
@@ -108,7 +112,7 @@ struct MenuBarPanel: View {
                 }
                 Divider()
                 Button("Delete All Virtual Machines…", role: .destructive, action: confirmDeletingAll)
-                    .disabled(client.removableMachines.isEmpty)
+                    .disabled(client.connectionStatus != nil || client.removableMachines.isEmpty)
                 Divider()
                 if UpdateService.shared.isAvailable {
                     Button("Check for Updates…") {
@@ -304,7 +308,7 @@ struct MenuBarPanel: View {
 
     private func openHighlighted() -> KeyPress.Result {
         // Return answers nothing while a row asks whether to delete: neither is the safe choice by default.
-        guard machinePendingDeletion == nil else { return .handled }
+        guard client.connectionStatus == nil, machinePendingDeletion == nil else { return .handled }
         guard let machine = groups.all.first(where: { $0.id == highlight }) else { return .ignored }
         model.windows.showMachine(machine.id)
         dismiss()

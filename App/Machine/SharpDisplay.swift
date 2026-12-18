@@ -32,12 +32,4 @@ enum SharpDisplay {
             scale: backingScale
         )
     }
-
-    /// The configuration of a display that starts at `size`.
-    static func configuration(startingAt size: DisplayPixels) -> DisplayConfiguration {
-        DisplayConfiguration(
-            widthInPixels: size.width, heightInPixels: size.height,
-            pixelsPerInch: Int((size.scale * 72).rounded()), adapter: .framebuffer
-        )
-    }
 }

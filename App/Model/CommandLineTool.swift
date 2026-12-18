@@ -1,7 +1,5 @@
 import AppKit
 import SwiftVMProtocol
-import VMControl
-import VMCore
 
 /// Putting the `swiftvm` tool on the `PATH`, for the button in Settings.
 nonisolated struct CommandLineTool {
@@ -52,10 +50,9 @@ nonisolated struct CommandLineTool {
                 : "\(AppIdentity.current.name) wants to remove the swiftvm command from \(folder)."
         )
         do {
-            // The dialog stays up for as long as the user takes; keep the app responsive meanwhile.
-            _ = try await Task.detached { try ProcessRunner.run("/usr/bin/osascript", ["-e", script]) }.value
+            try ToolProcess.run(URL(filePath: "/usr/bin/osascript"), ["-e", script])
             return nil
-        } catch let failure as ProcessRunner.Failure where CommandLineToolLink.isCancellation(failure.output.standardError) {
+        } catch let failure as ToolProcess.Failure where CommandLineToolLink.isCancellation(failure.message) {
             return nil
         } catch {
             return error.localizedDescription

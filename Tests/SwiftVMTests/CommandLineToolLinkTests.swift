@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import VMControl
+@testable import SwiftVM
 
 @Suite struct CommandLineToolLinkTests {
     /// A folder to install into, with a stand-in for the tool inside an app.

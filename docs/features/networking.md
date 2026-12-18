@@ -101,9 +101,9 @@ and the network is created again.
 The persisted field is `networkInterfaces[0].macAddress` in the bundle's
 `config.json`. Prefer the app or command above: they validate the address and
 keep the in-memory configuration current. If a harness edits the file directly,
-quit SwiftVM first so it cannot overwrite the edit. On the next start, SwiftVM
-also checks the Linux setup seed against the configured address, including
-after restoring a snapshot with an older MAC address.
+run `swiftvm quit` first so the daemon cannot overwrite the edit. On the
+next start, SwiftVM also checks the Linux setup seed against the configured
+address, including after restoring a snapshot with an older MAC address.
 
 ## The cable
 

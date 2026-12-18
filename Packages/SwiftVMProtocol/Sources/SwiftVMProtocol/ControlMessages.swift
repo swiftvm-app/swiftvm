@@ -331,6 +331,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var command: Command
     /// For hello, the client's protocol version. The client identifies itself in `name`.
     public var protocolVersion: Int?
+    /// Features offered by the client in hello for subsequent requests on this connection.
+    public var features: [String]?
     /// Name, SSH alias or UUID of the machine the command applies to.
     public var machine: String?
     public var create: CreateParameters?
@@ -348,6 +350,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var forward: ForwardParameters?
     /// For `quit`: give up the machines that are still being created instead of refusing to quit.
     public var cancelsCreations: Bool?
+    /// For daemon stop, leave any subscribed apps open.
+    public var daemonOnly: Bool?
     /// For `vsock`: the port in the guest to connect to.
     public var port: UInt32?
     /// For `install-tools`: plug in the guest tools disc instead of installing over SSH.

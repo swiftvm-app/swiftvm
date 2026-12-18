@@ -47,6 +47,17 @@ import XPC
         #expect(frames.offer(6, damage: nil)?.picture == 6)
     }
 
+    @Test func displayRequiresTheMatchingAppAndTeam() {
+        #expect(DisplayListener.requirement(for: .release, teamID: "AB123", adHoc: false)
+            == #"identifier "com.swiftvm.app" and anchor apple generic and certificate leaf[subject.OU] = "AB123""#)
+        #expect(DisplayListener.requirement(for: .development, teamID: "AB123", adHoc: false)
+            == #"identifier "com.swiftvm.app.dev" and anchor apple generic and certificate leaf[subject.OU] = "AB123""#)
+        #expect(DisplayListener.requirement(for: .development, teamID: nil, adHoc: true) == #"identifier "com.swiftvm.app.dev""#)
+        #expect(DisplayListener.requirement(for: .release, teamID: nil, adHoc: true) == nil)
+        #expect(DisplayListener.requirement(for: .development, teamID: nil, adHoc: false) == nil)
+        #expect(DisplayListener.requirement(for: .release, teamID: "", adHoc: false) == nil)
+    }
+
     @Test func anotherUserCannotAttach() {
         #expect(DisplayListener.accepts(peerUID: { geteuid() }))
         #expect(!DisplayListener.accepts(peerUID: { geteuid() ^ 1 }))

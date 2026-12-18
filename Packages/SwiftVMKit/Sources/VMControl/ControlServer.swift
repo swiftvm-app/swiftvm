@@ -125,11 +125,13 @@ public final class ControlServer: Sendable {
         _ connection: Int32, handler: @escaping Handler, streamHandler: StreamHandler?, afterQuit: (@Sendable () -> Void)?
     ) async {
         defer { close(connection) }
+        var clientFeatures: [String]?
         while let line = ControlSocket.readLine(from: connection) {
             let request = try? JSONDecoder().decode(ControlRequest.self, from: line)
             var response = ControlResponse.failure("The request couldn't be understood.")
             var stream: Stream?
-            if let request, request.command.opensStream {
+            if var request, request.command.opensStream {
+                if request.command == .subscribe { request.features = clientFeatures }
                 if let streamHandler {
                     (response, stream) = await streamHandler(request)
                 } else {
@@ -143,6 +145,7 @@ public final class ControlServer: Sendable {
                 }
             } else if let request {
                 response = await handler(request)
+                if request.command == .hello { clientFeatures = response.ok ? request.features : nil }
             }
             // Let the tool receive its answer before the host exits. A tool that hung up can't undo an agreed quit.
             defer {

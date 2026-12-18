@@ -8,11 +8,14 @@ final class ClientModel {
     private(set) var machines: [MachineSnapshot] = []
     private(set) var creations: [CreationSnapshot] = []
     private(set) var host: HostSnapshot?
+    private(set) var connectionStatus: String? = "Connecting to the SwiftVM daemon…"
     var connectionError: VMErrorInfo?
     /// Request failures belong to this client. Replacing a snapshot mustn't erase them.
     var generalError: VMErrorInfo?
     var templateError: VMErrorInfo?
     var machineErrors: [UUID: VMErrorInfo] = [:]
+    @ObservationIgnored var onAppQuit: (() -> Void)?
+    @ObservationIgnored var onOpenWindow: ((UUID) -> Void)?
     @ObservationIgnored var onShutdownConfirmation: ((UUID, ShutdownConfirmation) -> Void)?
     @ObservationIgnored private var retryDelay = Duration.seconds(1)
 
@@ -45,7 +48,9 @@ final class ClientModel {
     func disconnected(_ error: any Error) -> Duration {
         // Acknowledging the outage silences its retries until a fresh snapshot arrives.
         if retryDelay == .seconds(1) {
-            connectionError = VMErrorInfo(title: "Can't reach the SwiftVM daemon", message: error.localizedDescription)
+            let problem = VMErrorInfo(title: "Can't reach the SwiftVM daemon", message: error.localizedDescription)
+            connectionStatus = problem.title
+            connectionError = problem
         }
         defer { retryDelay = min(retryDelay * 2, .seconds(30)) }
         return retryDelay
@@ -62,6 +67,7 @@ final class ClientModel {
             }
             creations = snapshot.creations
             host = snapshot.host
+            connectionStatus = nil
             connectionError = nil
             retryDelay = .seconds(1)
             for machine in machines where machine.shutdownConfirmation != nil {
@@ -87,6 +93,11 @@ final class ClientModel {
             }
         case .creationRemoved(let id):
             creations.removeAll { $0.id == id }
+        case .appQuit(let deadline):
+            // A stalled app may catch up after the daemon has already refused quit.
+            if DispatchTime.now().uptimeNanoseconds < deadline { onAppQuit?() }
+        case .openWindow(let id):
+            onOpenWindow?(id)
         case .host(let host):
             self.host = host
         }

@@ -117,7 +117,8 @@ import Testing
         )
         let events: [StateEvent] = [
             .snapshot(.init(machines: [], creations: [creation], host: host(hasMachine: false))),
-            .creation(completed), .creationRemoved(creationID), .machine(machine), .host(host(hasMachine: true)), .machineRemoved(machineID),
+            .creation(completed), .creationRemoved(creationID), .machine(machine), .host(host(hasMachine: true)),
+            .openWindow(machineID), .appQuit(deadline: 12_000_000_000), .machineRemoved(machineID),
         ]
         try checkFixture("StateEvent", events)
     }

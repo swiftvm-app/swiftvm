@@ -272,7 +272,9 @@ private final class AgentProvider: VMBackendProvider {
         try machine.updateConfiguration { $0.automation.isAllowed = false }
         await #expect(throws: GuestJobError.notAllowed(name: "Web")) { _ = try await machine.frame() }
         #expect(provider.backend.deskCalls.count == 3)
+        #expect(machine.displayBackend === provider.backend)
         await machine.forceStop()
+        #expect(machine.displayBackend == nil)
     }
 
     @Test func aLockedGuestIsNeitherGivenJobsNorDriven() async throws {
@@ -281,7 +283,8 @@ private final class AgentProvider: VMBackendProvider {
         provider.backend.locked = true
         let machine = try await startMachine(family: .macOS)
         await #expect(throws: GuestJobError.locked(name: "Web")) { _ = try await machine.openJob(.exec(.init(arguments: ["true"]))) }
-        // The guest has no say over the machine's own display, mouse and keyboard: the app refuses for it.
+        // The lock keeps automation out while the signed app still shows the guest.
+        #expect(machine.displayBackend === provider.backend)
         await #expect(throws: GuestJobError.locked(name: "Web")) { _ = try await machine.frame() }
         await #expect(throws: GuestJobError.locked(name: "Web")) { try await machine.pointer(.init(action: .click, x: 4, y: 2)) }
         await #expect(throws: GuestJobError.locked(name: "Web")) { try await machine.press(.init(text: "ls\n")) }

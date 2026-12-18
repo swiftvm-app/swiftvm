@@ -103,6 +103,6 @@ extension ClientModel {
     }
 
     var headline: String {
-        MachineListing.headline(running: machines.count(where: { $0.state.isActive }), total: machines.count)
+        connectionStatus ?? MachineListing.headline(running: machines.count(where: { $0.state.isActive }), total: machines.count)
     }
 }

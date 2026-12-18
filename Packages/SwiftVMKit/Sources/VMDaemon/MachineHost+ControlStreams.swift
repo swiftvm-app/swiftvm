@@ -20,7 +20,7 @@ extension MachineHost {
         guard !isQuittingUnattended, !isClosingDown else { return (.failure("\(AppIdentity.current.name) is quitting."), nil) }
         if request.command == .subscribe {
             return (ControlResponse(ok: true), { connection in
-                await StateSubscription(host: self, connection: connection).run()
+                await StateSubscription(host: self, connection: connection).run(features: request.features ?? [])
             })
         }
         guard let identifier = request.machine else { return (.failure("Missing machine name."), nil) }

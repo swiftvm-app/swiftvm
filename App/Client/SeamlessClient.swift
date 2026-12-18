@@ -2,7 +2,7 @@ import AppKit
 import SwiftVMProtocol
 import XPC
 
-final class SeamlessClient: SeamlessDisplay {
+final class SeamlessClient {
     private typealias Key = DisplayMessage
     private let client: DisplayClient
     private(set) var windowList: DisplayWindowList?
@@ -65,7 +65,7 @@ final class SeamlessClient: SeamlessDisplay {
         }
     }
 
-    func makeWindow(for id: Int64) -> SeamlessWindow? {
+    func makeWindow(for id: Int64) -> SeamlessWindow {
         let view = MachineDisplayView(client: client, region: .zero)
         let window = SeamlessWindow(guestID: id, regionView: view) { [weak self] region in
             view.region = region

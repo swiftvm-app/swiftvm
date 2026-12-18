@@ -1,22 +1,13 @@
 import AppKit
 import Observation
 import SwiftVMProtocol
-import VMDaemon
 
-/// The app's windows and sessions, and the host they share.
+/// The app's windows and sessions share one subscription to the daemon.
 @Observable
 final class AppModel {
-    static let shared: AppModel = {
-        do {
-            let tool = Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm")
-            return AppModel(host: try MachineHost.forDaemon(program: tool))
-        } catch {
-            EntryPoint.cannotOpenLibrary(error)
-        }
-    }()
+    static let shared = AppModel()
 
-    let host: MachineHost
-    let client: ClientModel
+    let client = ClientModel()
 
     /// Machines whose own window is open; their errors are shown there instead of in the menu bar panel.
     var openMachineWindows: Set<UUID> = []
@@ -39,33 +30,17 @@ final class AppModel {
     /// Opens the app's windows.
     @ObservationIgnored let windows = AppWindows()
 
-    init(host: MachineHost) {
-        self.host = host
-        do {
-            try host.startControlServer()
-            client = ClientModel()
-            Task { await client.connect() }
-        } catch {
-            NSLog("SwiftVM: control socket unavailable: \(error.localizedDescription)")
-            client = ClientModel()
-            _ = client.disconnected(error)
+    private init() {
+        client.onOpenWindow = { [windows] id in
+            windows.whenReady { windows.showMachine(id, activatingApp: false) }
         }
-        host.onGuestWindowsChange = { [weak self] machine in self?.seamlessSessions[machine.id]?.scheduleUpdate() }
-        host.showMachine = { [windows] machine in windows.showMachine(machine.id, activatingApp: false) }
         client.onShutdownConfirmation = { [windows, weak client] id, confirmation in
             windows.whenReady {
                 guard client?.machine(id: id)?.shutdownConfirmation == confirmation else { return }
                 windows.showMachine(id, activatingApp: confirmation.interactive)
             }
         }
-        host.isShowingModal = { NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } }
-        host.onQuitUnattended = { AppDelegate.quitUnattended() }
-        host.initialWindowsDisplay = { SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()) }
-    }
-
-    // T22 replaces this lookup when the display comes over XPC.
-    func displayView(for id: UUID) -> NSView? {
-        host.library.machine(id: id)?.displayView
+        Task { await client.connect() }
     }
 
     func revealInFinder(_ machine: MachineSnapshot) {

@@ -201,11 +201,6 @@ extension MachineHost {
         conversions[machine.id]?.cancel()
     }
 
-    /// The machines whose disk is being converted, which like a move can take a long time.
-    var machinesBeingConverted: [VirtualMachine] {
-        library.machines.filter { conversions[$0.id] != nil }
-    }
-
     private func convertDisk(of machine: VirtualMachine, compressed: Bool) async throws {
         try await machine.whileStopped(.convertingDisk) {
             guard let disk = machine.configuration.systemDisk else {

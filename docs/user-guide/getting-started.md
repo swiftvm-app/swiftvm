@@ -66,7 +66,8 @@ swiftvm wait web-server
 swiftvm ssh web-server
 ```
 
-The app must be running. See [Command line](../features/command-line.md).
+The command starts the daemon as needed. You can close the app and leave
+machines running. See [Command line](../features/command-line.md).
 
 ## Beta
 

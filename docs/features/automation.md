@@ -348,7 +348,8 @@ works, and `swiftvm help all` lists everything.
 ### MCP
 
 `swiftvm mcp` serves a [Model Context Protocol](https://modelcontextprotocol.io)
-server on standard input and output. The app has to be running.
+server on standard input and output. It starts the daemon as needed, even
+when the app is closed.
 
 ```bash
 claude mcp add swiftvm -- swiftvm mcp

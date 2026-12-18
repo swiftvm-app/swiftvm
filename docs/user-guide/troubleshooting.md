@@ -85,7 +85,7 @@ again.
 
 ## The virtual network couldn't be created
 
-Another app may be using the same address range, or SwiftVM was force-quit
+Another app may be using the same address range, or the SwiftVM daemon was force-quit
 while a machine was running, which leaves the range blocked for a while.
 SwiftVM moves to the next free range by itself; the machines get new addresses.
 

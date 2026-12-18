@@ -328,5 +328,7 @@
       ]
     }
   },
+  {"event": "openWindow", "payload": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"},
+  {"event": "appQuit", "payload": 12000000000},
   {"event": "machineRemoved", "payload": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"}
 ]

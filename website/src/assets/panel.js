@@ -247,10 +247,13 @@ const noMatch = `<div class="pn-empty is-compact">
 /**
  * The panel's list: the running machines, then the ones that aren't and the ones being created.
  *
- * @param model `{ machines, creations, sortOrder, filter, askingToDelete }`, of which only `machines` is required.
+ * @param model `{ machines, creations, sortOrder, filter, askingToDelete, connectionStatus }`, of which only `machines` is required.
  */
 export function renderList(model) {
     const { machines, creations = [], askingToDelete = null } = model
+    if (model.connectionStatus) {
+        return '<div class="pn-empty is-compact"><span class="pn-empty-text">SwiftVM will reconnect automatically.</span></div>'
+    }
     if (machines.length === 0 && creations.length === 0) return emptyState
 
     const { running, notRunning } = groups(machines, model)

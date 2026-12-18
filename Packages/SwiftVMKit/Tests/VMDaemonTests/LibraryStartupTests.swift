@@ -3,11 +3,11 @@ import SwiftVMProtocol
 import Testing
 import VMControl
 import VMCore
-@testable import SwiftVM
+import VMDaemon
 
 @Suite struct LibraryStartupTests {
     @MainActor
-    @Test(.timeLimit(.minutes(1))) func aSecondAppLeavesTheCreationAndTheFirstAppsSocketAlone() async throws {
+    @Test(.timeLimit(.minutes(1))) func aSecondHostLeavesTheCreationAndTheFirstHostsSocketAlone() async throws {
         let home = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: home) }
         let socket = home.appending(path: "control.sock")
@@ -17,11 +17,17 @@ import VMCore
         let staged = try library.makeStagingBundleURL()
         try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: false)
 
-        // The second app must stop before startup cleanup mistakes the first app's work for leftovers.
+        // The second host must stop before startup cleanup mistakes the first app's work for leftovers.
         await #expect(processExitsWith: .exitCode(1)) { [path = home.path as String] in
             alarm(10)
             guard setenv(ControlPaths.homeEnvironmentKey, path, 1) == 0 else { _exit(2) }
-            await MainActor.run { _ = AppModel.shared }
+            do {
+                _ = try await MachineHost(qemuInstallation: nil, guestAgentProgram: nil, defaultsDomain: nil)
+            } catch ControlSocketError.inUse {
+                _exit(1)
+            } catch {
+                _exit(3)
+            }
             _exit(0)
         }
         #expect(FileManager.default.fileExists(atPath: staged.path))

@@ -7,7 +7,7 @@ import AppKit
 /// The guest's screen is made the size of the Mac's, so that a window is as large on the Mac as it is
 /// in the guest, and the guest's windows may take all of it: its taskbar isn't shown.
 final class SeamlessSession: NSObject {
-    private let display: any SeamlessDisplay
+    private let display: SeamlessClient
     /// Called once the session is over by itself: the machine stopped, or can't show its windows.
     var onEnd: ((_ problem: String?) -> Void)?
     /// Called when one of the session's windows has become the one in front.
@@ -20,7 +20,7 @@ final class SeamlessSession: NSObject {
     private var focused: DisplayWindow.ID?
     /// The session is giving one of its windows the keyboard itself, which the guest needn't be told.
     private var isFocusing = false
-    private(set) var isRunning = false
+    private var isRunning = false
     /// The guest has said where its windows are, and the Mac's are brought in line with the display's
     /// next picture.
     private var isUpdateWaiting = false
@@ -31,7 +31,7 @@ final class SeamlessSession: NSObject {
     /// How long after the Start menu is asked for that the guest isn't told of a window becoming key.
     private static let startMenuGrace: Duration = .milliseconds(500)
 
-    init(display: any SeamlessDisplay) {
+    init(display: SeamlessClient) {
         self.display = display
         super.init()
     }
@@ -99,11 +99,7 @@ final class SeamlessSession: NSObject {
             if let existing = windows[guest.id] {
                 window = existing
             } else {
-                guard let created = display.makeWindow(for: guest.id) else {
-                    onEnd?("This copy of SwiftVM's display can't show the guest's windows one by one.")
-                    return
-                }
-                window = created
+                window = display.makeWindow(for: guest.id)
                 window.onMove = { [weak self] offset in self?.move(guest.id, by: offset) }
                 window.onResize = { [weak self] guest, growth in self?.resize(guest, by: growth) }
                 windows[guest.id] = window

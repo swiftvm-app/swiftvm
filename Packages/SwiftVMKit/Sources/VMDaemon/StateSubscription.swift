@@ -33,6 +33,9 @@ final class StateSubscription {
     private let hangUp: any DispatchSourceRead
     private let writer = DispatchQueue(label: "SwiftVM state subscription")
     private var pendingWrites = 0
+    private(set) var opensWindows = false
+    private(set) var acceptsQuit = false
+    private var quitReply: CheckedContinuation<Bool, Never>?
     private var changes = StateCoalescer()
     private var timer: Task<Void, Never>?
     private var machines: [UUID: VirtualMachine] = [:]
@@ -46,7 +49,30 @@ final class StateSubscription {
         hangUp = DispatchSource.makeReadSource(fileDescriptor: connection, queue: .global())
     }
 
-    func run() async {
+    func openWindow(_ id: UUID) -> Bool {
+        guard !hangUp.isCancelled else { return false }
+        send([.openWindow(id)])
+        return !hangUp.isCancelled
+    }
+
+    /// A quitting app closes its subscription. A sheet can prevent that, and a stalled
+    /// subscriber mustn't keep the daemon locked against new work indefinitely.
+    func requestQuit() async -> Bool {
+        guard !hangUp.isCancelled else { return true }
+        return await withCheckedContinuation { reply in
+            quitReply = reply
+            let deadline = DispatchTime.now() + 2
+            send([.appQuit(deadline: deadline.uptimeNanoseconds)])
+            DispatchQueue.main.asyncAfter(deadline: deadline) { [weak self] in
+                self?.quitReply?.resume(returning: false)
+                self?.quitReply = nil
+            }
+        }
+    }
+
+    func run(features: [String]) async {
+        opensWindows = features.contains(ProtocolHello.openWindow)
+        acceptsQuit = features.contains(ProtocolHello.appQuit)
         await withCheckedContinuation { done in
             // A subscriber sends nothing after its request. EOF or further input ends the stream.
             hangUp.setEventHandler { @Sendable [weak hangUp] in hangUp?.cancel() }
@@ -63,7 +89,11 @@ final class StateSubscription {
                 host: hostSnapshot()
             )
             send([.snapshot(snapshot)])
+            if opensWindows || acceptsQuit { host.appClients.add(self) }
         }
+        host.appClients.remove(self)
+        quitReply?.resume(returning: true)
+        quitReply = nil
         timer?.cancel()
         for lifetime in observations.values { lifetime.ended = true }
     }

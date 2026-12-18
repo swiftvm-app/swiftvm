@@ -4,15 +4,6 @@ import SwiftVMProtocol
 import VMCore
 
 extension MachineHost {
-    public func openMachine(at url: URL) -> VirtualMachine? {
-        do {
-            return try library.add(VMBundle(url: url))
-        } catch {
-            generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
-            return nil
-        }
-    }
-
     /// Asks the guest to shut down, or to restart once it has.
     ///
     /// macOS answers the power button with a dialog on its own screen. Tell clients who asked

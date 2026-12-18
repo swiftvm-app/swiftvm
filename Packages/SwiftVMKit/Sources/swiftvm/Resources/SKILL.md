@@ -5,7 +5,7 @@ description: Control SwiftVM virtual machines (macOS, Windows, Linux) from the M
 
 # SwiftVM
 
-When the app is closed, `swiftvm` starts the daemon as needed. Use `swiftvm daemon start` to wait until it's ready, `swiftvm daemon status` to check it or `swiftvm daemon stop` to stop it.
+The app and `swiftvm` start the same daemon as needed. Use `swiftvm daemon start` to wait for it, `swiftvm daemon status` to check it, `swiftvm daemon stop` to stop just the daemon or `swiftvm quit` to quit the apps and daemon.
 Commands reach the guest over the hypervisor
 without a network or SSH key. This file matches the installed
 `swiftvm`: `swiftvm skill` prints it again, `swiftvm help <command>` has every option.

@@ -3,76 +3,6 @@ import SwiftVMProtocol
 import VMCore
 
 extension MachineHost {
-    public enum QuitWork {
-        case moves([VirtualMachine])
-        case conversions([VirtualMachine])
-        case templateSaves([VirtualMachine])
-        case creations([MachineCreation])
-    }
-
-    public enum QuitAction {
-        case suspend, shutDown
-    }
-
-    public enum QuitPlan {
-        case cancel, retryWhenIdle, now
-        case afterStopping(Task<Void, Never>)
-    }
-
-    /// Ask about each long operation before cancelling it. A machine stays where it was until a
-    /// move, a disk conversion or a template save is complete.
-    public func prepareToQuit(
-        confirmCancellation: (QuitWork) -> Bool, chooseAction: ([VirtualMachine]) -> QuitAction?
-    ) -> QuitPlan {
-        let moving = machinesBeingMoved
-        if !moving.isEmpty, !isQuittingUnattended {
-            guard confirmCancellation(.moves(moving)) else { return .cancel }
-            cancelMoves()
-        }
-        let converting = machinesBeingConverted
-        if !converting.isEmpty, !isQuittingUnattended {
-            guard confirmCancellation(.conversions(converting)) else { return .cancel }
-            cancelConversions()
-        }
-        let saving = machinesBeingSavedAsTemplates
-        if !saving.isEmpty, !isQuittingUnattended {
-            guard confirmCancellation(.templateSaves(saving)) else { return .cancel }
-            cancelTemplateSaves()
-        }
-        // A snapshot, a copy or a resize is over in a moment, and so is work that was called off.
-        if isWorkingOnMachineFiles { return .retryWhenIdle }
-        if isQuittingUnattended {
-            // Nothing can start once a quit is agreed to. If a machine did, leave it running.
-            guard activeMachines.isEmpty else { return .cancel }
-            cancelCreations()
-            return .now
-        }
-        let creating = creationsInProgress
-        guard creating.isEmpty || confirmCancellation(.creations(creating)) else { return .cancel }
-        cancelCreations()
-        let active = activeMachines
-        guard !active.isEmpty else { return .now }
-        guard let action = chooseAction(active) else { return .cancel }
-
-        closeDown()
-        return .afterStopping(Task {
-            // Something may have begun while the question was on the screen.
-            await waitForWorkOnMachineFiles()
-            switch action {
-            case .suspend:
-                for machine in active {
-                    await machine.suspend()
-                    // A machine that can't save its state is stopped instead, so quitting always completes.
-                    if machine.state.isActive {
-                        await machine.forceStop()
-                    }
-                }
-            case .shutDown:
-                await shutDownForQuit(active)
-            }
-        })
-    }
-
     /// The client confirms cancellation of outstanding work before sending a stop decision.
     /// Leaving the guests running just detaches that client. Neither choice quits the daemon.
     func applyQuitDecision(_ decision: ControlRequest.QuitDecision) async throws {
@@ -84,24 +14,29 @@ extension MachineHost {
         }) {
             throw VMError.invalidConfiguration("“\(busy.name)” is changing state. Try again in a moment.")
         }
+        // Another client can start a guest while the quit dialog is open. Never turn
+        // a request to suspend into a forced stop for a guest that can't save state.
+        if decision == .suspend, let machine = activeMachines.first(where: { !$0.canSuspend }) {
+            throw VMError.invalidConfiguration("“\(machine.name)” can't be suspended. Try quitting again.")
+        }
         closeDown()
         defer { cancelUnattendedQuit() }
-        while true {
-            switch prepareToQuit(confirmCancellation: { _ in true }, chooseAction: { _ in
-                decision == .suspend ? .suspend : .shutDown
-            }) {
-            case .retryWhenIdle:
-                await waitForWorkOnMachineFiles()
-                continue
-            case .afterStopping(let task):
-                await task.value
-            case .now, .cancel:
-                break
+        cancelMoves()
+        cancelConversions()
+        cancelTemplateSaves()
+        await waitForWorkOnMachineFiles()
+        cancelCreations()
+        if decision == .suspend {
+            for machine in activeMachines {
+                await machine.suspend()
+                // If saving fails, the agreed quit still stops the machine.
+                if machine.state.isActive { await machine.forceStop() }
             }
-            guard !library.machines.contains(where: { $0.state.isActive || $0.isRestartPending }) else {
-                throw VMError.invalidConfiguration("A virtual machine is still active. Try again in a moment.")
-            }
-            return
+        } else {
+            await shutDownForQuit(activeMachines)
+        }
+        guard !library.machines.contains(where: { $0.state.isActive || $0.isRestartPending }) else {
+            throw VMError.invalidConfiguration("A virtual machine is still active. Try again in a moment.")
         }
     }
 
@@ -111,17 +46,20 @@ extension MachineHost {
         }
     }
 
-    public func finishQuit() {
-        // A download that is cut short here puts away what has arrived, to carry on from there the next
-        // time. That happens off the main thread and takes a moment, so wait for it.
-        cancelCreations()
-        downloader.waitForDownloadsToWindUp(timeout: 3)
+    func quitApps() async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            for client in appClients.allObjects where client.acceptsQuit {
+                group.addTask { await client.requestQuit() }
+            }
+            var accepted = true
+            for await answer in group where !answer { accepted = false }
+            return accepted
+        }
     }
 
-    /// Without an app there is no termination delegate. Once the quit reply has gone out, keep the
-    /// main actor free while cancelled downloads save their progress.
+    /// Once the quit reply has gone out, keep the main actor free while cancelled downloads save their progress.
     func finishQuitWithoutApp() async {
-        guard onQuitUnattended == nil, isQuittingUnattended else { return }
+        guard isQuittingUnattended else { return }
         await waitForWorkOnMachineFiles()
         stopControlServer()
         exitAfterDownloads()
@@ -204,15 +142,8 @@ extension MachineHost {
         guard !isWorkingOnMachineFiles else {
             return "A virtual machine is busy with a snapshot, a copy, a resize or a conversion of its disk. Try again in a moment."
         }
-        // macOS doesn't let an app quit while one of its windows has a sheet open or a panel waits
-        // for an answer, and there is nobody here to close it: what is being filled in there would
-        // be lost.
-        guard isShowingModal?() != true else {
-            return "\(AppIdentity.current.name) has a dialog open in one of its windows. Close it first."
-        }
         isQuittingUnattended = true
         library.allowsStarting = false
-        onQuitUnattended?()
         return nil
     }
 

@@ -1,13 +1,12 @@
 import Foundation
 import SwiftVMProtocol
 import Testing
-import VMCore
 @testable import SwiftVM
 
 @Suite struct MachineSettingsPaneTests {
     private func configuration(_ os: GuestOS, engine: VMEngineKind? = nil, usb: USBConfiguration = .init()) -> VMConfiguration {
         VMConfiguration(
-            name: "Test", os: os, engine: engine, cpuCount: 2, memorySize: 4 * HostResources.gibibyte, disks: [], usb: usb
+            name: "Test", os: os, engine: engine, cpuCount: 2, memorySize: 4 << 30, disks: [], usb: usb
         )
     }
 

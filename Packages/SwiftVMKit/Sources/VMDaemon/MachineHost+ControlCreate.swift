@@ -311,7 +311,7 @@ extension MachineHost {
             display = DisplayConfiguration(widthInPixels: size.width, heightInPixels: size.height,
                                            pixelsPerInch: Int((size.scale * 72).rounded()), adapter: .framebuffer)
         } else {
-            display = initialWindowsDisplay?() ?? DisplayConfiguration(widthInPixels: 2560, heightInPixels: 1600, adapter: .framebuffer)
+            display = DisplayConfiguration(widthInPixels: 2560, heightInPixels: 1600, adapter: .framebuffer)
         }
         let request = WindowsInstallRequest(
             name: name,

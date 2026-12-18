@@ -8,6 +8,8 @@ public enum StateEvent: Codable, Sendable, Equatable {
     case creation(CreationSnapshot)
     case creationRemoved(UUID)
     case host(HostSnapshot)
+    case openWindow(UUID)
+    case appQuit(deadline: UInt64)
 
     public struct Snapshot: Codable, Sendable, Equatable {
         public let machines: [MachineSnapshot]
@@ -30,7 +32,7 @@ public enum StateEvent: Codable, Sendable, Equatable {
     }
 
     private enum Event: String, Codable {
-        case snapshot, machine, machineRemoved, creation, creationRemoved, host
+        case snapshot, machine, machineRemoved, creation, creationRemoved, host, openWindow, appQuit
     }
 
     /// Skip a kind added by a newer host. A malformed event of a known kind still breaks the stream.
@@ -56,6 +58,8 @@ public enum StateEvent: Codable, Sendable, Equatable {
         case .machineRemoved: self = .machineRemoved(try c.decode(UUID.self, forKey: .payload))
         case .creation: self = .creation(try c.decode(CreationSnapshot.self, forKey: .payload))
         case .creationRemoved: self = .creationRemoved(try c.decode(UUID.self, forKey: .payload))
+        case .appQuit: self = .appQuit(deadline: try c.decode(UInt64.self, forKey: .payload))
+        case .openWindow: self = .openWindow(try c.decode(UUID.self, forKey: .payload))
         case .host: self = .host(try c.decode(HostSnapshot.self, forKey: .payload))
         }
     }
@@ -77,6 +81,12 @@ public enum StateEvent: Codable, Sendable, Equatable {
             try c.encode(creation, forKey: .payload)
         case .creationRemoved(let id):
             try c.encode(Event.creationRemoved, forKey: .event)
+            try c.encode(id, forKey: .payload)
+        case .appQuit(let deadline):
+            try c.encode(Event.appQuit, forKey: .event)
+            try c.encode(deadline, forKey: .payload)
+        case .openWindow(let id):
+            try c.encode(Event.openWindow, forKey: .event)
             try c.encode(id, forKey: .payload)
         case .host(let host):
             try c.encode(Event.host, forKey: .event)

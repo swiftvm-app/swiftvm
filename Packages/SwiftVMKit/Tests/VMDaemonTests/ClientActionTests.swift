@@ -11,6 +11,7 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
     let displayView = NSView()
     let canRequestStop = true
+    var canSaveState = true
     var duringStart: (() async -> Void)?
     var startedInRecovery = false
     var capturesSystemKeys: Bool?
@@ -137,6 +138,23 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         #expect(try Data(contentsOf: host.sshWriter.knownHostsURL) == keys)
     }
 
+    @Test func suspendAndQuitRechecksTheCurrentGuestsBeforeStoppingAny() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.macOS)
+        await machine.start()
+        try #require(machine.canSuspend)
+        let other = try await add(.windows)
+        let graphics = ClientBackend()
+        graphics.canSaveState = false
+        host.library.backendProvider = graphics
+        await other.start()
+        try #require(other.state == .running && !other.canSuspend)
+        #expect(try await !send(.init(command: .quitDecision, decision: .suspend)).ok)
+        #expect(machine.state == .running && other.state == .running)
+        await machine.forceStop()
+        await other.forceStop()
+    }
+
     @Test func quitCannotPromiseToStopAGuestWhileItsBackendIsBeingMade() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try await add(.macOS)
@@ -257,10 +275,6 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         let machine = try await add(.macOS)
         await machine.start()
         try #require(machine.configuration.asksBeforeShuttingDown)
-        host.showMachine = { _ in
-            Issue.record("The host tried to show the guest's shutdown dialog.")
-            return true
-        }
         #expect(host.snapshot(of: machine).shutdownConfirmation == nil)
         machine.shutdownRequestTimeout = .milliseconds(100)
         let restart = ControlRequest(command: .restart, machine: machine.id.uuidString, interactive: true)

@@ -18,18 +18,3 @@ struct DisplayWindowList {
     let height: Int
     let windows: [DisplayWindow]
 }
-
-/// The same window management works with a local display and an attached display.
-protocol SeamlessDisplay: AnyObject {
-    var windowList: DisplayWindowList? { get }
-    func begin(_ session: SeamlessSession)
-    func finish()
-    func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void)
-    func makeWindow(for id: Int64) -> SeamlessWindow?
-    func requestDisplaySize(width: Int, height: Int, scale: Double)
-    func activate(_ id: Int64)
-    func move(_ id: Int64, to origin: (x: Int, y: Int))
-    func resize(_ id: Int64, to frame: (x: Int, y: Int, width: Int, height: Int))
-    func pressStart()
-    func pressEscape()
-}

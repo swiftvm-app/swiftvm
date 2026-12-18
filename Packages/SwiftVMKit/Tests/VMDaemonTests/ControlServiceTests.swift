@@ -35,7 +35,7 @@ import VMCore
         try await changingMACAddressesKeepsTheBundleAndFirstBootNetworkTogether(host: host)
         try await singleShutdownNeverSelectsAMachineByAnUnsetAlias(host: host)
         try await deletingAMachineOnlyReportsItsOwnErrors(host: host)
-        await openAndQuitUseTheAppsHooks(host: host, machine: original)
+        await openNeedsAnAppButQuitDoesNot(host: host, machine: original)
     }
 
     private func deletingAMachineOnlyReportsItsOwnErrors(host: MachineHost) async throws {
@@ -59,23 +59,12 @@ import VMCore
         #expect(host.generalError?.id == warning.id)
     }
 
-    private func openAndQuitUseTheAppsHooks(host: MachineHost, machine: VirtualMachine) async {
+    private func openNeedsAnAppButQuitDoesNot(host: MachineHost, machine: VirtualMachine) async {
         let open = ControlRequest(command: .open, machine: machine.name)
         let unavailable = await host.handle(open)
         #expect(!unavailable.ok)
         #expect(unavailable.error?.contains("SwiftVM app") == true)
-        host.showMachine = { $0 === machine }
-        #expect(await host.handle(open).ok)
-
-        var askedToQuit = false
-        host.onQuitUnattended = { askedToQuit = true }
-        host.isShowingModal = { true }
-        let quit = ControlRequest(command: .quit)
-        #expect(await !host.handle(quit).ok)
-        #expect(!askedToQuit)
-        host.isShowingModal = { false }
-        #expect(await host.handle(quit).ok)
-        #expect(askedToQuit)
+        #expect(await host.handle(ControlRequest(command: .quit)).ok)
         #expect(!host.library.allowsStarting)
     }
 

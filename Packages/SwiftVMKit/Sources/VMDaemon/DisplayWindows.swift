@@ -97,7 +97,7 @@ final class DisplayWindows {
             let request = xpc_dictionary_get_int64(message, Key.request)
             let point = Self.position(message)
             Task { [weak self] in
-                guard let self, observation != nil, (try? machine.drivableBackend()) != nil else { return }
+                guard let self, observation != nil, machine.displayBackend != nil else { return }
                 var titleBar = false
                 if known, let (x, y) = point { titleBar = await agent.isTitleBar(of: id, x: x, y: y) }
                 guard observation != nil else { return }

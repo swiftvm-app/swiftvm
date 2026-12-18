@@ -90,7 +90,7 @@ final class DisplayClient {
         onDisconnect?()
     }
 
-    /// Only a broken connection retries. A detach ends this run or revokes the viewer's access.
+    /// Only a broken connection retries. A detach ends this run.
     private func connect(after delay: Duration = .zero) {
         connecting = Task { [weak self] in
             do {

@@ -91,6 +91,16 @@ func machineSnapshot(
         #expect(shown == [first, second])
     }
 
+    @Test func ignoresQuitAfterTheDaemonHasTimedOut() {
+        let model = ClientModel()
+        var quitting = false
+        model.onAppQuit = { quitting = true }
+        model.apply(.appQuit(deadline: 0))
+        #expect(!quitting)
+        model.apply(.appQuit(deadline: UInt64.max))
+        #expect(quitting)
+    }
+
     @Test func aFreshSnapshotReplacesMissedChangesAndResetsBackoff() throws {
         let model = ClientModel()
         let original = machineSnapshot("Web")
@@ -101,12 +111,14 @@ func machineSnapshot(
         #expect(model.connectionError?.message == failure.localizedDescription)
         model.dismiss(try #require(model.connectionError))
         #expect(model.connectionError == nil)
+        #expect(model.connectionStatus != nil)
         #expect(model.disconnected(failure) == .seconds(30))
         #expect(model.connectionError == nil)
 
         let added = machineSnapshot("Build")
         model.apply(.snapshot(.init(machines: [added], creations: [], host: host(cpuCount: 8))))
         #expect(model.connectionError == nil)
+        #expect(model.connectionStatus == nil)
         #expect(model.machines == [added])
         #expect(model.host?.cpuCount == 8)
         #expect(model.disconnected(failure) == .seconds(1))

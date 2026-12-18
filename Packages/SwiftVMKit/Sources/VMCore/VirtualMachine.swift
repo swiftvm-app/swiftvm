@@ -48,8 +48,6 @@ public final class VirtualMachine: Identifiable {
     @ObservationIgnored public var onGuestClipboard: (@MainActor (VirtualMachine, String) -> Void)?
     /// Called when the guest asks for what is on this Mac's clipboard.
     @ObservationIgnored public var onGuestClipboardRequest: (@MainActor (VirtualMachine) -> Void)?
-    /// Called when the windows the guest's agent reports have changed. See ``GuestAgent/reportWindows(_:)``.
-    @ObservationIgnored public var onGuestWindowsChange: (@MainActor (VirtualMachine) -> Void)?
     /// Where the guest's agent finds the shared folders, for a guest that can't have them through a
     /// file-sharing device: a Windows guest, which maps them as a drive over WebDAV. `nil` is the
     /// device's tag, mounted where a Linux guest mounts it.
@@ -153,10 +151,6 @@ public final class VirtualMachine: Identifiable {
             onGuestClipboardRequest?(self)
         }
         agent.onSetupChange = { [weak self] status in self?.guestSetupDidChange(to: status) }
-        agent.onWindowsChange = { [weak self] in
-            guard let self else { return }
-            onGuestWindowsChange?(self)
-        }
         agent.onCursor = { [weak self] cursor in self?.backend?.showPointer(cursor) }
     }
 
@@ -183,6 +177,12 @@ public final class VirtualMachine: Identifiable {
 
     /// A client can check for a display without asking the backend to create its view.
     public var hasDisplay: Bool { backend != nil }
+
+    /// Only the authenticated app display may use the guest's keyboard and screen while
+    /// automation is disabled or locked. A guest can ask for input while shutting down.
+    package var displayBackend: (any VMBackend)? {
+        state.isActive ? backend : nil
+    }
 
     /// The guest display, available while the machine is active.
     public var displayView: NSView? { backend?.displayView }
@@ -741,7 +741,7 @@ public final class VirtualMachine: Identifiable {
         try await backend.keys(keys)
     }
 
-    package func drivableBackend() throws -> any VMBackend {
+    private func drivableBackend() throws -> any VMBackend {
         guard configuration.automation.isAllowed else { throw GuestJobError.notAllowed(name: name) }
         // The display, mouse and keyboard are this Mac's to use, and the guest has no say over them: only
         // this keeps a locked guest from being driven from the command line.

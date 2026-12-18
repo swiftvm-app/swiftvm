@@ -67,8 +67,8 @@ function startPanel(hero) {
         const focus = focused && { id: focused.closest('[data-id]')?.dataset.id, action: focused.dataset.action }
 
         list.innerHTML = renderList(model)
-        headlineLabel.textContent = headline(model.machines)
-        toggle.setAttribute('aria-label', `${appName}: ${headline(model.machines)}`)
+        headlineLabel.textContent = model.connectionStatus ?? headline(model.machines)
+        toggle.setAttribute('aria-label', `${appName}: ${headlineLabel.textContent}`)
         newButton.disabled = !nextToCreate()
 
         if (focus) {
