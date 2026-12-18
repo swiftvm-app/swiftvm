@@ -93,6 +93,11 @@ mkdir -p "$host_contents/MacOS" "$host_contents/Helpers" "$host_contents/Resourc
 cp "$products/SwiftVM" "$contents/MacOS/SwiftVM"
 cp "$helpers/swiftvm" "$host_contents/MacOS/"
 cp "$helpers/swiftvm-agent" "$host_contents/Helpers/"
+# Only build-release.sh supplies a version. Strip the copies before signing so the build products
+# and their dSYMs stay intact for crash reports.
+if [[ -n $version ]] && ! $development; then
+    strip -x "$contents/MacOS/SwiftVM" "$host_contents/MacOS/swiftvm" "$host_contents/Helpers/swiftvm-agent"
+fi
 ln -s "${host:t}/Contents/MacOS/swiftvm" "$contents/Helpers/swiftvm"
 if [[ -n $qemu ]]; then
     # Code in Helpers, where only code may be; the firmware and the licences with the resources.
