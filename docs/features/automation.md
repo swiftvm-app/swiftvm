@@ -42,7 +42,7 @@ included in every Quick Create image.
 
 ## The desktop
 
-The app reads the machine's display and uses its mouse and keyboard from outside
+The daemon reads the machine's display and uses its mouse and keyboard from outside
 the guest, so nothing there has to allow it. Where the guest tools can say what
 is on the screen, it asks them: macOS's accessibility, AT-SPI on Linux, UI
 Automation on Windows. It reads the pixels for whatever they can't tell, such as a
@@ -183,7 +183,7 @@ swiftvm exec desk -- sh -s < setup.sh
 | `--user <name>` | Run as this account; on Windows, it must be the account logged in at the guest's screen |
 | `--cwd <folder>` | Where to run it. Otherwise the account's home folder |
 | `--env <name>=<value>` | Add a variable to its environment. Give it again for more |
-| `--timeout <seconds>` | Limit the whole operation, from connecting to the app through reading the result |
+| `--timeout <seconds>` | Limit the whole operation, from connecting to the daemon through reading the result |
 | `--result-fd <descriptor>` | Write one separate JSON completion line to an inherited writable descriptor greater than 2 |
 
 - Without `--root` or `--user`, the command runs as the machine's own account:
@@ -217,7 +217,7 @@ A guest can itself exit with 124, 125, or any other status. To distinguish its c
 swiftvm exec desk --result-fd 3 -- sh -c 'exit 125' 3>completion.json
 ```
 
-The record is one newline-terminated JSON object with `schemaVersion: 1`, `machine` (the selector exactly as given), and `completion`. When the app accepts the job, `machineID` is the UUID it resolved, including when `machine` is a name. If setup fails before that answer, the UUID is omitted. Older apps that omit machine identity also leave it absent; no separate lookup guesses which machine ran the command.
+The record is one newline-terminated JSON object with `schemaVersion: 1`, `machine` (the selector exactly as given), and `completion`. When the daemon accepts the job, `machineID` is the UUID it resolved, including when `machine` is a name. If setup fails before that answer, the UUID is omitted. Older apps that omit machine identity also leave it absent; no separate lookup guesses which machine ran the command.
 
 - `completion: "exited"` includes `status`, the exit status reported by the guest tools. Unix commands usually report 0 through 255; Windows can report a wider signed 32-bit value. The CLI's own process status may truncate that value.
 - `completion: "signaled"` includes `signal`, the signal number reported by the guest, separately from an exit status.
@@ -225,12 +225,12 @@ The record is one newline-terminated JSON object with `schemaVersion: 1`, `machi
 
 The record contains no command, environment, guest output, or diagnostic text. Guest stdout and stderr remain separate byte streams. Closed, read-only, or standard input/output/error descriptors are rejected before dispatch. Use a separate file or drain the pipe: without a timeout, a full pipe can hold up `swiftvm` indefinitely.
 
-The timeout doesn't restart when the app accepts the job. At the deadline, `swiftvm` closes the stream and allows 50 milliseconds to finish reporting, even if a pipe or stderr is blocked. A result confirmed before the deadline stays confirmed.
+The timeout doesn't restart when the daemon accepts the job. At the deadline, `swiftvm` closes the stream and allows 50 milliseconds to finish reporting, even if a pipe or stderr is blocked. A result confirmed before the deadline stays confirmed.
 
 - If the command timed out, `swiftvm` exits 124 even if the cutoff interrupts the timeout record.
 - If writing the record fails, or the cutoff interrupts a known result's record, `swiftvm` exits 125 even after guest success. It reports write errors on stderr.
 
-Only trust a complete line from this invocation. A missing or partial record means completion is unknown. Even if the app didn't answer in time to give a machine UUID, the command may have run. `swiftvm` doesn't retry it. Check what changed before trying again.
+Only trust a complete line from this invocation. A missing or partial record means completion is unknown. Even if the daemon didn't answer in time to give a machine UUID, the command may have run. `swiftvm` doesn't retry it. Check what changed before trying again.
 
 ## Files
 
@@ -309,7 +309,7 @@ settings.
 While it is locked:
 
 - The guest tools refuse `exec`, `cp`, and what `control` asks of them, and the
-  app refuses to use the guest's screen, mouse, and keyboard for `control`.
+  daemon refuses to use the guest's screen, mouse, and keyboard for `control`.
 - SSH asks for the account's password, with your key too. Sessions that are
   already open stay open, and so do commands that are already running.
 - You use the machine's window as before. Shared folders and the clipboard stay

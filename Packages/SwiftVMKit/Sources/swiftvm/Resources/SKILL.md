@@ -5,9 +5,9 @@ description: Control SwiftVM virtual machines (macOS, Windows, Linux) from the M
 
 # SwiftVM
 
-Without the app, run `brew install --cask swiftvm-app/tap/swiftvm-cli` or unpack the CLI release and link `SwiftVM Host.app/Contents/MacOS/swiftvm` onto your `PATH`.
-The app and `swiftvm` start the same daemon as needed. Use `swiftvm daemon start` to wait for it, `swiftvm daemon status` to check it, `swiftvm daemon stop` to stop just the daemon or `swiftvm quit` to quit the apps and daemon.
-The next command from a newer tool replaces an idle daemon. While it's busy, `swiftvm daemon status` reports the pending upgrade on stderr.
+`swiftvm` works without the app on macOS. Run `brew install --cask swiftvm-app/tap/swiftvm-cli` or unpack the release and link `SwiftVM Host.app/Contents/MacOS/swiftvm` onto your `PATH`.
+The daemon starts on demand and exits after five idle minutes. Choose **Leave Running** when quitting the app to keep machines running.
+`swiftvm daemon start` waits for it, `swiftvm daemon stop` stops it, and `swiftvm quit` also quits the app. A newer CLI upgrades an idle daemon. `swiftvm daemon status` reports pending upgrades on stderr.
 Commands reach the guest over the hypervisor
 without a network or SSH key. This file matches the installed
 `swiftvm`: `swiftvm skill` prints it again, `swiftvm help <command>` has every option.

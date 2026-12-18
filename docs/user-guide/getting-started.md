@@ -10,7 +10,8 @@
 
 ## Install
 
-Install with [Homebrew](https://brew.sh):
+You can [install `swiftvm` without the app](../features/command-line.md#install).
+To install the app with [Homebrew](https://brew.sh), run
 
 ```bash
 brew install --cask swiftvm-app/tap/swiftvm
@@ -66,8 +67,8 @@ swiftvm wait web-server
 swiftvm ssh web-server
 ```
 
-The command starts the daemon as needed. You can close the app and leave
-machines running. See [Command line](../features/command-line.md).
+The command starts the daemon as needed. When you quit the app, choose
+**Leave Running** to keep using your machines from the [command line](../features/command-line.md).
 
 ## Beta
 

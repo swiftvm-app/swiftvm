@@ -1,41 +1,51 @@
 # Architecture
 
-SwiftVM has a menu bar app, a command-line client, and tools that run inside
-guests. The app owns the machine library and coordinates both virtualization
-engines.
+The menu bar app and the `swiftvm` command are clients of the same daemon.
+The daemon owns the machine library and runs the virtual machines. Both
+clients start it on demand, and it can keep machines running after the app quits.
+
+- Both clients send requests over `control.sock` in the data folder.
+- The app and `swiftvm watch` each subscribe to a [state stream](protocol.md#state-stream) for an initial snapshot and subsequent changes.
+- For each display, the app opens a separate [XPC connection](protocol.md#display-channel). The daemon shares frames as IOSurfaces and sends cursor changes. The app sends input and resize requests back.
 
 ## Programs
 
 | Program | Where it runs | Role |
 | --- | --- | --- |
-| SwiftVM | Your Mac | Manages machines, windows, storage, and networking |
-| `swiftvm` | Your Mac | Sends commands to the running app |
+| SwiftVM | Your Mac | Shows the menu bar panel, machine windows and settings |
+| `swiftvm` | Your Mac | Sends commands to the daemon and serves MCP tools |
+| `swiftvm daemon` | Your Mac | Manages machines, storage, networking, guest tools and display connections |
 | `qemu-system-aarch64` | Your Mac | Runs Windows guests, and Linux guests with graphics acceleration |
 | `swiftvm-agent` | macOS guests | Power, clock, clipboard, and what is on the screen |
 | `swiftvm-agent.py` | Linux guests | Power, clock, shared-folder mounting, setup progress, commands, and what is on the screen |
 | `swiftvm-agent.exe` | Windows guests | Power, clock, clipboard, display resizing, window lists for Seamless Mode, setup progress, commands, and what is on the screen |
 
-The app and its virtualization engines run as the current Mac user. The guest
-tools use system services inside each guest.
+The clients, daemon and virtualization engines run as the current Mac user.
+The guest tools use system services inside each guest.
 
 ## Modules
 
-The root Swift package contains the app in `App/`. Shared functionality lives
-in `Packages/SwiftVMKit`.
+The app in `App/` depends on `SwiftVMProtocol` and Sparkle. Its `ClientModel`
+tracks the daemon's state. `Packages/SwiftVMProtocol` defines the shared
+data types, messages, socket client and framing for both clients and the daemon.
+
+`Packages/SwiftVMKit` builds the command-line tool, daemon and macOS guest tools.
 
 | Module | Role |
 | --- | --- |
-| `VMCore` | Machine configuration, state, library, snapshots, templates, and backend interfaces |
+| `SwiftVMCLI` | Command parsing, output, MCP server and the entry point for `swiftvm daemon` |
+| `VMDaemon` | `MachineHost`, machine lifecycle, settings, control requests, state subscriptions and XPC displays |
+| `VMControl` | Library lock, control server, launchd registration, daemon startup and upgrades |
+| `VMCore` | Live machines, library, snapshots, templates and backend interfaces |
 | `VZEngine` | macOS and Linux guests using Apple's Virtualization framework |
 | `QEMUEngine` | Windows guests, and Linux guests with graphics acceleration, using QEMU, including display and input |
+| `GuestDisplayBridge` | Connects the QEMU engine to CocoaSpice |
 | `VMNetworking` | Shared NAT network, address reservations, and port forwarding |
 | `DiskTools` | Disk creation, resizing, conversion, compression, and ISO images |
 | `FileSharing` | WebDAV shared folders for Windows guests |
 | `Installers` | Downloads, distribution catalog, setup scripts, and guest installation |
 | `SSHIntegration` | SSH names, keys, and generated configuration |
-| `SwiftVMProtocol` | Control messages, socket framing, and client in the separate `Packages/SwiftVMProtocol` package |
-| `VMControl` | Communication between the app and `swiftvm` |
-| `GuestChannel` | Messages and streaming jobs between the app and guest tools |
+| `GuestChannel` | Messages and streaming jobs between the daemon and guest tools |
 | `AgentControl` | What `swiftvm control` and `swiftvm mcp` ask of a machine's desktop |
 | `GuestAgentMac` | macOS guest tools |
 
@@ -68,13 +78,13 @@ See [Storage](../user-guide/settings.md#storage) for choosing folders and
 
 ## Starting a machine
 
-1. The app claims the package and checks the configuration, saved state and
+1. The daemon claims the package and checks the configuration, saved state and
    file locks before constructing the backend.
-2. The machine joins SwiftVM's shared network, creating it if needed.
+2. The backend connects the machine to its shared or bridged network.
 3. The backend boots the guest or restores its saved state.
-4. SwiftVM connects to the guest tools, which report the guest's system,
+4. The daemon connects to the guest tools, which report the guest's system,
    capabilities, and addresses.
-5. The app synchronizes the clock and applies guest integrations.
+5. The daemon synchronizes the clock and applies guest integrations.
 
 ## Package ownership
 
@@ -102,7 +112,7 @@ but a resume needs the firmware and TPM state the guest was using.
 ## The control socket
 
 Before reading the machine and template indexes or removing unfinished work,
-SwiftVM locks `library.lock` in its data folder. A second copy using the same
+the daemon locks `library.lock` in its data folder. A second daemon using the same
 folder stops there. The folder and lock file must belong to the current user.
 Neither their permissions nor their access lists may grant others write access.
 
@@ -110,14 +120,17 @@ The lock lasts through shutdown. The server and any requests still in progress
 also hold it. Exiting releases the lock even after a crash. The next copy
 reuses the file and removes `control.sock` only if it is no longer in use.
 
-The host listens on `control.sock` in its data folder. Only the current user
+The daemon listens on `control.sock` in its data folder. Only the current user
 can connect. Each request and reply is one line of JSON. A reply contains
 `ok`, a `machines` array and, on failure, an `error`. Console sessions and
-guest jobs switch to streaming data after the host accepts the request.
+guest jobs switch to streaming data after the daemon accepts the request.
 See the [daemon protocol](protocol.md) for version negotiation, all requests
 and replies, state events, and the XPC display channel.
 
-The bundled command-line tool locates its app from its executable path.
+The app runs its bundled `swiftvm daemon start` before subscribing. Both
+installations of `swiftvm` resolve symlinks to find the executable in
+`SwiftVM Host.app` and register it with launchd.
+
 `SWIFTVM_HOME` can select a different data folder, as described in
 [Building](building.md#the-development-copy). `library.lock` protects the data
 folder and `package.lock` protects each machine. An older copy that doesn't
@@ -166,12 +179,13 @@ the caller.
 
 ## The guest channel
 
-macOS and Linux guest tools connect through virtio sockets. Windows uses a
-virtio serial channel. Neither transport needs the guest's network or SSH.
+The daemon connects to the guest tools through virtio sockets on Apple's
+backend and a virtio serial channel on QEMU. Neither transport needs the
+guest's network or SSH.
 
 The control channel carries JSON messages for guest status, power, clock,
 clipboard, setup progress, and the window list for Seamless Mode. Guest tools advertise their capabilities so
-the app can support different installed versions.
+the daemon can support different installed versions.
 
 The macOS agent has a root daemon for system operations and a login-session
 process for clipboard and accessibility. The Windows agent similarly uses a
@@ -194,8 +208,8 @@ change together.
 
 While the list is wanted, the agent hides the taskbar and the desktop and puts a
 window of its own behind all others. It is a near black, red 1, green 0, and
-blue 1, which pictures almost never have. The app draws that colour as fully
-transparent, in the VNC client's picture and in CocoaSpice's shader. Whatever
+blue 1, which pictures almost never have. The daemon's VNC client makes that
+colour transparent. For SPICE, the app's Metal shader does it. Whatever
 the display shows before the app has heard of a change, such as the place a
 window has just left, is see-through rather than black. Windows' panels, such as
 Start, Search, and menus, are larger than what they draw, which leaves room for
@@ -225,29 +239,29 @@ the Mac. As the edge moves, the app shows that much more or less of the guest's
 display and has the agent resize the guest's window to match, until it is let
 go.
 
-Accelerated guests draw each part with its own CocoaSpice renderer on the shared
-SPICE display. Other guests share the VNC client's surface across all windows.
+The daemon keeps the VNC or SPICE connection to QEMU. All the guest's windows
+share one XPC display connection. The app crops each window from the same frame.
 
 ## Jobs in the guest
 
-The app checks **Allow Automation** before accepting a job. Commands and file
+The daemon checks **Allow Automation** before accepting a job. Commands and file
 copies use the guest tools, with a separate stream for each job's input,
 output, and result. File copies use `tar` at both ends.
 
 ## Controlling a desktop
 
-`swiftvm control` and `swiftvm mcp` send the app a list of steps, which
+`swiftvm control` and `swiftvm mcp` send the daemon a list of steps, which
 `MachineController` in the `AgentControl` module carries out. Steps run without a
 process or a socket between them, and the outcome comes back as one document.
 
 | Part | Where it happens |
 | --- | --- |
-| The screen, the mouse, the keyboard | In the app, on every guest: the virtual machine's display and input view on Apple's backend, and QEMU's display connection on QEMU. Nothing in the guest is asked |
-| Reading text off the pixels | In the app, with Apple's Vision framework |
-| What is on the screen by its parts | Guest tools, in the desktop session: accessibility on macOS, AT-SPI on Linux, UI Automation on Windows. All give the same tree, which the app makes into a list |
+| The screen, the mouse, the keyboard | The daemon uses a hidden display view on Apple's backend or the VNC or SPICE connection to QEMU |
+| Reading text off the pixels | The daemon uses Apple's Vision framework |
+| What is on the screen by its parts | The guest tools read the accessibility tree through macOS accessibility, AT-SPI on Linux or UI Automation on Windows. The daemon turns it into a list |
 | Text the keyboard has no keys for | Guest tools |
 
-The app keeps each machine's numbers between calls, by what an element is and what
+The daemon keeps each machine's numbers between calls, by what an element is and what
 it says, so they stay from look to look. A number from an earlier look is looked up
 again before it is used if the screen may have changed. The AT-SPI helper on Linux
 stays running with its libraries loaded, and answers each job from a fork of itself.
@@ -258,11 +272,11 @@ See [Automation](../features/automation.md) for commands and requirements.
 
 ## Networking
 
-All machines share one NAT network managed by vmnet. It is created when the
-first machine starts and released when the last one stops. Address
-reservations are set when the network is created.
+Machines on the shared network use one NAT network managed by vmnet. The
+daemon sets address reservations when it creates the network and releases
+it when the last machine using it stops.
 
-The app relays forwarded ports, allowing forwards to change while machines
+The daemon relays forwarded ports, allowing forwards to change while machines
 run. It selects a private address range that is available on the Mac. See
 [Networking](../features/networking.md).
 

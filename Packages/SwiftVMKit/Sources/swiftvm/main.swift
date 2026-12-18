@@ -167,7 +167,7 @@ reading the screen's pixels; with them, it knows what the screen's parts are.
 
 /// What `swiftvm help` says: enough to find the way, and short, as an agent reads it all.
 let overview = """
-swiftvm drives the virtual machines of the SwiftVM app on this Mac, without a network or SSH in the guest.
+swiftvm runs SwiftVM's virtual machines on this Mac, with or without the app.
 AI agents: read `swiftvm skill`, or serve tools with `swiftvm mcp`.
 
 Work in a machine

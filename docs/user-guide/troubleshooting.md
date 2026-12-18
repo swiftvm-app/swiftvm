@@ -8,6 +8,7 @@ Common problems and fixes. If yours isn't here, please
 | What | Where |
 | --- | --- |
 | A machine's details | `swiftvm info <machine>` |
+| The daemon's log | `logs/daemon.log` in the data folder shown by `swiftvm daemon status` |
 | A Linux guest's console output | `logs/console.log` in the machine's [package](settings.md#files) |
 | Guest tools in a Linux guest | `systemctl status swiftvm-agent` in the guest |
 | What a setup script printed | `/var/log/swiftvm-setup.log` in the guest |
@@ -20,7 +21,12 @@ until you have read them.
 
 ## `swiftvm` says SwiftVM isn't running
 
-The command drives the running app. Open SwiftVM first.
+`swiftvm` starts the daemon as needed. Check `swiftvm daemon status`, then
+run `swiftvm daemon start` to see any startup error. If it fails, check
+the daemon's log.
+
+To show a machine's window with `swiftvm open <machine>`, open the SwiftVM
+app first.
 
 ## A machine is listed as Not Available
 

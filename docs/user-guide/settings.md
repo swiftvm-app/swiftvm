@@ -108,8 +108,9 @@ To back up a machine, shut it down and copy its package. To move one, use
 
 A machine can appear in two libraries. If SwiftVM says it's in use, shut it
 down in the copy that started it and wait for the engine to finish stopping.
-If the other copy changed its settings or saved new memory, quit and reopen
-this copy to see the current state. SwiftVM won't discard saved memory to
+If the other copy changed its settings or saved new memory, run
+[`swiftvm quit`](../features/command-line.md#quitting) for this library and
+reopen it to reload the machine. SwiftVM won't discard saved memory to
 start it. If SwiftVM couldn't update the machine's reserved network address
 while it was in use, it tries again when you start the machine here.
 
