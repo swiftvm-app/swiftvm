@@ -75,13 +75,15 @@ public struct DaemonAgent {
         do {
             let started = Date()
             let deadline = min(commandDeadline, DispatchTime.now() + 15)
-            try start()
-            // Only during startup, try one local connection every tenth of a second. A socket file
-            // can be stale or bound before listen, so its appearance alone isn't enough.
+            let plist = try install()
+            var oldPID = try start(plist: plist)
+            // Every tenth of a second during startup, try the socket and check launchd only
+            // while we're waiting for an existing process to exit.
             while DispatchTime.now() < deadline {
                 do {
                     return try ControlSocket.connect(to: socket)
                 } catch ControlSocketError.appNotRunning {
+                    try retryStart(plist: plist, waitingFor: &oldPID)
                     Thread.sleep(forTimeInterval: 0.1)
                 }
             }
@@ -109,7 +111,7 @@ public struct DaemonAgent {
     private var service: String { "\(domain)/\(label)" }
 
     func loadedJob() throws -> (program: String, pid: pid_t?, hasDisplay: Bool)? {
-        let job = try launchctl("print", service)
+        let job = try launchctl(["print", service])
         guard job.ok else { return nil }
         let fields = job.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
         func value(_ key: String) -> String? {
@@ -123,7 +125,7 @@ public struct DaemonAgent {
         return (program, pid, hasDisplay)
     }
 
-    private func start() throws {
+    private func install() throws -> URL {
         let files = FileManager.default
         let agents = files.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents")
         let plist = agents.appending(path: "\(label).plist")
@@ -136,26 +138,38 @@ public struct DaemonAgent {
             try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0).write(to: plist, options: .atomic)
         }
 
-        let bootstrap = try launchctl("bootstrap", domain, plist.path)
+        return plist
+    }
+
+    func retryStart(plist: URL, waitingFor pid: inout pid_t?) throws {
+        guard let oldPID = pid, try loadedJob()?.pid != oldPID else { return }
+        pid = nil
+        _ = try start(plist: plist)
+    }
+
+    func start(plist: URL) throws -> pid_t? {
+        let bootstrap = try launchctl(["bootstrap", domain, plist.path])
         if !bootstrap.ok {
             guard let loaded = try loadedJob() else { throw Problem(bootstrap.output) }
+            // A daemon can close its socket before exiting. Kickstart would do nothing,
+            // and unloading it could interrupt a save.
+            if let pid = loaded.pid { return pid }
             // launchd keeps the old path and service list even after the plist is replaced.
-            // Never unload a daemon that could still be saving machines with its socket closed.
-            if loaded.program != program || (!loaded.hasDisplay && loaded.pid == nil) {
-                guard loaded.pid == nil else {
-                    throw Problem("The daemon at the previous location is still running. Try again when it has stopped.")
-                }
-                let removal = try launchctl("bootout", service)
+            if loaded.program != program || !loaded.hasDisplay {
+                let removal = try launchctl(["bootout", service])
                 guard removal.ok else { throw Problem(removal.output) }
-                let replacement = try launchctl("bootstrap", domain, plist.path)
+                let replacement = try launchctl(["bootstrap", domain, plist.path])
                 guard replacement.ok else { throw Problem(replacement.output) }
             }
         }
-        let start = try launchctl("kickstart", service)
+        let start = try launchctl(["kickstart", service])
         guard start.ok else { throw Problem(start.output) }
+        return nil
     }
 
-    private func launchctl(_ arguments: String...) throws -> (ok: Bool, output: String) {
+    var launchctl: ([String]) throws -> (ok: Bool, output: String) = runLaunchctl
+
+    private static func runLaunchctl(_ arguments: [String]) throws -> (ok: Bool, output: String) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         task.arguments = arguments

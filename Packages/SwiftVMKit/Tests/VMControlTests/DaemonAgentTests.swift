@@ -4,6 +4,34 @@ import Testing
 @testable import VMControl
 
 @Suite struct DaemonAgentTests {
+    @Test(arguments: ["/current", "/previous"])
+    func startupRetriesOnceAfterTheOldDaemonExits(program: String) throws {
+        var agent = DaemonAgent(identity: .development, program: "/current", environment: ["SWIFTVM_HOME": "/tmp/unused"])
+        let plist = agent.directory.appending(path: "host.plist")
+        let display = agent.displayService
+        var running = true
+        var actions: [String] = []
+        agent.launchctl = { arguments in
+            let command = try #require(arguments.first)
+            if command == "print" {
+                let pid = running ? "pid = 42" : ""
+                return (true, "program = \(program)\n\"\(display)\" = {}\n\(pid)")
+            }
+            actions.append(command)
+            return (command != "bootstrap" || actions.contains("bootout"), "")
+        }
+
+        var oldPID = try agent.start(plist: plist)
+        try agent.retryStart(plist: plist, waitingFor: &oldPID)
+        #expect(actions == ["bootstrap"])
+        actions.removeAll()
+        running = false
+        try agent.retryStart(plist: plist, waitingFor: &oldPID)
+        try agent.retryStart(plist: plist, waitingFor: &oldPID)
+        let reload = program == agent.program ? [] : ["bootout", "bootstrap"]
+        #expect(actions == ["bootstrap"] + reload + ["kickstart"])
+    }
+
     @Test func onlyANewerToolCanStopTheDaemon() {
         for (newer, older) in [
             ("1.10.0", "1.9.9"), ("2.0.0-beta.1", "1.99.0"),
