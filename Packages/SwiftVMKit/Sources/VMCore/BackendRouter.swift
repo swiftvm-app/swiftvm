@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 
 /// Hands each machine to the engine its configuration names: the Virtualization framework for macOS
 /// and Linux guests, QEMU for Windows guests.

@@ -2,6 +2,7 @@ import AppKit
 import DiskTools
 import GuestChannel
 import ImageIO
+import SwiftVMProtocol
 import UniformTypeIdentifiers
 import VMCore
 import VMNetworking

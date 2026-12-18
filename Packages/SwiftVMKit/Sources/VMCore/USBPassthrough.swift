@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftVMProtocol
 
 /// Hands the USB devices that this Mac has given the app to its guests: when asked to, and by itself for
 /// a device that a machine is set to take whenever both are there.

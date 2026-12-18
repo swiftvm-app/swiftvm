@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -667,13 +668,6 @@ final class FakeProvider: VMBackendProvider {
         await machine.shutDown()
         await wait(for: machine, toBe: .running)
         #expect(provider.backend.stopRequests == 1)
-    }
-
-    @Test func macOSGuestsAskBeforeShuttingDown() {
-        let mac = VMConfiguration(name: "Mac", os: GuestOS(family: .macOS), cpuCount: 4, memorySize: 8 << 30, disks: [])
-        let linux = VMConfiguration(name: "Linux", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 4 << 30, disks: [])
-        #expect(mac.asksBeforeShuttingDown)
-        #expect(!linux.asksBeforeShuttingDown)
     }
 }
 

@@ -1,5 +1,6 @@
 import DiskTools
 import Foundation
+import SwiftVMProtocol
 import VMCore
 import VMNetworking
 import Virtualization

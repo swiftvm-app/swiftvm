@@ -1,7 +1,7 @@
 import Foundation
 
 /// A USB device plugged into this Mac that a virtual machine can be handed.
-public struct USBDevice: Sendable, Hashable, Identifiable {
+public struct USBDevice: Codable, Sendable, Hashable, Identifiable {
     /// The device's number in this Mac's I/O registry. It is the device's for as long as it stays
     /// plugged in; plugged in again, the same device has another.
     public var id: UInt64
@@ -11,6 +11,10 @@ public struct USBDevice: Sendable, Hashable, Identifiable {
     public var name: String
     public var manufacturer: String?
     public var serialNumber: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, vendorID, productID, name, manufacturer, serialNumber
+    }
 
     public init(
         id: UInt64, vendorID: UInt16, productID: UInt16, name: String? = nil, manufacturer: String? = nil,

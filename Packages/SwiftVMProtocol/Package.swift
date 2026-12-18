@@ -9,6 +9,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "SwiftVMProtocol"),
-        .testTarget(name: "SwiftVMProtocolTests", dependencies: ["SwiftVMProtocol"]),
+        .testTarget(
+            name: "SwiftVMProtocolTests",
+            dependencies: ["SwiftVMProtocol"],
+            resources: [.copy("Fixtures")]
+        ),
     ]
 )

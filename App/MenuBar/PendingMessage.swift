@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 import VMCore
 
 /// Something the app has to tell the user with no window open to tell it in: a problem that isn't about

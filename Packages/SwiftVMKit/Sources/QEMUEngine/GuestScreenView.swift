@@ -1,6 +1,7 @@
 import AppKit
 import GuestChannel
 import QuartzCore
+import SwiftVMProtocol
 import VMCore
 
 /// Shows what a QEMU machine's display shows, and hands it what the Mac's keyboard and mouse do over it.

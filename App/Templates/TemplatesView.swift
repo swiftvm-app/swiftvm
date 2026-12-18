@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// Lists the templates, makes machines from them, and renames and deletes them. A window of its own,

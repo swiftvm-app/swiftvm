@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -298,13 +299,5 @@ private final class AgentProvider: VMBackendProvider {
         #expect(provider.backend.jobs == [#"{"text":"grüße","type":"keys"}"#])
         #expect(provider.backend.deskCalls.isEmpty)
         await machine.forceStop()
-    }
-
-    @Test func goingBackToASnapshotKeepsTheSwitchAsItIsNow() {
-        // What was allowed when the snapshot was taken doesn't come back with it.
-        var configuration = VMConfiguration(name: "Web", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 2 << 30, disks: [])
-        let snapshot = VMSnapshot(name: "Before", includesMemory: false, configuration: configuration)
-        configuration.automation.isAllowed = false
-        #expect(!configuration.reverted(to: snapshot).automation.isAllowed)
     }
 }

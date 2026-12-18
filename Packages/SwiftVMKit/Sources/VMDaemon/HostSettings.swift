@@ -1,6 +1,7 @@
 import Foundation
 import Installers
 import Observation
+import SwiftVMProtocol
 import VMCore
 
 /// Settings shared by every machine in one data folder.

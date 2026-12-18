@@ -1,6 +1,7 @@
 import Foundation
 import GuestChannel
 import Observation
+import SwiftVMProtocol
 
 /// The app's end of the line to the agent in a machine's guest.
 ///

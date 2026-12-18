@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -61,89 +62,7 @@ private final class StubProvider: VMBackendProvider {
         #expect(loaded.engine == .virtualization)
     }
 
-    @Test func decodesMinimalDocumentWithDefaults() throws {
-        let json = """
-        {"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Mini","os":{"family":"windows"},"cpuCount":2,"memorySize":4294967296}
-        """
-        let configuration = try JSONDecoder().decode(VMConfiguration.self, from: Data(json.utf8))
-        #expect(configuration.schemaVersion == 1)
-        #expect(configuration.engine == .qemu)
-        #expect(configuration.disks.isEmpty)
-        #expect(configuration.audio.outputEnabled)
-        #expect(!configuration.boot.secureBoot)
-        // What came later has its defaults in bundles that were written before it.
-        #expect(configuration.clipboard.isShared)
-        #expect(!configuration.installation.hasHostTimeZone)
-    }
-
-    @Test func aDisplayFromBeforeGraphicsAccelerationDrawsAsItDid() throws {
-        let json = #"{"widthInPixels":1920,"heightInPixels":1200,"pixelsPerInch":144,"automaticallyResizes":false}"#
-        let display = try JSONDecoder().decode(DisplayConfiguration.self, from: Data(json.utf8))
-        #expect(!display.acceleratesGraphics)
-        #expect(!display.automaticallyResizes)
-        var accelerated = display
-        accelerated.acceleratesGraphics = true
-        #expect(try JSONDecoder().decode(DisplayConfiguration.self, from: JSONEncoder().encode(accelerated)).acceleratesGraphics)
-    }
-
-    @Test func bootSettingsFromBeforeNestedVirtualizationKeepItOff() throws {
-        let json = #"{"secureBoot":true,"rosetta":true}"#
-        let boot = try JSONDecoder().decode(BootConfiguration.self, from: Data(json.utf8))
-        #expect(boot.secureBoot && boot.rosetta)
-        #expect(!boot.nestedVirtualization)
-        // A Windows machine made before it had a TPM gets one.
-        #expect(boot.tpm)
-        #expect(try !JSONDecoder().decode(BootConfiguration.self, from: JSONEncoder().encode(BootConfiguration(tpm: false))).tpm)
-        let nested = BootConfiguration(nestedVirtualization: true)
-        #expect(try JSONDecoder().decode(BootConfiguration.self, from: JSONEncoder().encode(nested)).nestedVirtualization)
-    }
-
-    @Test func remembersWhatWasDecidedAboutTheClipboardAndTheTimeZone() throws {
-        var configuration = sample()
-        configuration.clipboard.isShared = false
-        configuration.installation.hasHostTimeZone = true
-        let decoded = try JSONDecoder().decode(VMConfiguration.self, from: JSONEncoder().encode(configuration))
-        #expect(!decoded.clipboard.isShared)
-        #expect(decoded.installation.hasHostTimeZone)
-        // A copy of a machine is in the same place as the original, and shares what it shared.
-        let copy = configuration.duplicated(name: "Copy", sshAlias: "copy")
-        #expect(copy.installation.hasHostTimeZone)
-        #expect(!copy.clipboard.isShared)
-    }
-
-    @Test func rejectsNewerSchema() {
-        let json = """
-        {"schemaVersion":99,"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Future","os":{"family":"linux"},"cpuCount":2,"memorySize":4294967296}
-        """
-        #expect(throws: VMConfigurationError.unsupportedSchemaVersion(99)) {
-            try JSONDecoder().decode(VMConfiguration.self, from: Data(json.utf8))
-        }
-    }
-
-    @Test func copiesAndSnapshotsKeepTheHostBridgeButGiveCopiesTheirOwnMAC() throws {
-        var configuration = sample()
-        let old = VMSnapshot(name: "Before bridging", includesMemory: false, configuration: configuration)
-        configuration.networkInterfaces[0].bridgedInterfaceIdentifier = "en7"
-        configuration.networkInterfaces[0].ipv4Address = nil
-        let saved = try JSONDecoder().decode(VMConfiguration.self, from: JSONEncoder().encode(configuration))
-        let copy = saved.duplicated(name: "Copy", sshAlias: "copy")
-        #expect(copy.networkInterfaces[0].bridgedInterfaceIdentifier == "en7")
-        #expect(copy.networkInterfaces[0].macAddress != configuration.networkInterfaces[0].macAddress)
-        #expect(copy.networkInterfaces[0].ipv4Address == nil)
-        #expect(saved.reverted(to: old).networkInterfaces == saved.networkInterfaces)
-    }
-
-    @Test func knowsWhichGuestsMountSharedFoldersThemselves() {
-        var linux = sample()
-        #expect(!linux.mountsSharedFoldersAutomatically)
-        linux.installation.attachesSeedImage = true
-        #expect(linux.mountsSharedFoldersAutomatically)
-        // On QEMU the agent mounts a device for each folder instead.
-        linux.engine = .qemu
-        #expect(!linux.mountsSharedFoldersAutomatically)
-        var mac = sample()
-        mac.os = GuestOS(family: .macOS)
-        #expect(mac.mountsSharedFoldersAutomatically)
+    @Test func linuxMountCommands() {
         #expect(GuestIntegration.linuxMountCommand == "sudo mkdir -p /mnt/shared && sudo mount -t virtiofs swiftvm /mnt/shared")
         #expect(GuestIntegration.linuxPersistentMountCommand == "echo 'swiftvm /mnt/shared virtiofs rw,nofail 0 0' | sudo tee -a /etc/fstab")
     }
@@ -162,33 +81,10 @@ private final class StubProvider: VMBackendProvider {
         #expect(Set(devices.map(\.tag)).count == 5 && devices.allSatisfy { $0.tag.count <= 31 })
     }
 
-    @Test func summarizesGuestOS() {
-        #expect(GuestOS(family: .macOS, productName: "macOS 27.0.1", build: "26A434").summary == "macOS 27.0.1 (26A434)")
-        #expect(GuestOS(family: .linux).summary == "Linux")
-    }
-
     @Test func bundleFileNamesAreSafe() {
         #expect(VMLibrary.fileName(from: "Dev/Test: VM") == "Dev-Test- VM")
         #expect(VMLibrary.fileName(from: "..hidden") == "hidden")
         #expect(VMLibrary.fileName(from: "  ") == "Virtual Machine")
-    }
-}
-
-@Suite struct MACAddressTests {
-    @Test func parsesAndFormats() {
-        #expect(MACAddress("02:1a:2b:3c:4d:5e")?.description == "02:1a:2b:3c:4d:5e")
-        // Lease files strip leading zeros.
-        #expect(MACAddress("2:1a:2b:3:4d:5e")?.description == "02:1a:2b:03:4d:5e")
-        #expect(MACAddress("02:1a:2b:3c:4d") == nil)
-        #expect(MACAddress("zz:1a:2b:3c:4d:5e") == nil)
-    }
-
-    @Test func randomAddressesAreLocalUnicast() {
-        for _ in 0..<50 {
-            let address = MACAddress.random()
-            #expect(address.octets[0] & 0x02 == 0x02)
-            #expect(address.octets[0] & 0x01 == 0)
-        }
     }
 }
 

@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import Sparkle
-import VMCore
+import SwiftVMProtocol
 
 /// Which updates a copy of the app is offered.
 enum UpdateChannel {

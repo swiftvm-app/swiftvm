@@ -2,7 +2,6 @@ import QEMUEngine
 import SwiftUI
 import SwiftVMProtocol
 import VMControl
-import VMCore
 import VMDaemon
 
 /// The panes of the app's settings.

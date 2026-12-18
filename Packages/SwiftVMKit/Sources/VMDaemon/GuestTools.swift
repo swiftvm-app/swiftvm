@@ -1,6 +1,7 @@
 import Foundation
 import GuestChannel
 import Installers
+import SwiftVMProtocol
 import VMCore
 
 /// Getting the guest tools into a guest.

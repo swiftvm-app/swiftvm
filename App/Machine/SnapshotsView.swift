@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// Lists a machine's snapshots and takes, restores and deletes them: a sheet in the machine's window, a

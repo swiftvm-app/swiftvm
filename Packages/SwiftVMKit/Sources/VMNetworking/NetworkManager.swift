@@ -1,5 +1,5 @@
 import Foundation
-import VMCore
+import SwiftVMProtocol
 import vmnet
 
 /// A live vmnet network. The underlying network exists for as long as this object does.

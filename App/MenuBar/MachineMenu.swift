@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// The actions available for a machine, used by its row in the menu bar panel (the “…” menu and the

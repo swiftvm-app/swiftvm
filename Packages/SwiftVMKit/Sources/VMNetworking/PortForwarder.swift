@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import VMCore
+import SwiftVMProtocol
 
 /// Keeps the relays for forwarded ports in step with what the running machines ask for.
 @MainActor

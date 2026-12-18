@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// The glass capsule of controls in a machine window's toolbar.

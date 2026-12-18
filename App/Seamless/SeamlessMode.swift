@@ -1,4 +1,5 @@
 import AppKit
+import SwiftVMProtocol
 import VMCore
 
 extension AppModel {

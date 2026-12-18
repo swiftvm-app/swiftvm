@@ -1,6 +1,6 @@
 import CoreGraphics
+import SwiftVMProtocol
 import Testing
-import VMCore
 @testable import SwiftVM
 
 /// The size a Windows machine that draws with the Mac's GPU starts at, which its window shows sharply.

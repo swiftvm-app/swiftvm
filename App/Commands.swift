@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// The app's menus, which are in the menu bar while one of its windows is open: commands for the machine

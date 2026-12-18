@@ -1,6 +1,7 @@
 import DiskTools
 import Foundation
 import Installers
+import SwiftVMProtocol
 import VMCore
 import VZEngine
 

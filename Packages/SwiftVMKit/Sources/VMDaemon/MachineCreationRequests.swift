@@ -1,6 +1,7 @@
 import Foundation
 import Installers
 import SSHIntegration
+import SwiftVMProtocol
 import VMCore
 import VZEngine
 

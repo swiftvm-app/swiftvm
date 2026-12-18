@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -186,13 +187,6 @@ private struct Scratch {
             try await machine.attachImage(RemovableImage(url: try scratch.makeImage(named: "other.iso")))
         }
         #expect(machine.configuration.removableImages == [image])
-    }
-
-    @Test func discImagesAreAlwaysReadOnly() {
-        #expect(RemovableImage(url: URL(fileURLWithPath: "/tmp/Ubuntu.ISO")).readOnly)
-        #expect(!RemovableImage(url: URL(fileURLWithPath: "/tmp/data.img")).readOnly)
-        #expect(RemovableImage(url: URL(fileURLWithPath: "/tmp/data.img"), readOnly: true).readOnly)
-        #expect(RemovableImage(url: URL(fileURLWithPath: "/tmp/a/../data.img")).path == "/tmp/data.img")
     }
 
     @Test func keyCaptureAppliesToARunningGuest() async throws {
@@ -610,43 +604,6 @@ private struct Scratch {
         #expect(try machine.bundle.loadConfiguration() == configuration)
     }
 
-    @Test func drivesFollowTheSnapshotOnlyWhenItHoldsMemory() throws {
-        let base = VMConfiguration(name: "Box", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 4 << 30, disks: [])
-        var then = base
-        then.removableImages = [RemovableImage(path: "/tmp/then.iso", readOnly: true)]
-        var now = base
-        now.removableImages = [RemovableImage(path: "/tmp/now.iso", readOnly: true)]
-
-        let cold = VMSnapshot(name: "Cold", includesMemory: false, configuration: then)
-        #expect(now.reverted(to: cold).removableImages.map(\.path) == ["/tmp/now.iso"])
-        let warm = VMSnapshot(name: "Warm", includesMemory: true, configuration: then)
-        #expect(now.reverted(to: warm).removableImages.map(\.path) == ["/tmp/then.iso"])
-    }
-
-    @Test func whetherTheClipboardIsSharedIsNotTheSnapshotsToSay() throws {
-        // Sharing was on when the snapshots were taken, as it is by default, and was turned off since.
-        func configurations(_ family: GuestFamily) -> (then: VMConfiguration, now: VMConfiguration) {
-            let then = VMConfiguration(name: "Box", os: GuestOS(family: family), cpuCount: 2, memorySize: 4 << 30, disks: [])
-            var now = then
-            now.clipboard.isShared = false
-            return (then, now)
-        }
-        // A Mac shares its clipboard through its agent, which is simply no longer told. Going back to
-        // a snapshot, with its memory or without, doesn't turn sharing on again behind the user's back.
-        let mac = configurations(.macOS)
-        #expect(!mac.now.reverted(to: VMSnapshot(name: "Cold", includesMemory: false, configuration: mac.then)).clipboard.isShared)
-        #expect(!mac.now.reverted(to: VMSnapshot(name: "Warm", includesMemory: true, configuration: mac.then)).clipboard.isShared)
-        // A Linux guest shares it through a device. One that boots takes the machine as it is now; one
-        // that comes back with its memory has to find the device it was saved with.
-        let linux = configurations(.linux)
-        #expect(!linux.now.reverted(to: VMSnapshot(name: "Cold", includesMemory: false, configuration: linux.then)).clipboard.isShared)
-        #expect(linux.now.reverted(to: VMSnapshot(name: "Warm", includesMemory: true, configuration: linux.then)).clipboard.isShared)
-        // What the guest was told about the time zone goes back with its disk.
-        var told = mac.then
-        told.installation.hasHostTimeZone = true
-        #expect(!told.reverted(to: VMSnapshot(name: "Before", includesMemory: false, configuration: mac.then)).installation.hasHostTimeZone)
-    }
-
     @Test func deletesSnapshotsAndNamesTheNextOne() async throws {
         defer { scratch.cleanUp() }
         let machine = try scratch.makeMachine()
@@ -715,44 +672,6 @@ private struct Scratch {
 }
 
 @Suite struct DuplicateTests {
-    @Test func aCopyIsAMachineOfItsOwn() {
-        var original = VMConfiguration(
-            name: "Web", os: GuestOS(family: .linux), cpuCount: 4, memorySize: 8 << 30,
-            disks: [DiskConfiguration(fileName: "disk.img", capacity: 64 << 30, format: .raw)],
-            removableImages: [
-                RemovableImage(path: "/tmp/installer.iso", readOnly: true),
-                RemovableImage(path: "/tmp/data.img", readOnly: false),
-            ],
-            networkInterfaces: [NetworkInterfaceConfiguration(
-                macAddress: "02:00:00:00:00:01", ipv4Address: "192.168.230.10",
-                portForwards: [PortForward(hostPort: 8080, guestPort: 80)]
-            )],
-            sharedFolders: [SharedFolder(name: "Projects", path: "/tmp/projects")],
-            ssh: SSHConfiguration(alias: "web", user: "me", identityFile: "/Users/me/.ssh/id_ed25519"),
-            installation: InstallationConfiguration(attachesSeedImage: true, isProvisioned: true)
-        )
-        original.createdAt = Date(timeIntervalSince1970: 0)
-
-        let copy = original.duplicated(name: "Web copy", sshAlias: "web-copy")
-        #expect(copy.id != original.id)
-        #expect(copy.name == "Web copy")
-        #expect(copy.ssh == SSHConfiguration(alias: "web-copy", user: "me", identityFile: "/Users/me/.ssh/id_ed25519"))
-        #expect(copy.createdAt > original.createdAt)
-        // Same hardware and disks.
-        #expect(copy.cpuCount == 4)
-        #expect(copy.disks == original.disks)
-        #expect(copy.sharedFolders == original.sharedFolders)
-        #expect(copy.installation == original.installation)
-        // A network card of its own, with nothing that belongs to the original's.
-        #expect(copy.networkInterfaces.count == 1)
-        #expect(copy.networkInterfaces[0].macAddress != "02:00:00:00:00:01")
-        #expect(copy.networkInterfaces[0].ipv4Address == nil)
-        #expect(copy.networkInterfaces[0].portForwards.isEmpty)
-        // Only drives that two machines can safely have plugged in at once.
-        #expect(copy.removableImages.map(\.path) == ["/tmp/installer.iso"])
-        #expect(copy.removableImages[0].id != original.removableImages[0].id)
-    }
-
     @Test func copiesDisksAndFirmwareButNotIdentityOrHistory() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-tests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -778,49 +697,5 @@ private struct Scratch {
 
         // A bundle that is already there is never written over.
         #expect(throws: (any Error).self) { try original.duplicate(to: copy.url, configuration: copyConfiguration) }
-    }
-}
-
-@Suite struct ConfigurationMigrationTests {
-    @Test func theInstallerDiscOfOlderMachinesBecomesADrive() throws {
-        let json = """
-        {"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Old","os":{"family":"linux"},"cpuCount":2,"memorySize":4294967296,
-         "installation":{"attachesSeedImage":false,"installMediaPath":"/tmp/ubuntu.iso","isProvisioned":false}}
-        """
-        let first = try JSONDecoder().decode(VMConfiguration.self, from: Data(json.utf8))
-        #expect(first.removableImages.map(\.path) == ["/tmp/ubuntu.iso"])
-        #expect(first.removableImages[0].readOnly)
-        // A suspended guest looks for the drive by its identifier, so reading the file twice must agree.
-        let second = try JSONDecoder().decode(VMConfiguration.self, from: Data(json.utf8))
-        #expect(first.removableImages == second.removableImages)
-
-        // Once ejected and saved, the disc doesn't come back.
-        var ejected = first
-        ejected.removableImages = []
-        let saved = try JSONEncoder().encode(ejected)
-        #expect(try JSONDecoder().decode(VMConfiguration.self, from: saved).removableImages.isEmpty)
-    }
-
-    @Test func forwardedPortsOfOlderMachinesStayPrivate() throws {
-        // Written before a forward could be opened to other devices.
-        let json = #"{"id":"0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC","transport":"udp","hostPort":5353,"guestPort":53}"#
-        let forward = try JSONDecoder().decode(PortForward.self, from: Data(json.utf8))
-        #expect(forward == PortForward(
-            id: UUID(uuidString: "0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC")!, transport: .udp, hostPort: 5353, guestPort: 53
-        ))
-        #expect(!forward.allowsOtherDevices)
-        #expect(forward.summary == "5353 → 53 (UDP)")
-        #expect(PortForward(hostPort: 8080, guestPort: 80).summary == "8080 → 80")
-    }
-
-    @Test func newSettingsHaveDefaultsInOlderMachines() throws {
-        let json = """
-        {"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Old","os":{"family":"macOS"},"cpuCount":2,"memorySize":4294967296,
-         "installation":{"attachesSeedImage":false,"isProvisioned":true}}
-        """
-        let configuration = try JSONDecoder().decode(VMConfiguration.self, from: Data(json.utf8))
-        #expect(configuration.removableImages.isEmpty)
-        #expect(configuration.keyboard.capturesSystemKeys)
-        #expect(configuration.installation.isProvisioned)
     }
 }

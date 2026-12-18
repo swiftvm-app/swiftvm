@@ -2,6 +2,7 @@ import AccessoryAccess
 import AppKit
 import DiskTools
 import GuestChannel
+import SwiftVMProtocol
 import VMCore
 import Virtualization
 

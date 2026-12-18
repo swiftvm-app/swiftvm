@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 

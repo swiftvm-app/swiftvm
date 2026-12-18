@@ -1,4 +1,5 @@
 import Foundation
+import SwiftVMProtocol
 import VMCore
 
 /// What the menu bar panel lists, in which order, and what it says about each machine. The views only

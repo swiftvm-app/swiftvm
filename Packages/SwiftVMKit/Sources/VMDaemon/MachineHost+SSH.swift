@@ -1,5 +1,6 @@
 import Foundation
 import SSHIntegration
+import SwiftVMProtocol
 import VMCore
 
 extension MachineHost {

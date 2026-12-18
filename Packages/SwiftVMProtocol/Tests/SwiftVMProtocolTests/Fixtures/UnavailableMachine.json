@@ -1,0 +1,21 @@
+[
+  {
+    "url": "file:///Volumes/VM%20Disk/Web.swiftvm/",
+    "name": "Web",
+    "reason": {"kind": "diskNotConnected", "volumeName": "VM Disk"},
+    "sshAlias": "web",
+    "ipv4Addresses": ["192.168.230.10"]
+  },
+  {
+    "url": "file:///Machines/Box.swiftvm/",
+    "name": "Box",
+    "reason": {"kind": "diskNotConnected"},
+    "ipv4Addresses": []
+  },
+  {
+    "url": "file:///Machines/Build.swiftvm/",
+    "name": "Build",
+    "reason": {"kind": "unreadable", "message": "Permission denied"},
+    "ipv4Addresses": []
+  }
+]

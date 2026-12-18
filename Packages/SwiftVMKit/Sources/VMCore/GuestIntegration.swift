@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 
 /// Where a guest's agent is told to find the shared folders, and where to put them.
 public struct SharedFoldersPlace: Sendable, Hashable {

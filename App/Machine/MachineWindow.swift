@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// A machine's own window: the guest display with a toolbar of live controls.

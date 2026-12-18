@@ -1,5 +1,5 @@
 import AppKit
-import VMCore
+import SwiftVMProtocol
 
 /// The size a guest's display starts at, for a guest that takes a new size only as it starts: Windows
 /// drawing with the Mac's GPU. Its window shows that size pixel for pixel, and so sharply.

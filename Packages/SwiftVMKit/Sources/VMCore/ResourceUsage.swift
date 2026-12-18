@@ -1,19 +1,7 @@
 import Darwin
+import SwiftVMProtocol
 
-/// What a running machine takes of this Mac, as the process its engine runs it in uses it.
-public struct ResourceUsage: Sendable, Hashable {
-    /// Processor time, in percent of one of this Mac's cores, as Activity Monitor counts it: a guest
-    /// that keeps two cores busy is at 200.
-    public var cpuPercent: Double
-    /// This Mac's memory that the process holds: its physical footprint, guest memory included as far
-    /// as the guest has touched it.
-    public var memoryBytes: UInt64
-
-    public init(cpuPercent: Double, memoryBytes: UInt64) {
-        self.cpuPercent = cpuPercent
-        self.memoryBytes = memoryBytes
-    }
-
+extension ResourceUsage {
     /// The use between two readings of one process. `nil` if they are of different processes (one ended
     /// and another got its ID) or no time passed between them.
     public init?(from earlier: ProcessCounters, to later: ProcessCounters) {

@@ -29,21 +29,21 @@ let package = Package(
         // The guest agent for macOS guests. It runs inside a virtual machine, not on the host.
         .target(name: "GuestAgentMac", dependencies: ["GuestChannel"]),
         .executableTarget(name: "swiftvm-agent", dependencies: ["GuestAgentMac"]),
-        .target(name: "VMCore", dependencies: ["GuestChannel"]),
-        .target(name: "DiskTools", dependencies: ["VMCore"]),
-        .target(name: "VMNetworking", dependencies: ["VMCore"]),
+        .target(name: "VMCore", dependencies: ["GuestChannel", "SwiftVMProtocol"]),
+        .target(name: "DiskTools", dependencies: ["VMCore", "SwiftVMProtocol"]),
+        .target(name: "VMNetworking", dependencies: ["SwiftVMProtocol"]),
         .target(name: "SSHIntegration", dependencies: ["VMCore"]),
         .target(
             name: "Installers",
-            dependencies: ["VMCore", "DiskTools", "GuestChannel"],
+            dependencies: ["VMCore", "DiskTools", "GuestChannel", "SwiftVMProtocol"],
             resources: [.process("Resources")]
         ),
-        .target(name: "VZEngine", dependencies: ["VMCore", "VMNetworking", "DiskTools"]),
+        .target(name: "VZEngine", dependencies: ["VMCore", "VMNetworking", "DiskTools", "SwiftVMProtocol"]),
         // Shares the Mac's folders with guests that have no device for it, over WebDAV.
         .target(name: "FileSharing"),
         // Runs Windows guests on QEMU, which the app carries in Contents/Helpers.
         .target(name: "GuestDisplayBridge"),
-        .target(name: "QEMUEngine", dependencies: ["VMCore", "VMNetworking", "DiskTools", "GuestChannel", "GuestDisplayBridge"]),
+        .target(name: "QEMUEngine", dependencies: ["VMCore", "VMNetworking", "DiskTools", "GuestChannel", "GuestDisplayBridge", "SwiftVMProtocol"]),
         .target(name: "VMControl", dependencies: ["SwiftVMProtocol", "GuestChannel"]),
         .target(
             name: "VMDaemon",
@@ -60,7 +60,7 @@ let package = Package(
         .executableTarget(name: "SwiftVMCLI", dependencies: ["VMControl", "SwiftVMProtocol", "GuestChannel", "VMDaemon"], path: "Sources/swiftvm", resources: [.embedInCode("Resources/SKILL.md")]),
         .testTarget(name: "GuestChannelTests", dependencies: ["GuestChannel"]),
         .testTarget(name: "GuestAgentMacTests", dependencies: ["GuestAgentMac", "GuestChannel"]),
-        .testTarget(name: "VMCoreTests", dependencies: ["VMCore", "GuestChannel"]),
+        .testTarget(name: "VMCoreTests", dependencies: ["VMCore", "GuestChannel", "SwiftVMProtocol"]),
         .testTarget(
             name: "VMDaemonTests",
             dependencies: [
@@ -68,15 +68,15 @@ let package = Package(
                 "DiskTools", "Installers", "SwiftVMProtocol",
             ]
         ),
-        .testTarget(name: "DiskToolsTests", dependencies: ["DiskTools"]),
+        .testTarget(name: "DiskToolsTests", dependencies: ["DiskTools", "SwiftVMProtocol"]),
         .testTarget(name: "SSHIntegrationTests", dependencies: ["SSHIntegration"]),
         .testTarget(name: "InstallersTests", dependencies: ["Installers", "DiskTools", "GuestChannel"]),
-        .testTarget(name: "VMNetworkingTests", dependencies: ["VMNetworking"]),
+        .testTarget(name: "VMNetworkingTests", dependencies: ["VMNetworking", "SwiftVMProtocol"]),
         .testTarget(name: "VMControlTests", dependencies: ["VMControl", "SwiftVMProtocol"]),
         .testTarget(name: "AgentControlTests", dependencies: ["AgentControl", "VMControl", "SwiftVMProtocol", "VMCore", "GuestChannel"]),
         .testTarget(name: "SwiftVMCLITests", dependencies: ["SwiftVMCLI", "VMControl", "SwiftVMProtocol", "GuestChannel"]),
-        .testTarget(name: "VZEngineTests", dependencies: ["VZEngine", "VMCore"]),
-        .testTarget(name: "QEMUEngineTests", dependencies: ["QEMUEngine", "VMCore", "GuestChannel"]),
+        .testTarget(name: "VZEngineTests", dependencies: ["VZEngine", "VMCore", "SwiftVMProtocol"]),
+        .testTarget(name: "QEMUEngineTests", dependencies: ["QEMUEngine", "VMCore", "GuestChannel", "SwiftVMProtocol"]),
         .testTarget(name: "FileSharingTests", dependencies: ["FileSharing"]),
     ]
 )

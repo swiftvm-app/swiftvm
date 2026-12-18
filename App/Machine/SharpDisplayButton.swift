@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import VMCore
 
 /// The title bar's way back to a sharp picture, for a guest whose display takes a new size only as it

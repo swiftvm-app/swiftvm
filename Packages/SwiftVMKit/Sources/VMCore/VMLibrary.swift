@@ -1,25 +1,6 @@
 import Foundation
 import Observation
-
-/// A machine that is in the library but can't be used right now.
-public struct UnavailableMachine: Identifiable, Sendable, Hashable {
-    public enum Reason: Sendable, Hashable {
-        /// The disk it is kept on isn't connected. With the disk's name, where that is known.
-        case diskNotConnected(volumeName: String?)
-        /// Its bundle is there but can't be opened, for the reason given.
-        case unreadable(String)
-    }
-
-    /// Where its bundle was when it was last seen.
-    public var url: URL
-    public var name: String
-    public var reason: Reason
-    /// What it holds that no other machine may take while it is away.
-    public var sshAlias: String?
-    public var ipv4Addresses: [String]
-
-    public var id: URL { url }
-}
+import SwiftVMProtocol
 
 /// The set of virtual machines the app knows about.
 @MainActor

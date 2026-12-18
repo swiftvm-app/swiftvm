@@ -1,3 +1,5 @@
+import SwiftVMProtocol
+
 /// The only mechanism a single-request shutdown may use. There is no fallback.
 public enum ShutdownMechanism: String, Sendable {
     case agent

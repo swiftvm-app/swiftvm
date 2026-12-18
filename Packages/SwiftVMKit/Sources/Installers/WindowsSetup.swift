@@ -1,5 +1,6 @@
 import DiskTools
 import Foundation
+import SwiftVMProtocol
 import VMCore
 
 /// What Windows Setup is told so that nobody has to sit through it: an answer file that installs

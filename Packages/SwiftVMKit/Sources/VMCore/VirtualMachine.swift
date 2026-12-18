@@ -1,6 +1,7 @@
 import AppKit
 import GuestChannel
 import Observation
+import SwiftVMProtocol
 
 /// A virtual machine in the library: its bundle, configuration and live state.
 @MainActor

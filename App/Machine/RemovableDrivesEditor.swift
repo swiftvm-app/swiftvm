@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftVMProtocol
 import UniformTypeIdentifiers
 import VMCore
 
