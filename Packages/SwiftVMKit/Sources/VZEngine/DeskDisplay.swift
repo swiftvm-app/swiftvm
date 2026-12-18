@@ -25,6 +25,7 @@ final class DeskDisplay {
     private var observations: [NSKeyValueObservation] = []
     private var last: (id: UInt32, seed: UInt32)?
     private(set) var pixels = CGSize.zero
+    private var resizeOnFirstFrame: (() -> Void)?
     private var resize: Task<Void, Never>?
     private var resizingViewer: UUID?
     private var scale: Double
@@ -47,12 +48,12 @@ final class DeskDisplay {
 
     func remove(_ id: UUID) {
         viewers[id] = nil
-        if resizingViewer == id { resize?.cancel() }
+        if resizingViewer == id { cancelResize() }
         if viewers.isEmpty { stop() }
     }
 
     func stop() {
-        resize?.cancel()
+        cancelResize()
         observations.removeAll()
         last = nil
         desk.window.hasViewer = false
@@ -98,13 +99,27 @@ final class DeskDisplay {
             let backing = desk.window.backingScaleFactor
             desk.window.setContentSize(NSSize(width: size.width / backing, height: size.height / backing))
             desk.window.contentView?.layoutSubtreeIfNeeded()
+            resizeOnFirstFrame?()
         }
         for send in viewers.values { send(surface, scale) }
     }
 
-    func requestSize(_ size: CGSize, scale: Double, from id: UUID, onError: @escaping (Error) -> Void) {
+    private func cancelResize() {
+        resizeOnFirstFrame = nil
         resize?.cancel()
+    }
+
+    func requestSize(_ size: CGSize, scale: Double, from id: UUID, onError: @escaping (Error) -> Void) {
+        cancelResize()
         resizingViewer = id
+        // A Mac display can report its boot size before it accepts a resize. Keep the
+        // latest request until the guest has drawn its first frame.
+        if pixels == .zero, desk.virtualMachine.graphicsDevices.first is VZMacGraphicsDevice {
+            resizeOnFirstFrame = { [weak self] in
+                self?.requestSize(size, scale: scale, from: id, onError: onError)
+            }
+            return
+        }
         resize = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
             guard let self, desk.virtualMachine.state == .running,
