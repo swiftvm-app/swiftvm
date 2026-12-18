@@ -49,9 +49,11 @@ retrying a change. A failure or lost reply can follow a completed action.
 | --- | --- | --- |
 | `hello` | `protocolVersion int`, `name string`, `features [string]?` | `hello Hello`. Supply a positive major version and a nonblank client name. |
 
-`hello` is optional. The CLI sends commands directly. A negotiating client
-can send the following line and receive the second line from a host
-offering three features.
+`hello` is optional for clients. When checking an existing host for an
+upgrade, the CLI sends `hello` to a daemon to learn its version. It skips
+this check and sends the command directly only for an older in-app host.
+A negotiating client can send the following line and receive the second
+line from a host offering three features.
 
 ```jsonl
 {"command":"hello","name":"SwiftVM","protocolVersion":1}
