@@ -131,9 +131,7 @@ extension MachineHost {
         case .setPrefersDXMT:
             try settings.setPrefersDXMT(request.switchValue())
         case .setSSHInclude:
-            let previous = generalError?.id
             try setSSHIncludeInstalled(request.switchValue())
-            if let error = generalError, error.id != previous { return .failure(error.message) }
         case .refreshGraphics:
             await windowsGraphics.refresh()
         case .installD3DMetal:

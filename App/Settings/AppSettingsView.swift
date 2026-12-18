@@ -1,8 +1,5 @@
-import QEMUEngine
 import SwiftUI
 import SwiftVMProtocol
-import VMControl
-import VMDaemon
 
 /// The panes of the app's settings.
 nonisolated enum AppSettingsPane: String, SettingsPane {
@@ -51,9 +48,23 @@ nonisolated enum AppSettingsPane: String, SettingsPane {
 
 /// App-wide settings.
 struct AppSettingsView: View {
+    @Environment(ClientModel.self) private var client
+
+    var body: some View {
+        if let host = client.host {
+            AppSettingsForm(host: host)
+        } else {
+            ProgressView().frame(width: 720, height: 500)
+        }
+    }
+}
+
+private struct AppSettingsForm: View {
+    let host: HostSnapshot
+    @Environment(ClientModel.self) private var client
     @Environment(AppModel.self) private var model
     @State private var selection = AppSettingsPane.general
-    @State private var toolStatus = CommandLineToolLink.Status.notInstalled
+    @State private var tool: CommandLineTool?
     /// The link is being installed or removed, possibly with a password dialog on the screen.
     @State private var isChangingTool = false
     @State private var toolProblem: String?
@@ -66,10 +77,10 @@ struct AppSettingsView: View {
 
     private var panes: [AppSettingsPane] {
         var panes: [AppSettingsPane] = [.general, .storage, .network]
-        if model.host.qemuProvider?.canAccelerateWindowsGraphics == true {
+        if host.qemu.canAccelerateWindowsGraphics {
             panes.append(.graphics)
         }
-        if model.commandLineToolLink != nil {
+        if model.commandLineToolURL != nil {
             panes.append(.commandLine)
         }
         return panes
@@ -83,13 +94,11 @@ struct AppSettingsView: View {
         }
         .frame(width: 720, height: 500)
         .onAppear {
-            toolStatus = model.commandLineToolLink?.status ?? .notInstalled
-            model.host.windowsGraphics.refresh()
+            refresh()
         }
         // The link may have been changed from Terminal in the meantime, and Rosetta installed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            toolStatus = model.commandLineToolLink?.status ?? .notInstalled
-            model.host.windowsGraphics.refresh()
+            refresh()
         }
     }
 
@@ -110,8 +119,8 @@ struct AppSettingsView: View {
             direct3D12Section
             direct3DSection
         case .commandLine:
-            if let link = model.commandLineToolLink {
-                commandLineSection(link)
+            if let tool {
+                commandLineSection(tool)
             }
         }
     }
@@ -121,8 +130,8 @@ struct AppSettingsView: View {
     private var deletingSection: some View {
         Section {
             Toggle("Delete virtual machines immediately", isOn: Binding(
-                get: { model.host.settings.deletesMachinesPermanently },
-                set: { saveSetting(model.host.settings.setDeletesMachinesPermanently, $0) }
+                get: { host.settings.deletesMachinesPermanently },
+                set: { saveSetting(.setDeletesMachinesPermanently, $0) }
             ))
         } header: {
             Text("Deleting")
@@ -131,28 +140,31 @@ struct AppSettingsView: View {
         }
     }
 
-    private func saveSetting(_ change: (Bool) throws -> Void, _ enabled: Bool) {
-        do {
-            try change(enabled)
-        } catch {
-            model.host.generalError = VMErrorInfo(title: "Couldn't save settings", message: error.localizedDescription)
+    private func refresh() {
+        if let url = model.commandLineToolURL, !isChangingTool {
+            Task { tool = await CommandLineTool.read(at: url) }
         }
+        client.perform(.init(command: .refreshGraphics), failure: "Couldn't check Windows graphics")
+    }
+
+    private func saveSetting(_ command: ControlRequest.Command, _ enabled: Bool) {
+        client.perform(.init(command: command, isOn: enabled), failure: "Couldn't save settings")
     }
 
     // MARK: Network
 
     private var networkSection: some View {
         Section("Shared Network") {
-            LabeledContent("Address Range", value: model.host.networkManager?.defaultSubnet.description ?? "Unavailable")
-            LabeledContent("This Mac", value: model.host.networkManager?.defaultSubnet.hostAddress.description ?? "Unavailable")
+            LabeledContent("Address Range", value: host.subnet ?? "Unavailable")
+            LabeledContent("This Mac", value: host.hostAddress ?? "Unavailable")
         }
     }
 
     private var sshSection: some View {
         Section {
             Toggle("Add machines to ~/.ssh/config", isOn: Binding(
-                get: { model.host.isSSHIncludeInstalled },
-                set: { model.host.setSSHIncludeInstalled($0) }
+                get: { host.isSSHIncludeInstalled },
+                set: { client.perform(.init(command: .setSSHInclude, isOn: $0), failure: "Couldn't change ~/.ssh/config") }
             ))
         } header: {
             Text("SSH")
@@ -163,9 +175,9 @@ struct AppSettingsView: View {
 
     // MARK: Graphics
 
-    private var graphics: WindowsGraphics { model.host.windowsGraphics }
+    private var graphics: HostSnapshot.WindowsGraphics { host.windowsGraphics }
     /// Whether this copy of the app's QEMU can run D3DMetal at all.
-    private var canUseD3DMetal: Bool { model.host.qemuProvider?.canUseD3DMetal == true }
+    private var canUseD3DMetal: Bool { host.qemu.canUseD3DMetal }
 
     private var direct3D12Section: some View {
         Section {
@@ -177,7 +189,7 @@ struct AppSettingsView: View {
                     } else {
                         Menu("Change") {
                             Button("Choose D3DMetal…", action: chooseD3DMetal)
-                            Button("Remove") { changeGraphics { try await graphics.removeD3DMetal() } }
+                            Button("Remove") { changeGraphics(.init(command: .removeD3DMetal)) }
                         }
                         .fixedSize()
                         .accessibilityLabel("Change D3DMetal")
@@ -211,8 +223,8 @@ struct AppSettingsView: View {
         Section {
             LabeledContent("Windows Machines Use", value: backendDescription)
             Toggle("Always use DXMT", isOn: Binding(
-                get: { model.host.settings.prefersDXMT },
-                set: { saveSetting(model.host.settings.setPrefersDXMT, $0) }
+                get: { host.settings.prefersDXMT },
+                set: { saveSetting(.setPrefersDXMT, $0) }
             ))
         } header: {
             Text("Direct3D")
@@ -227,7 +239,7 @@ struct AppSettingsView: View {
     }
 
     private var backendDescription: String {
-        switch model.host.qemuProvider?.directXBackend(on: graphics.host) {
+        switch graphics.directXBackend {
         case .d3dMetal?: "D3DMetal: Direct3D 11 and 12"
         case .dxmt?: "DXMT: Direct3D 11"
         case nil: "No Direct3D"
@@ -239,7 +251,7 @@ struct AppSettingsView: View {
             message: "Choose the Game Porting Toolkit's “Evaluation environment for Windows games” disk image, or the D3DMetal.framework in it.",
             startingAt: URL(fileURLWithPath: "/Volumes", isDirectory: true)
         ) else { return }
-        changeGraphics { try await graphics.installD3DMetal(from: chosen) }
+        changeGraphics(.init(command: .installD3DMetal, location: chosen.path))
     }
 
     private func installRosetta() {
@@ -249,15 +261,15 @@ struct AppSettingsView: View {
         alert.addButton(withTitle: "Install")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        changeGraphics { try await graphics.installRosetta() }
+        changeGraphics(.init(command: .installRosetta, isOn: true))
     }
 
-    private func changeGraphics(_ change: @escaping @MainActor () async throws -> Void) {
+    private func changeGraphics(_ request: ControlRequest) {
         isChangingGraphics = true
         graphicsProblem = nil
         Task {
             do {
-                try await change()
+                _ = try await client.connection.send(request)
             } catch {
                 graphicsProblem = error.localizedDescription
             }
@@ -270,22 +282,22 @@ struct AppSettingsView: View {
     private var storageSection: some View {
         Section {
             folderRow(
-                "New Virtual Machines", folder: model.host.library.machinesDirectory,
-                isDefault: model.host.library.machinesDirectory.path == model.host.library.defaultMachinesDirectory.path,
+                "New Virtual Machines", folder: host.machinesDirectory,
+                isDefault: host.machinesDirectory.path == host.defaultMachinesDirectory.path,
                 message: "Choose the folder that new virtual machines are created in.",
-                change: model.host.setMachinesDirectory
+                change: .setMachinesDirectory
             )
             folderRow(
-                "Templates", folder: model.host.templates.directory,
-                isDefault: model.host.templates.directory.path == model.host.templates.defaultDirectory.path,
+                "Templates", folder: host.templatesDirectory,
+                isDefault: host.templatesDirectory.path == host.defaultTemplatesDirectory.path,
                 message: "Choose the folder that templates are kept in.",
-                change: model.host.setTemplatesDirectory
+                change: .setTemplatesDirectory
             )
             folderRow(
-                "Downloaded Images", folder: model.host.downloader.cacheDirectory,
-                isDefault: model.host.isUsingDefaultDownloadsDirectory,
+                "Downloaded Images", folder: host.settings.downloadsDirectory,
+                isDefault: host.isUsingDefaultDownloadsDirectory,
                 message: "Choose the folder that downloaded Linux images and macOS restore images are kept in.",
-                change: model.host.setDownloadsDirectory
+                change: .setDownloadsDirectory
             )
         } header: {
             Text("Folders")
@@ -299,16 +311,13 @@ struct AppSettingsView: View {
     }
 
     /// One of the folders: where it is, which opens it in the Finder, and the way to another one.
-    ///
-    /// - Parameter change: Takes the folder that was chosen, or `nil` for the default one.
     private func folderRow(
-        _ title: String, folder: URL, isDefault: Bool, message: String, change: @escaping (URL?) throws -> Void
+        _ title: String, folder: URL, isDefault: Bool, message: String, change: ControlRequest.Command
     ) -> some View {
         LabeledContent(title) {
             HStack {
                 Button(folder.abbreviatedPath) {
-                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                    NSWorkspace.shared.open(folder)
+                    showInFinder(folder)
                 }
                 .buttonStyle(.link)
                 .lineLimit(1)
@@ -328,12 +337,27 @@ struct AppSettingsView: View {
         }
     }
 
-    private func apply(_ change: (URL?) throws -> Void, _ folder: URL?) {
-        do {
-            try change(folder)
-            storageProblem = nil
-        } catch {
-            storageProblem = error.localizedDescription
+    private func apply(_ command: ControlRequest.Command, _ folder: URL?) {
+        Task {
+            do {
+                _ = try await client.connection.send(.init(command: command, location: folder?.path))
+                storageProblem = nil
+            } catch {
+                storageProblem = error.localizedDescription
+            }
+        }
+    }
+
+    private func showInFinder(_ folder: URL) {
+        Task {
+            do {
+                try await Task.detached {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                }.value
+                storageProblem = NSWorkspace.shared.open(folder) ? nil : "Couldn't open “\(folder.abbreviatedPath)”."
+            } catch {
+                storageProblem = error.localizedDescription
+            }
         }
     }
 
@@ -371,16 +395,16 @@ struct AppSettingsView: View {
 
     // MARK: Command line tool
 
-    private func commandLineSection(_ link: CommandLineToolLink) -> some View {
+    private func commandLineSection(_ tool: CommandLineTool) -> some View {
         Section {
             LabeledContent {
-                Button(toolStatus == .installed ? "Uninstall…" : "Install Command Line Tool…") {
-                    setToolInstalled(toolStatus != .installed, link: link)
+                Button(tool.isInstalled ? "Uninstall…" : "Install Command Line Tool…") {
+                    setToolInstalled(!tool.isInstalled, tool: tool)
                 }
                 .disabled(isChangingTool)
             } label: {
                 Text("swiftvm")
-                Text(toolStatusText(for: link))
+                Text(tool.statusText)
             }
         } header: {
             Text("Command Line Tool")
@@ -388,31 +412,17 @@ struct AppSettingsView: View {
             if let toolProblem {
                 Text(toolProblem).foregroundStyle(.red)
             } else {
-                Text("The swiftvm tool creates, starts and connects to virtual machines from Terminal. Installing it puts a link in \(link.linkURL.deletingLastPathComponent().path), for which macOS may ask for an administrator's password. Then try “swiftvm help”.")
+                Text("The swiftvm tool creates, starts and connects to virtual machines from Terminal. Installing it puts a link in \(tool.folder), for which macOS may ask for an administrator's password. Then try “swiftvm help”.")
             }
         }
     }
 
-    private func toolStatusText(for link: CommandLineToolLink) -> String {
-        switch toolStatus {
-        case .installed:
-            "Installed at \(link.linkURL.path)"
-        case .notInstalled:
-            "Not installed"
-        case .occupied(let target?):
-            // Another copy of the app, or one that has been moved or deleted since.
-            "\(link.linkURL.path) leads to \((target as NSString).abbreviatingWithTildeInPath). Installing points it at this copy of SwiftVM."
-        case .occupied(nil):
-            "Something else is at \(link.linkURL.path). Installing replaces it, unless it is a folder."
-        }
-    }
-
-    private func setToolInstalled(_ installed: Bool, link: CommandLineToolLink) {
+    private func setToolInstalled(_ installed: Bool, tool: CommandLineTool) {
         isChangingTool = true
         toolProblem = nil
         Task {
-            toolProblem = await model.setCommandLineToolInstalled(installed)
-            toolStatus = link.status
+            toolProblem = await tool.setInstalled(installed)
+            self.tool = await CommandLineTool.read(at: tool.url)
             isChangingTool = false
         }
     }

@@ -6,6 +6,14 @@ import VMCore
 extension MachineHost {
     /// Rewrites the generated SSH configuration from the current library.
     func syncSSHConfiguration() {
+        do {
+            try writeSSHConfiguration()
+        } catch {
+            generalError = VMErrorInfo(title: "Couldn't update the SSH configuration", message: error.localizedDescription)
+        }
+    }
+
+    private func writeSSHConfiguration() throws {
         let entries = library.machines.compactMap { machine -> SSHHostEntry? in
             let configuration = machine.configuration
             guard !configuration.ssh.alias.isEmpty, let address = address(for: machine) else { return nil }
@@ -17,26 +25,18 @@ extension MachineHost {
                 identityFile: configuration.ssh.identityFile
             )
         }
-        do {
-            try sshWriter.write(entries)
-        } catch {
-            generalError = VMErrorInfo(title: "Couldn't update the SSH configuration", message: error.localizedDescription)
-        }
+        try sshWriter.write(entries)
     }
 
     /// Adds or removes the `Include` line in `~/.ssh/config`.
-    public func setSSHIncludeInstalled(_ installed: Bool) {
-        do {
-            if installed {
-                syncSSHConfiguration()
-                try sshWriter.installInclude()
-            } else {
-                try sshWriter.removeInclude()
-            }
-        } catch {
-            generalError = VMErrorInfo(title: "Couldn't change ~/.ssh/config", message: error.localizedDescription)
+    func setSSHIncludeInstalled(_ installed: Bool) throws {
+        defer { isSSHIncludeInstalled = sshWriter.isIncludeInstalled }
+        if installed {
+            try writeSSHConfiguration()
+            try sshWriter.installInclude()
+        } else {
+            try sshWriter.removeInclude()
         }
-        isSSHIncludeInstalled = sshWriter.isIncludeInstalled
     }
 
     /// Only offer a command for a reachable alias that SSH will read as a host.
@@ -50,7 +50,7 @@ extension MachineHost {
         return "ssh -F \(Self.shellQuoted(sshWriter.generatedConfigURL.path)) \(alias)"
     }
 
-    public static func shellQuoted(_ value: String) -> String {
+    private static func shellQuoted(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 

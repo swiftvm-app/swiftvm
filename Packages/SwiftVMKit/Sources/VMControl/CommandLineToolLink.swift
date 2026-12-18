@@ -104,7 +104,7 @@ public struct CommandLineToolLink: Sendable, Equatable {
         message.contains("(-128)")
     }
 
-    static func shellQuoted(_ value: String) -> String {
+    public static func shellQuoted(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
