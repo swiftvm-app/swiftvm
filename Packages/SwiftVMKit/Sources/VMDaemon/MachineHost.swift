@@ -91,6 +91,8 @@ public final class MachineHost {
     /// Set once the user has said how to quit with machines running, and those are being suspended or
     /// shut down. See ``closeDown()``.
     @ObservationIgnored var isClosingDown = false
+    /// A quit decision may finish while launchd is waiting for the daemon to exit.
+    @ObservationIgnored var isStoppingForSignal = false
 
     let guestAgentProgram: URL?
     let scriptsDirectory: URL

@@ -149,6 +149,7 @@ extension MachineHost {
 
     /// Goes back to normal after a quit for the command-line tool was called off.
     public func cancelUnattendedQuit() {
+        guard !isStoppingForSignal else { return }
         isQuittingUnattended = false
         isClosingDown = false
         library.allowsStarting = true

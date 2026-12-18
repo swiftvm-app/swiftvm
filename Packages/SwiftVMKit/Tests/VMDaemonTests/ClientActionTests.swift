@@ -13,6 +13,7 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
     let canRequestStop = true
     var canSaveState = true
     var duringStart: (() async -> Void)?
+    var duringSave: (() async -> Void)?
     var startedInRecovery = false
     var capturesSystemKeys: Bool?
 
@@ -26,7 +27,10 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
     func stop() async throws {}
     func pause() async throws {}
     func resume() async throws {}
-    func saveState(to url: URL) async throws { try Data("memory".utf8).write(to: url) }
+    func saveState(to url: URL) async throws {
+        try Data("memory".utf8).write(to: url)
+        await duringSave?()
+    }
     func setNetworkInterface(_ id: UUID, connected: Bool) throws {}
     func setSharedFolders(_ folders: [SharedFolder]) throws {}
     func attachRemovableImage(_ image: RemovableImage) async throws {}
@@ -153,6 +157,22 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         #expect(machine.state == .running && other.state == .running)
         await machine.forceStop()
         await other.forceStop()
+    }
+
+    @Test func signalForcesAStopWhenSuspendAndQuitStalls() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.macOS)
+        await machine.start()
+        backend.duringSave = { [host] in
+            #expect(host.beginSignalShutdown(forceAt: .now()))
+            #expect(!host.beginSignalShutdown(forceAt: .now()))
+            #expect(await host.waitForState(of: machine, timeout: .seconds(5), where: { $0 == .stopped }))
+            #expect(!FileManager.default.fileExists(atPath: machine.bundle.savedStateURL.path))
+        }
+        defer { backend.duringSave = nil }
+        try await host.applyQuitDecision(.suspend)
+        #expect(machine.state == .stopped)
+        #expect(!host.library.allowsStarting)
     }
 
     @Test func quitCannotPromiseToStopAGuestWhileItsBackendIsBeingMade() async throws {

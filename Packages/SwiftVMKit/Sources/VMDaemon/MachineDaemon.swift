@@ -31,17 +31,24 @@ public enum MachineDaemon {
 extension MachineHost {
     /// A signal can't be refused. Close the start gate and take the socket away before waiting
     /// for machines, so no new work can begin while they save their state.
-    func stopForSignal() async {
-        guard !isClosingDown, !isQuittingUnattended else { return }
+    func beginSignalShutdown(forceAt: DispatchTime) -> Bool {
+        guard !isStoppingForSignal, !isQuittingUnattended else { return false }
+        isStoppingForSignal = true
         closeDown()
         stopControlServer()
-        // Leave the last 12 seconds for a forced stop. QEMU can take ten seconds to exit.
-        let forceAt = DispatchTime.now() + 43
         DispatchQueue.main.asyncAfter(deadline: forceAt) {
             for machine in self.activeMachines {
                 Task { await self.stopAfterTimeout(machine) }
             }
         }
+        return true
+    }
+
+    func stopForSignal() async {
+        // Leave the last 12 seconds for a forced stop. QEMU can take ten seconds to exit.
+        let forceAt = DispatchTime.now() + 43
+        let quitInProgress = isClosingDown
+        guard beginSignalShutdown(forceAt: forceAt) else { return }
         // A backend may never return from saving or stopping. Leave five seconds before launchd's limit.
         DispatchQueue.global().asyncAfter(deadline: forceAt + 12) {
             FileHandle.standardError.write(Data("swiftvm: Timed out stopping the virtual machines.\n".utf8))
@@ -51,6 +58,12 @@ extension MachineHost {
         cancelMoves()
         cancelConversions()
         cancelTemplateSaves()
+        if quitInProgress {
+            // Let the user's decision finish under the same deadlines. Starting a second
+            // round of suspends could race the first one or override a shutdown request.
+            let stopped = Observations { self.activeMachines.isEmpty }
+            for await done in stopped where done { break }
+        }
         let stops = activeMachines.map { machine in
             Task {
                 // A long copy on another disk mustn't keep this guest from suspending.
