@@ -36,7 +36,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Download DMG from release
+      - name: Download DMG, standalone CLI and checksum from release
         if: ${{ steps.resolve.outputs.skip != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -47,16 +47,24 @@ jobs:
           gh release download "$TAG" \
             --repo "${{ github.repository }}" \
             --pattern "SwiftVM-${VERSION}.dmg" \
+            --pattern "swiftvm-cli-${VERSION}-macos-arm64.tar.gz" \
+            --pattern "swiftvm-cli-${VERSION}-macos-arm64.tar.gz.sha256" \
             --dir artifacts
 
-      - name: Compute SHA256 checksum
+      - name: Compute SHA256 checksums
         if: ${{ steps.resolve.outputs.skip != 'true' }}
         id: sha256
         env:
           VERSION: ${{ steps.resolve.outputs.version }}
+        working-directory: artifacts
+        shell: bash
         run: |
-          SHA=$(sha256sum "artifacts/SwiftVM-${VERSION}.dmg" | awk '{print $1}')
+          CLI="swiftvm-cli-${VERSION}-macos-arm64.tar.gz"
+          sha256sum --check "$CLI.sha256"
+          SHA=$(sha256sum "SwiftVM-${VERSION}.dmg" | awk '{print $1}')
+          CLI_SHA=$(sha256sum "$CLI" | awk '{print $1}')
           echo "dmg=$SHA" >> "$GITHUB_OUTPUT"
+          echo "cli=$CLI_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Update Homebrew tap
         if: ${{ steps.resolve.outputs.skip != 'true' }}
@@ -64,6 +72,7 @@ jobs:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ steps.resolve.outputs.version }}
           SHA256: ${{ steps.sha256.outputs.dmg }}
+          CLI_SHA256: ${{ steps.sha256.outputs.cli }}
         run: |
           if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
             echo "Error: the HOMEBREW_TAP_TOKEN secret is not set"
@@ -87,10 +96,35 @@ jobs:
             end
 
             auto_updates true
+            conflicts_with cask: "swiftvm-cli"
             depends_on arch: :arm64
 
             app "SwiftVM.app"
             binary "#{appdir}/SwiftVM.app/Contents/Helpers/swiftvm"
+          EOF
+          cat > tap/Casks/swiftvm-cli.rb <<EOF
+          cask "swiftvm-cli" do
+            version "${VERSION}"
+            sha256 "${CLI_SHA256}"
+
+            url "https://github.com/swiftvm-app/swiftvm/releases/download/v#{version}/swiftvm-cli-#{version}-macos-arm64.tar.gz"
+            name "SwiftVM CLI"
+            desc "Run virtual machines from the command line"
+            homepage "https://github.com/swiftvm-app/swiftvm"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            conflicts_with cask: "swiftvm"
+            depends_on arch: :arm64
+            depends_on macos: :golden_gate
+
+            binary "SwiftVM Host.app/Contents/MacOS/swiftvm"
+          EOF
+          for cask in tap/Casks/swiftvm.rb tap/Casks/swiftvm-cli.rb; do
+            cat >> "$cask" <<'EOF'
 
             # The virtual machines, in ~/Library/Application Support/SwiftVM, are left alone on purpose.
             zap trash: [
@@ -102,10 +136,11 @@ jobs:
             ]
           end
           EOF
+          done
           cd tap
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add Casks/swiftvm.rb
+          git add Casks/swiftvm.rb Casks/swiftvm-cli.rb
           if git diff --cached --quiet; then
             echo "Tap already at v${VERSION}, nothing to commit"
             exit 0

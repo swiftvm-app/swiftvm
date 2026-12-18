@@ -11,9 +11,25 @@ To run Linux machines on a Linux server or from your own app, use
 
 ## Install
 
-Homebrew puts `swiftvm` on your `PATH`. Otherwise choose **Settings… → Command
-Line → Install Command Line Tool…**, which links `/usr/local/bin/swiftvm`. The
-tool itself is inside the app, at `SwiftVM.app/Contents/Helpers/swiftvm`.
+The app includes `swiftvm` at `SwiftVM.app/Contents/Helpers/swiftvm`. Homebrew
+links it for you. Otherwise choose **Settings… → Command Line → Install Command
+Line Tool…** to link it at `/usr/local/bin/swiftvm`.
+
+Without the app, run `brew install --cask swiftvm-app/tap/swiftvm-cli`. The two
+Homebrew casks conflict because both install `swiftvm`.
+
+Or download `swiftvm-cli-<version>-macos-arm64.tar.gz` and its `.sha256` file
+from the [release](https://github.com/swiftvm-app/swiftvm/releases/latest).
+Put both files where you want to keep **SwiftVM Host.app** and run these
+commands there. Replace `<version>` and use an existing directory on your
+`PATH` in place of `~/.local/bin`.
+
+```bash
+archive="swiftvm-cli-<version>-macos-arm64.tar.gz"
+shasum -a 256 -c "$archive.sha256" &&
+  tar -xzf "$archive" &&
+  ln -s "$PWD/SwiftVM Host.app/Contents/MacOS/swiftvm" "$HOME/.local/bin/swiftvm"
+```
 
 ## Basics
 

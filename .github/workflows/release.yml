@@ -101,6 +101,12 @@ jobs:
           name: dmg
           path: artifacts
 
+      - name: Download standalone CLI and checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: cli
+          path: artifacts
+
       - name: Fetch previous stable appcast
         run: |
           mkdir -p prev
@@ -125,6 +131,7 @@ jobs:
 
       - name: Create GitHub Release
         run: |
+          CLI="artifacts/swiftvm-cli-${VERSION}-macos-arm64.tar.gz"
           NOTES=$(gh api \
             --method POST "/repos/$REPO/releases/generate-notes" \
             -f "tag_name=$TAG" \
@@ -140,6 +147,7 @@ jobs:
               --repo "$REPO" \
               --clobber \
               artifacts/*.dmg \
+              "$CLI" "$CLI.sha256" \
               appcast.xml
           else
             gh release create "$TAG" \
@@ -149,6 +157,7 @@ jobs:
               --notes "$NOTES" \
               --draft="$DRAFT" \
               artifacts/*.dmg \
+              "$CLI" "$CLI.sha256" \
               appcast.xml
           fi
 

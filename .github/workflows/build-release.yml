@@ -118,7 +118,7 @@ jobs:
           PROVISIONING_PROFILE: ${{ secrets.DEVELOPER_ID_PROVISIONING_PROFILE }}
         run: |
           if [[ -z "$PROVISIONING_PROFILE" ]]; then
-            echo "Error: the DEVELOPER_ID_PROVISIONING_PROFILE secret is not set. Without the profile the app can't hand USB devices to guests."
+            echo "Error: set DEVELOPER_ID_PROVISIONING_PROFILE to the Base64 Developer ID profile for SwiftVM Host (com.swiftvm.app.host) with Claim USB Accessory."
             exit 1
           fi
           echo "$PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/SwiftVM.provisionprofile"
@@ -178,9 +178,29 @@ jobs:
           fi
           xcrun stapler staple "$DMG"
 
+      # The DMG submission also gives the signed host inside it a ticket.
+      - name: Staple and package the standalone CLI
+        env:
+          CLI: build/release/swiftvm-cli-${{ inputs.version }}-macos-arm64.tar.gz
+        run: |
+          xcrun stapler staple "build/release/SwiftVM.app/Contents/Helpers/SwiftVM Host.app"
+          scripts/package-cli.sh
+          unpacked=$(mktemp -d)
+          tar -xzf "$CLI" -C "$unpacked"
+          xcrun stapler validate "$unpacked/SwiftVM Host.app"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: dmg
           path: build/release/SwiftVM-${{ inputs.version }}.dmg
+          if-no-files-found: error
+
+      - name: Upload standalone CLI and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli
+          path: |
+            build/release/swiftvm-cli-${{ inputs.version }}-macos-arm64.tar.gz
+            build/release/swiftvm-cli-${{ inputs.version }}-macos-arm64.tar.gz.sha256
           if-no-files-found: error

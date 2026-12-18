@@ -88,6 +88,12 @@ jobs:
           name: dmg
           path: artifacts
 
+      - name: Download standalone CLI and checksum
+        uses: actions/download-artifact@v4
+        with:
+          name: cli
+          path: artifacts
+
       - name: Fetch previous beta appcast
         run: |
           mkdir -p prev
@@ -112,8 +118,9 @@ jobs:
 
       - name: Create per-build prerelease (DMG)
         run: |
+          CLI="artifacts/swiftvm-cli-${VERSION}-macos-arm64.tar.gz"
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$REPO" --clobber artifacts/*.dmg
+            gh release upload "$TAG" --repo "$REPO" --clobber artifacts/*.dmg "$CLI" "$CLI.sha256"
           else
             PREVIOUS_BETA=$(gh release list --repo "$REPO" --limit 100 \
               --json tagName,isPrerelease \
@@ -130,7 +137,7 @@ jobs:
               --title "SwiftVM $VERSION" \
               --prerelease \
               --notes "$NOTES" \
-              artifacts/*.dmg
+              artifacts/*.dmg "$CLI" "$CLI.sha256"
           fi
 
       - name: Publish rolling beta-channel appcast release
