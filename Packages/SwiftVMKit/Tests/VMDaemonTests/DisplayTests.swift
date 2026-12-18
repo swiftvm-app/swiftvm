@@ -52,6 +52,19 @@ import XPC
         #expect(!DisplayListener.accepts(peerUID: { geteuid() ^ 1 }))
     }
 
+    @Test @MainActor func attachRequiresAnOfferedDisplayAndAKnownVersion() throws {
+        let id = UUID()
+        let unavailable = ProtocolHello(programVersion: "test", features: ["subscribe"])
+        #expect(DisplayMessage.attach(machineID: id, hello: unavailable) == nil)
+        let hello = ProtocolHello(programVersion: "test", features: ["display"])
+        #expect(DisplayAttachment.versionProblem(displayMessage(DisplayMessage.attach)) != nil)
+        let message = try #require(DisplayMessage.attach(machineID: id, hello: hello))
+        #expect(DisplayAttachment.versionProblem(message) == nil)
+        let unknown = Int64(hello.protocolVersion + 1)
+        xpc_dictionary_set_int64(message, DisplayMessage.protocolVersion, unknown)
+        #expect(DisplayAttachment.versionProblem(message)?.contains(String(unknown)) == true)
+    }
+
     @Test @MainActor func seamlessKeepsSignedWindowIDsAndGuestGeometry() throws {
         typealias Key = DisplayMessage
         let list = GuestWindowList(width: 1920, height: 1200, windows: [

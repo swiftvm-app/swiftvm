@@ -15,6 +15,11 @@ final class DisplayListener {
     init(service: String, host: MachineHost) {
         listener = xpc_connection_create_mach_service(service, .main, UInt64(XPC_CONNECTION_MACH_SERVICE_LISTENER))
         Self.listen(listener) { peer in
+            // A foreground daemon has no launchd job to register its Mach service.
+            if xpc_get_type(peer) == XPC_TYPE_ERROR {
+                host.displayListener = nil
+                return
+            }
             guard xpc_get_type(peer) == XPC_TYPE_CONNECTION else { return }
             // XPC gets the effective UID from the peer's audit token, independently of its messages.
             guard Self.accepts(peerUID: { xpc_connection_get_euid(peer) }) else {
@@ -26,6 +31,7 @@ final class DisplayListener {
                 attachment.receive(event)
             }
         }
+        host.displayListener = self
     }
 
     private static func listen(_ connection: xpc_connection_t, handle: @escaping @MainActor (xpc_object_t) -> Void) {

@@ -3,6 +3,30 @@ import SwiftVMProtocol
 import Testing
 
 @Suite struct ControlSocketTests {
+    @Test func helloChecksBothVersionAndFeatures() throws {
+        try checkFixture("HelloRequest", ControlRequest.hello(name: "SwiftVM"))
+        var response = ControlResponse(ok: true)
+        response.hello = ProtocolHello(programVersion: "0.1.0", features: ["subscribe", "display", "configure"])
+        try checkFixture("HelloResponse", response)
+        #expect(response.hello?.offers("subscribe") == true)
+        #expect(response.hello?.offers("unknown") == false)
+
+        let newer = #"{"protocolVersion":2,"oldestClientVersion":2,"programVersion":"1.0","features":["subscribe"]}"#
+        let hello = try JSONDecoder().decode(ProtocolHello.self, from: Data(newer.utf8))
+        #expect(!hello.offers("subscribe"))
+    }
+
+    @Test func protocolPageCoversEveryCommand() throws {
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let page = directory.appending(path: "../../../../docs/tech/protocol.md").standardizedFileURL
+        // Other tables reuse names such as attach and resize for display messages.
+        let requests = try String(contentsOf: page, encoding: .utf8).split(separator: "\n")
+            .drop(while: { $0 != "## Requests" }).dropFirst().prefix(while: { !$0.hasPrefix("## ") })
+        for command in ControlRequest.Command.allCases {
+            #expect(requests.contains { $0.hasPrefix("| `\(command.rawValue)` |") }, "Missing protocol entry for \(command.rawValue)")
+        }
+    }
+
     @Test func reportsWhenAppIsNotRunning() {
         let client = ControlClient(socketURL: URL(fileURLWithPath: "/tmp/swiftvm-missing-\(UUID().uuidString).sock"))
         #expect(throws: ControlSocketError.self) { try client.send(ControlRequest(command: .list)) }

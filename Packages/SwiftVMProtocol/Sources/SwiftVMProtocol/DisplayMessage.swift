@@ -1,3 +1,6 @@
+import Foundation
+import XPC
+
 /// One XPC dictionary per message, one connection per primary display. Integers are signed
 /// Int64. Positions are doubles in guest pixels from the top left, before any client scaling.
 public enum DisplayMessage {
@@ -17,6 +20,8 @@ public enum DisplayMessage {
     public static let focusLost = "focusLost"
     public static let resize = "resize"
 
+    /// Integer giving the client's major protocol version on attach.
+    public static let protocolVersion = "protocolVersion"
     /// String containing the machine UUID to attach to.
     public static let machineID = "machineID"
     /// IOSurface XPC object. A surface message declares or replaces a slot before frame-ready.
@@ -105,4 +110,13 @@ public enum DisplayMessage {
     public static let hit = "hit"
     public static let request = "request"
     public static let titleBar = "titleBar"
+
+    public static func attach(machineID: UUID, hello: ProtocolHello) -> xpc_object_t? {
+        guard hello.offers("display") else { return nil }
+        let message = xpc_dictionary_create_empty()
+        xpc_dictionary_set_string(message, what, attach)
+        xpc_dictionary_set_string(message, self.machineID, machineID.uuidString)
+        xpc_dictionary_set_int64(message, protocolVersion, Int64(ProtocolHello.currentVersion))
+        return message
+    }
 }

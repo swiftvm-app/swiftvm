@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "machines": [],
+  "hello": {
+    "protocolVersion": 1,
+    "oldestClientVersion": 1,
+    "programVersion": "0.1.0",
+    "features": ["subscribe", "display", "configure"]
+  }
+}

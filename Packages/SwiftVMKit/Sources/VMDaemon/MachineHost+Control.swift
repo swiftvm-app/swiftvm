@@ -16,6 +16,8 @@ extension MachineHost {
             return .failure(error.localizedDescription)
         }
         switch request.command {
+        case .hello:
+            return hello(request)
         case .list:
             if let identifier = request.machine {
                 guard let machine = findMachine(identifier) else { return notFound(identifier) }

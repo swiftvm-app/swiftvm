@@ -24,4 +24,22 @@ extension MachineHost {
         controlServer?.invalidate()
         controlServer = nil
     }
+
+    func hello(_ request: ControlRequest) -> ControlResponse {
+        guard let version = request.protocolVersion, version > 0,
+              request.name?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
+            return .failure("Hello needs a positive protocol version and a client name.")
+        }
+        // The app and daemon serve the same requests, but only the app can open a window.
+        var features = ControlRequest.Command.allCases.filter {
+            $0 != .hello && ($0 != .open || showMachine != nil)
+        }.map(\.rawValue)
+        if displayListener != nil { features.append("display") }
+        var response = ControlResponse(ok: true)
+        response.hello = ProtocolHello(
+            programVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development",
+            features: features
+        )
+        return response
+    }
 }

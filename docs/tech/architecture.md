@@ -114,6 +114,8 @@ The host listens on `control.sock` in its data folder. Only the current user
 can connect. Each request and reply is one line of JSON. A reply contains
 `ok`, a `machines` array and, on failure, an `error`. Console sessions and
 guest jobs switch to streaming data after the host accepts the request.
+See the [daemon protocol](protocol.md) for version negotiation, all requests
+and replies, state events, and the XPC display channel.
 
 The bundled command-line tool locates its app from its executable path.
 `SWIFTVM_HOME` can select a different data folder, as described in

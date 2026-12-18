@@ -16,6 +16,7 @@ import VZEngine
 public final class MachineHost {
     let libraryOwnership: LibraryOwnership
     @ObservationIgnored var controlServer: ControlServer?
+    @ObservationIgnored weak var displayListener: DisplayListener?
     public let library: VMLibrary
     public let settings: HostSettings
     /// The machines that were saved to make new machines from.

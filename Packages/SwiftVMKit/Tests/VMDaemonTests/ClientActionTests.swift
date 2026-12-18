@@ -70,6 +70,20 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         return try #require(host.library.machine(id: configuration.id))
     }
 
+    @Test func helloReportsTheHostRangeEvenToANewerClient() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(try await !send(.init(command: .hello, name: "SwiftVM")).ok)
+        #expect(try await !send(.hello(name: " ")).ok)
+        var request = ControlRequest.hello(name: "SwiftVM")
+        request.protocolVersion = ProtocolHello.currentVersion + 1
+        let reply = try await send(request)
+        let hello = try #require(reply.hello)
+        #expect(reply.ok && !hello.programVersion.isEmpty)
+        #expect(hello.offers("subscribe") && hello.offers("configure"))
+        #expect(!hello.offers("display"))
+        #expect(try await send(.init(command: .list)).ok)
+    }
+
     @Test func settingsKeepTheSSHIdentityAndApplyOnlyLiveEditsWhileRunning() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try await add(.linux)

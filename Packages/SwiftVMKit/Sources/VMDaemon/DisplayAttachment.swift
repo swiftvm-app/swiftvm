@@ -42,6 +42,7 @@ final class DisplayAttachment {
         let what = string(message, Key.what)
         if what == Key.detach { detach(); return }
         if what == Key.attach {
+            if let reason = Self.versionProblem(message) { detach(reason: reason); return }
             guard machine == nil, !host.isClosingDown, !host.isQuittingUnattended,
                   let id = UUID(uuidString: string(message, Key.machineID)),
                   let machine = host.library.machine(id: id),
@@ -111,6 +112,17 @@ final class DisplayAttachment {
             do { try input(what, message) }
             catch { detach() }
         }
+    }
+
+    static func versionProblem(_ message: xpc_object_t) -> String? {
+        guard let field = xpc_dictionary_get_value(message, Key.protocolVersion), xpc_get_type(field) == XPC_TYPE_INT64 else {
+            return "Display attach requires protocol version \(ProtocolHello.currentVersion) as a signed integer."
+        }
+        let version = xpc_int64_get_value(field)
+        guard version == ProtocolHello.currentVersion else {
+            return "Unsupported display protocol version \(version). This daemon expects version \(ProtocolHello.currentVersion)."
+        }
+        return nil
     }
 
     private func offer(_ surface: IOSurface, scale: Double, damage: CGRect? = nil, alpha: String = "opaque") {

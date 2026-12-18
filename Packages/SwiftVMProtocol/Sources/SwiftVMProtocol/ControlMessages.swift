@@ -3,6 +3,7 @@ import Foundation
 /// A request sent to the running app over its control socket (one JSON document per line).
 public struct ControlRequest: Codable, Sendable, Equatable {
     public enum Command: String, Codable, Sendable, CaseIterable {
+        case hello
         case list
         /// Follow the initial library snapshot with one StateEvent per line.
         case subscribe
@@ -306,6 +307,8 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var creationID: UUID?
     public var decision: QuitDecision?
     public var command: Command
+    /// For hello, the client's protocol version. The client identifies itself in `name`.
+    public var protocolVersion: Int?
     /// Name, SSH alias or UUID of the machine the command applies to.
     public var machine: String?
     public var create: CreateParameters?
@@ -765,6 +768,7 @@ public struct ControlResponse: Codable, Sendable, Equatable {
 
     public var ok: Bool
     public var error: String?
+    public var hello: ProtocolHello?
     /// The machines the command touched, or all of them for `list`.
     public var machines: [MachineSummary]
     /// The machine's snapshots, for the commands that deal with them.

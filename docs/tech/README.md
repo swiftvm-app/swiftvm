@@ -12,6 +12,7 @@ firmware, and snapshots. Guest tools connect directly to the app for power,
 clock synchronization, and automation.
 
 - [Architecture](architecture.md): components, storage, and communication.
+- [Daemon protocol](protocol.md) covers the control socket, state stream, display, and saved files.
 - [Requirements and limitations](constraints.md): supported systems and feature
   restrictions.
 - [Building](building.md): build and run a development copy.
