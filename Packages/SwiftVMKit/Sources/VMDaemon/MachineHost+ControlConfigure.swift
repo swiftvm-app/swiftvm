@@ -72,27 +72,30 @@ extension MachineHost {
 
         // These edits also update host keys, network reservations, the setup disc or a live USB device.
         if let alias = changes.sshAlias?.trimmingCharacters(in: .whitespaces), !alias.isEmpty, alias != edited.ssh.alias {
-            edited.ssh.alias = try setSSHAlias(alias, for: machine)
+            edited.ssh.alias = try checkedAlias(alias, for: machine)
         }
         if let identifier = changes.bridgedInterfaceIdentifier {
-            try setNetwork(of: machine, bridgedTo: identifier.isEmpty ? nil : identifier)
+            try selectNetwork(of: machine, bridgedTo: identifier.isEmpty ? nil : identifier, in: &edited)
         }
-        if let address = changes.macAddress { try setMACAddress(address, for: machine) }
+        if let address = changes.macAddress { try selectMACAddress(address, for: machine, in: &edited) }
+        var automaticDevice: USBDevice?
         if changes.usbDevice != nil || changes.connectsAutomatically != nil {
             guard edited.engine == .virtualization, let device = changes.usbDevice, let enabled = changes.connectsAutomatically else {
                 throw VMError.invalidConfiguration("Choose a USB device and whether it connects automatically.")
             }
             if !enabled, edited.usb.autoConnect.contains(where: { $0.id == device }) {
-                try machine.updateConfiguration { $0.usb.autoConnect.removeAll { $0.id == device } }
+                edited.usb.autoConnect.removeAll { $0.id == device }
             } else {
                 guard let id = UInt64(device), let present = usb.devices.first(where: { $0.id == id }) else {
                     throw VMError.invalidConfiguration("No USB device “\(device)”.")
                 }
-                try usb.setConnectsAutomatically(enabled, present, to: machine)
+                edited.usb.setConnectsAutomatically(enabled, for: present)
+                if enabled { automaticDevice = present }
             }
         }
-        edited.networkInterfaces = machine.configuration.networkInterfaces
-        edited.usb = machine.configuration.usb
-        try machine.updateConfiguration { $0 = edited }
+        let previous = machine.configuration.ssh.alias
+        try saveConfiguration(edited, for: machine)
+        forgetHostKeys(from: previous, to: edited.ssh.alias)
+        if let automaticDevice { usb.attachIfFree(automaticDevice, to: machine) }
     }
 }

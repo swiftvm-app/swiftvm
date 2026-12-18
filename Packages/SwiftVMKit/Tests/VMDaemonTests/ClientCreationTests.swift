@@ -11,7 +11,7 @@ extension ClientActionTests {
         let iso = directory.appending(path: "Linux.iso")
         try Data("disc".utf8).write(to: iso)
         let form = ControlRequest.CreateParameters(
-            distribution: "linux", name: "Linux", diskGigabytes: 8, installerPath: iso.path, compressed: true, start: false
+            distribution: "linux", name: " Linux ", diskGigabytes: 8, installerPath: iso.path, compressed: true, start: false
         )
         let request = ControlRequest(command: .createFromForm, create: form)
         let staging = VMLibrary.stagingDirectory(in: host.library.machinesDirectory)
@@ -26,6 +26,7 @@ extension ClientActionTests {
         let reply = try await send(request)
         let id = try #require(reply.machines.first?.id)
         let vm = try #require(host.library.machine(id: id))
+        #expect(vm.name == "Linux")
         #expect(vm.state == .stopped)
         #expect(vm.configuration.clipboard.isShared)
         #expect(vm.configuration.removableImages.first?.path == iso.path)

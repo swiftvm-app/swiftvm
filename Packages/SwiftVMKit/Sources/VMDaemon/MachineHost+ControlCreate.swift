@@ -25,9 +25,17 @@ extension MachineHost {
     }
 
     func createMachine(_ parameters: ControlRequest.CreateParameters, fromForm: Bool) async -> ControlResponse {
+        var parameters = parameters
         if fromForm {
-            guard let name = parameters.name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            parameters.name = parameters.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            parameters.user = parameters.user?.trimmingCharacters(in: .whitespaces)
+            guard parameters.name?.isEmpty == false else {
                 return .failure("Enter a name for the virtual machine.")
+            }
+            for path in [parameters.installerPath, parameters.restoreImagePath].compactMap({ $0 }) {
+                guard path.hasPrefix("/"), !path.contains("\0") else {
+                    return .failure("Choose an installer by its absolute path.")
+                }
             }
             if let count = parameters.cpuCount, !(1...HostResources.cpuCount).contains(count), parameters.template == nil {
                 return .failure("Choose between 1 and \(HostResources.cpuCount) processors.")

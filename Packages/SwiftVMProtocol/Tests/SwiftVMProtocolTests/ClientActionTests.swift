@@ -33,6 +33,11 @@ import Testing
         let requests: [ControlRequest] = [
             .init(command: .configure, machine: id, changes: edit),
             .init(command: .configure, machine: id, changes: windows),
+            .init(command: .share, machine: id, folders: [.init(path: "/Projects", readOnly: true)]),
+            .init(command: .share, machine: id, isOn: false, itemID: message),
+            .init(command: .unshare, machine: id, itemID: message),
+            .init(command: .eject, machine: id, itemID: message),
+            .init(command: .unforward, machine: id, itemID: message),
             .init(command: .startRecovery, machine: id),
             .init(command: .restartAtWindowSize, machine: id),
             .init(command: .addMachine, location: "/VMs/Work.swiftvm"),

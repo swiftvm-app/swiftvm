@@ -32,19 +32,28 @@ extension MachineHost {
     /// - Returns: The name the machine has now.
     @discardableResult
     public func setSSHAlias(_ text: String, for machine: VirtualMachine) throws -> String {
-        let alias = SSHAlias.slug(from: text)
+        let alias = try checkedAlias(text, for: machine)
         let previous = machine.configuration.ssh.alias
-        guard alias != previous else { return previous }
-        guard !takenAliases(besides: machine).contains(alias) else {
+        try machine.updateConfiguration { $0.ssh.alias = alias }
+        forgetHostKeys(from: previous, to: alias)
+        return alias
+    }
+
+    func checkedAlias(_ text: String, for machine: VirtualMachine) throws -> String {
+        let alias = SSHAlias.slug(from: text)
+        guard alias == machine.configuration.ssh.alias || !takenAliases(besides: machine).contains(alias) else {
             throw VMError.invalidConfiguration("Another virtual machine is reached as “\(alias)” already.")
         }
-        try machine.updateConfiguration { $0.ssh.alias = alias }
+        return alias
+    }
+
+    func forgetHostKeys(from previous: String, to alias: String) {
+        guard previous != alias else { return }
         // A host key is kept under the name. The old name's is of no use any more, and one that an
         // earlier machine left under the new name would turn this machine away.
         for name in [previous, alias] where !name.isEmpty {
             sshWriter.forgetHostKey(for: name)
         }
-        return alias
     }
 
     /// Whether a machine or an in-progress creation already uses `name`. A machine whose disk isn't

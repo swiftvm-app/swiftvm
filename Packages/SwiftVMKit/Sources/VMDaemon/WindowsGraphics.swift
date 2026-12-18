@@ -27,6 +27,14 @@ public final class WindowsGraphics {
         hasRosetta = D3DMetal.isRosettaInstalled()
     }
 
+    /// Checking Rosetta launches a process and waits for it to exit.
+    func refresh() async {
+        let directory = directory
+        (d3dMetal, hasRosetta) = await Task.detached {
+            (D3DMetal.installed(in: directory), D3DMetal.isRosettaInstalled())
+        }.value
+    }
+
     /// What Windows machines go by, as it was when the app last looked.
     public var host: DirectXHost {
         DirectXHost(d3dMetalFramework: d3dMetal, hasRosetta: hasRosetta, prefersDXMT: settings.prefersDXMT)
@@ -49,16 +57,22 @@ public final class WindowsGraphics {
         let directory = directory
         // A copy of some hundred megabytes, possibly off the disk image.
         _ = try await Task.detached { try D3DMetal.install(from: chosen, into: directory) }.value
-        refresh()
+        await refresh()
     }
 
-    public func removeD3DMetal() throws {
-        try D3DMetal.remove(from: directory)
-        refresh()
+    public func removeD3DMetal() async throws {
+        let directory = directory
+        try await Task.detached { try D3DMetal.remove(from: directory) }.value
+        await refresh()
     }
 
     public func installRosetta() async throws {
-        defer { refresh() }
-        try await D3DMetal.installRosetta()
+        do {
+            try await D3DMetal.installRosetta()
+        } catch {
+            await refresh()
+            throw error
+        }
+        await refresh()
     }
 }

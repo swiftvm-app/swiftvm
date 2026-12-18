@@ -118,8 +118,8 @@ extension ControlRequest.CreateParameters {
             throw VMError.invalidConfiguration("A Linux installer sets up its own accounts and software.")
         }
         if let path = installerPath {
-            guard installerURL == nil, path.hasPrefix("/"), !path.contains("\0") else {
-                throw VMError.invalidConfiguration("Choose one Linux installer by its absolute path.")
+            guard distribution == "linux", installerURL == nil else {
+                throw VMError.invalidConfiguration("Choose either a local Linux installer or a catalog download.")
             }
             let url = URL(fileURLWithPath: path)
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {

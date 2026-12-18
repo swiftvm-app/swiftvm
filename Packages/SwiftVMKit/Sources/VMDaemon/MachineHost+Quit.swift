@@ -75,8 +75,15 @@ extension MachineHost {
 
     /// The client confirms cancellation of outstanding work before sending a stop decision.
     /// Leaving the guests running just detaches that client. Neither choice quits the daemon.
-    func applyQuitDecision(_ decision: ControlRequest.QuitDecision) async {
+    func applyQuitDecision(_ decision: ControlRequest.QuitDecision) async throws {
         guard decision != .leaveRunning else { return }
+        // A backend being constructed can't be stopped yet. A machine waiting for its old
+        // backend to release its files can look stopped while it still has a restart pending.
+        if let busy = library.machines.first(where: {
+            $0.isRestartPending || ($0.state.isTransitioning && $0.state != .stopping)
+        }) {
+            throw VMError.invalidConfiguration("“\(busy.name)” is changing state. Try again in a moment.")
+        }
         closeDown()
         defer { cancelUnattendedQuit() }
         while true {
@@ -85,12 +92,16 @@ extension MachineHost {
             }) {
             case .retryWhenIdle:
                 await waitForWorkOnMachineFiles()
+                continue
             case .afterStopping(let task):
                 await task.value
-                return
             case .now, .cancel:
-                return
+                break
             }
+            guard !library.machines.contains(where: { $0.state.isActive || $0.isRestartPending }) else {
+                throw VMError.invalidConfiguration("A virtual machine is still active. Try again in a moment.")
+            }
+            return
         }
     }
 

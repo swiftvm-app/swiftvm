@@ -6,7 +6,40 @@ extension MachineHost {
     /// These requests come from a client following the state stream. In particular, receiving a
     /// request mustn't clear an error that the client hasn't seen yet.
     func clientAction(_ request: ControlRequest) async throws -> ControlResponse? {
+        if let id = request.itemID {
+            let machine = try clientMachine(request)
+            switch request.command {
+            case .share:
+                let readOnly = try request.switchValue()
+                try machine.updateConfiguration {
+                    guard let index = $0.sharedFolders.firstIndex(where: { $0.id == id }) else { return }
+                    $0.sharedFolders[index].readOnly = readOnly
+                }
+            case .unshare:
+                try machine.updateConfiguration { $0.sharedFolders.removeAll { $0.id == id } }
+            case .unforward:
+                try removePortForward(id, from: machine)
+            case .eject:
+                try await machine.ejectImage(id)
+            default:
+                return .failure("This command doesn't take an item ID.")
+            }
+            return ControlResponse(ok: true)
+        }
         switch request.command {
+        case .share where request.folders != nil:
+            let machine = try clientMachine(request)
+            let existing = Set(machine.configuration.sharedFolders.map(\.path))
+            let folders = try await request.newFolders(excluding: existing)
+            guard !isClosingDown, !isQuittingUnattended, library.machine(id: machine.id) === machine else {
+                return .failure("The machine is no longer available for sharing.")
+            }
+            try machine.updateConfiguration { configuration in
+                for folder in folders where !configuration.sharedFolders.contains(where: { $0.path == folder.path }) {
+                    let name = URL(fileURLWithPath: folder.path, isDirectory: true).lastPathComponent
+                    configuration.sharedFolders.append(.init(name: name, path: folder.path, readOnly: folder.readOnly))
+                }
+            }
         case .distributions, .scriptCatalog, .readSetupScript, .saveSetupScript, .makeScriptsDirectory, .validateSetup,
              .restoreImage, .detectWindowsISO, .inspectWindowsISO, .nameAvailable, .validateAccount:
             return try await creationChoice(request)
@@ -68,7 +101,7 @@ extension MachineHost {
             installGuestToolsReportingResult(on: machine)
         case .quitDecision:
             guard let decision = request.decision else { return .failure("Missing quit decision.") }
-            await applyQuitDecision(decision)
+            try await applyQuitDecision(decision)
         case .setMachinesDirectory:
             try setMachinesDirectory(request.folder())
         case .setTemplatesDirectory:
@@ -84,11 +117,11 @@ extension MachineHost {
             try setSSHIncludeInstalled(request.switchValue())
             if let error = generalError, error.id != previous { return .failure(error.message) }
         case .refreshGraphics:
-            windowsGraphics.refresh()
+            await windowsGraphics.refresh()
         case .installD3DMetal:
             try await windowsGraphics.installD3DMetal(from: request.localURL())
         case .removeD3DMetal:
-            try windowsGraphics.removeD3DMetal()
+            try await windowsGraphics.removeD3DMetal()
         case .installRosetta:
             guard request.isOn == true else { return .failure("Confirm Apple's Rosetta license before installing.") }
             try await windowsGraphics.installRosetta()
@@ -108,6 +141,19 @@ extension MachineHost {
 }
 
 extension ControlRequest {
+    /// An existing share may be on a disconnected drive. Only check the folders being added.
+    @concurrent fileprivate func newFolders(excluding existing: Set<String>) async throws -> [ShareParameters] {
+        let additions = (folders ?? []).filter { !existing.contains($0.path) }
+        for folder in additions {
+            var directory: ObjCBool = false
+            guard folder.path.hasPrefix("/"), !folder.path.contains("\0"),
+                  FileManager.default.fileExists(atPath: folder.path, isDirectory: &directory), directory.boolValue else {
+                throw VMError.invalidConfiguration("“\(folder.path)” isn't a folder.")
+            }
+        }
+        return additions
+    }
+
     func localURL() throws -> URL {
         guard let location, location.hasPrefix("/"), !location.contains("\0") else {
             throw VMError.invalidConfiguration("Choose a file or folder by its absolute path.")

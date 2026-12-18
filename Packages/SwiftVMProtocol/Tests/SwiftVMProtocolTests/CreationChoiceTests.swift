@@ -72,9 +72,14 @@ import Testing
         inspected.windowsLanguage = "en-US"
         var name = ControlResponse(ok: true)
         name.nameAvailable = false
+        let machine = MachineSummary(
+            id: UUID(uuidString: "7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11")!, name: "Linux", state: "stopped",
+            system: "Linux", family: "linux", address: nil, sshAlias: "linux", cpuCount: 2, memorySize: 2 << 30,
+            diskAllocated: 4096, diskCapacity: 8 << 30
+        )
         try checkFixture("CreationReplies", [
             distributions, catalog, read, saved, directory, setup, image, detected, inspected, name,
-            ControlResponse(ok: true), .failure("Enter a password."),
+            ControlResponse(ok: true, machines: [machine]), ControlResponse(ok: true), .failure("Enter a password."),
         ])
     }
 }

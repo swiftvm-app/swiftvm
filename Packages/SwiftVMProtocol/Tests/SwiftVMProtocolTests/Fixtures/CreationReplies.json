@@ -10,6 +10,7 @@
   {"ok":true,"machines":[],"looksLikeWindows":true},
   {"ok":true,"machines":[],"windowsLanguage":"en-US"},
   {"ok":true,"machines":[],"nameAvailable":false},
+  {"ok":true,"machines":[{"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"Linux","state":"stopped","system":"Linux","family":"linux","sshAlias":"linux","cpuCount":2,"memorySize":2147483648,"diskAllocated":4096,"diskCapacity":8589934592}]},
   {"ok":true,"machines":[]},
   {"ok":false,"machines":[],"error":"Enter a password."}
 ]

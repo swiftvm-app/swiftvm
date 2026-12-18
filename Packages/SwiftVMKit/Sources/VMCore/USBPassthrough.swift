@@ -139,7 +139,11 @@ public final class USBPassthrough {
     /// for a device that is free while the machine runs, it takes that device now.
     public func setConnectsAutomatically(_ isOn: Bool, _ device: USBDevice, to machine: VirtualMachine) throws {
         try machine.updateConfiguration { $0.usb.setConnectsAutomatically(isOn, for: device) }
-        if isOn, machine.state == .running, devices.contains(where: { $0.id == device.id }), isFree(device) {
+        if isOn { attachIfFree(device, to: machine) }
+    }
+
+    package func attachIfFree(_ device: USBDevice, to machine: VirtualMachine) {
+        if machine.state == .running, devices.contains(where: { $0.id == device.id }), isFree(device) {
             attachByItself(device, to: machine)
         }
     }

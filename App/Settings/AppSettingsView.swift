@@ -177,7 +177,7 @@ struct AppSettingsView: View {
                     } else {
                         Menu("Change") {
                             Button("Choose D3DMetal…", action: chooseD3DMetal)
-                            Button("Remove") { changeGraphics { try graphics.removeD3DMetal() } }
+                            Button("Remove") { changeGraphics { try await graphics.removeD3DMetal() } }
                         }
                         .fixedSize()
                         .accessibilityLabel("Change D3DMetal")

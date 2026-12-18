@@ -8,6 +8,11 @@
     "usbDevice":"0781:5581","connectsAutomatically":false
   }},
   {"command":"configure","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","changes":{"tpm":true}},
+  {"command":"share","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","folders":[{"path":"/Projects","readOnly":true}]},
+  {"command":"share","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","isOn":false,"itemID":"0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC"},
+  {"command":"unshare","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","itemID":"0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC"},
+  {"command":"eject","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","itemID":"0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC"},
+  {"command":"unforward","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","itemID":"0D501723-ECC6-4BC6-B65F-0D9A49C3F7BC"},
   {"command":"start-recovery","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11"},
   {"command":"restart-at-window-size","machine":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11"},
   {"command":"add-machine","location":"/VMs/Work.swiftvm"},

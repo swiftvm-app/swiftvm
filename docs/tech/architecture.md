@@ -110,16 +110,57 @@ The lock lasts through shutdown. The server and any requests still in progress
 also hold it. Exiting releases the lock even after a crash. The next copy
 reuses the file and removes `control.sock` only if it is no longer in use.
 
-The app listens on `control.sock` in its data folder. Only the current user
-can connect. `swiftvm` sends JSON requests and waits for their results.
-Console sessions and guest jobs switch to streaming data after the app
-accepts the request.
+The host listens on `control.sock` in its data folder. Only the current user
+can connect. Each request and reply is one line of JSON. A reply contains
+`ok`, a `machines` array and, on failure, an `error`. Console sessions and
+guest jobs switch to streaming data after the host accepts the request.
 
 The bundled command-line tool locates its app from its executable path.
-`SWIFTVM_HOME` can select a different data folder; see
+`SWIFTVM_HOME` can select a different data folder, as described in
 [Building](building.md#the-development-copy). `library.lock` protects the data
 folder and `package.lock` protects each machine. An older copy that doesn't
 check these locks can still take over if started second.
+
+### Client requests
+
+Send `subscribe` on a separate connection for the initial snapshot and
+changes to machines, creations and the host. A client sends actions on
+another connection and uses the UUIDs in the snapshot. The JSON fixtures
+in `Packages/SwiftVMProtocol/Tests/SwiftVMProtocolTests/Fixtures` show the
+request and reply fields. The following names are socket operations.
+
+| Request | What the client sends and receives |
+| --- | --- |
+| `configure` | Send a machine UUID and only the edited fields in `changes`. Shut down before editing CPU, memory, display, boot or network settings. Keyboard capture applies live. Sound settings can be saved during a run and take effect at the next boot. Linux on Apple virtualization must shut down to change clipboard sharing. An empty bridge identifier selects shared networking. |
+| `start-recovery`, `restart-at-window-size` | Start a stopped macOS machine in Recovery or save the size requested by the window and ask Windows to restart. To return to a snapshot while active, send `revert` and then `start` once it succeeds. |
+| `add-machine`, `forget-machine` | `location` is the absolute bundle path. Forgetting an unavailable machine removes only the library entry. |
+| `dismiss-message`, `dismiss-creation` | Send `messageID` with the machine UUID, or omit the machine for host and template errors. Send `creationID` to cancel a creation or clear its failure. |
+| `cancel-move`, `cancel-conversion`, `cancel-template-save` | Send the source machine UUID. The state stream reports when the operation finishes unwinding. |
+| `share`, `unshare`, `eject`, `unforward` | Use `itemID` for the folder, drive or forward. For `share`, `isOn` sets read-only access. To add folders, send `folders` with paths and read-only flags. Existing shares keep their permissions. |
+| `install-tools-automatically` | Start the menu's installation procedure. Follow progress, errors and instructions for installing from the disc in the machine's state. |
+| `quit-decision` | Send `decision` after confirmation. `suspend` and `shutDown` cancel pending work and stop all guests using the app's quit policy. `leaveRunning` leaves guests and ongoing work alone. If a machine is starting or has a pending restart, wait for the state change and retry the stop decision. The daemon remains available. |
+| `set-machines-directory`, `set-templates-directory`, `set-downloads-directory` | Send an absolute `location` or omit it to restore the default. |
+| `set-deletes-machines-permanently`, `set-prefers-dxmt`, `set-ssh-include` | Send `isOn`. The host snapshot carries the saved settings. |
+| `refresh-graphics`, `install-d3dmetal`, `remove-d3dmetal`, `install-rosetta` | Send the chosen D3DMetal source in `location`. For Rosetta the client asks for license consent first and sends `isOn` set to true only after acceptance. |
+
+### Creation forms
+
+`create-from-form` takes `create` parameters and returns the resulting
+machine after creation and the requested start. Progress appears on the
+subscription while the request runs. A failed creation keeps its row until
+dismissed. The machine keeps its initial clipboard policy. Command-line
+creation still turns sharing off before starting and reports failures to
+the caller.
+
+| Request | Use in a form |
+| --- | --- |
+| `distributions` | List Linux images and installers. For a local Linux ISO use distribution `linux` and `installerPath`. For a download send the distribution ID and its exact `installerURL`. The host looks up the checksum. |
+| `script-catalog` | Read setup requirements, the scripts folder, a new script template and the reasons files were skipped. |
+| `read-setup-script`, `save-setup-script`, `make-scripts-directory` | Read a selected file by `location`, save a new file by `name` and `scriptSource`, or prepare the folder for Finder. |
+| `validate-setup` | Send the distribution, sizes and ordered `scripts` in `create` to check constraints and find out whether there is a prepared image. For picked files include `scriptSources` keyed by path both here and at creation. Catalog entries are resolved by ID each time. |
+| `restore-image` | Omit `location` for the latest supported macOS image or give a local IPSW path. The reply includes hardware requirements, provisioning support, cache state and the download size when known. |
+| `detect-windows-iso`, `inspect-windows-iso` | Check the volume label of a dropped file or inspect the installer at `location` for Arm support and language. |
+| `name-available`, `validate-account` | Check a candidate `name` or the account in `create`. Windows and macOS accept `fullName`. macOS also accepts `logsInAutomatically`. |
 
 ## The guest channel
 

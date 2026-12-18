@@ -297,6 +297,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     }
 
     public var scriptSource: String?
+    /// The folder, drive or port forward in a machine snapshot. A path or port can have a new owner.
+    public var itemID: UUID?
+    /// For share: add only folders that aren't already shared, keeping existing permissions.
+    public var folders: [ShareParameters]?
     public var changes: ConfigurationChanges?
     public var messageID: UUID?
     public var creationID: UUID?
@@ -358,8 +362,11 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         control: ControlCall? = nil, timeout: Double? = nil, location: String? = nil, template: String? = nil,
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
         shutdownMechanism: String? = nil, changes: ConfigurationChanges? = nil, messageID: UUID? = nil,
-        creationID: UUID? = nil, decision: QuitDecision? = nil, scriptSource: String? = nil
+        creationID: UUID? = nil, decision: QuitDecision? = nil, scriptSource: String? = nil,
+        itemID: UUID? = nil, folders: [ShareParameters]? = nil
     ) {
+        self.itemID = itemID
+        self.folders = folders
         self.scriptSource = scriptSource
         self.changes = changes
         self.messageID = messageID

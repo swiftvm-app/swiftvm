@@ -11,6 +11,12 @@ extension MachineHost {
     }
 
     public func setNetwork(of machine: VirtualMachine, bridgedTo identifier: String?) throws {
+        var edited = machine.configuration
+        try selectNetwork(of: machine, bridgedTo: identifier, in: &edited)
+        try saveConfiguration(edited, for: machine)
+    }
+
+    func selectNetwork(of machine: VirtualMachine, bridgedTo identifier: String?, in edited: inout VMConfiguration) throws {
         guard machine.state == .stopped, machine.activity == nil else {
             throw VMError.invalidConfiguration("Shut down the virtual machine before changing its network.")
         }
@@ -19,19 +25,18 @@ extension MachineHost {
         }
         if let identifier { _ = try BridgedNetworking.interface(named: identifier) }
         guard interface.bridgedInterfaceIdentifier != identifier else { return }
-        let address = identifier == nil ? allocateAddress()?.description : nil
-        try machine.updateConfiguration {
-            $0.networkInterfaces[0].bridgedInterfaceIdentifier = identifier
-            $0.networkInterfaces[0].ipv4Address = address
-        }
-        observedAddresses[machine.id] = nil
-        lastSeenAddresses[machine.id] = nil
-        syncSSHConfiguration()
-        syncPortForwards()
+        edited.networkInterfaces[0].bridgedInterfaceIdentifier = identifier
+        edited.networkInterfaces[0].ipv4Address = identifier == nil ? allocateAddress()?.description : nil
     }
 
     /// Changes the network card's address for the next boot, keeping a cloud image's setup disc in step.
     public func setMACAddress(_ value: String, for machine: VirtualMachine) throws {
+        var edited = machine.configuration
+        try selectMACAddress(value, for: machine, in: &edited)
+        try saveConfiguration(edited, for: machine)
+    }
+
+    func selectMACAddress(_ value: String, for machine: VirtualMachine, in edited: inout VMConfiguration) throws {
         guard machine.state == .stopped, machine.activity == nil else {
             throw VMError.invalidConfiguration("Shut down the virtual machine and wait for its current work to finish before changing its MAC address.")
         }
@@ -54,21 +59,33 @@ extension MachineHost {
                 throw VMError.invalidConfiguration("That MAC address is already used by “\(other.name)”.")
             }
         }
-        try machine.withPackageOwnership {
-            let seedURL = machine.bundle.seedImageURL
-            let seed = machine.configuration.os.family == .linux && machine.configuration.installation.attachesSeedImage
-                && FileManager.default.fileExists(atPath: seedURL.path) ? try Data(contentsOf: seedURL) : nil
-            do {
-                if seed != nil {
-                    try CloudInitSeed.updateNetwork(at: seedURL, macAddress: address.description)
+        edited.networkInterfaces[0].macAddress = address.description
+    }
+
+    /// Validate every field before changing either the configuration or its setup disc. One edit
+    /// can change the card, its attachment and other settings together.
+    func saveConfiguration(_ edited: VMConfiguration, for machine: VirtualMachine) throws {
+        let previous = machine.configuration
+        if let address = edited.networkInterfaces.first?.macAddress, address != previous.networkInterfaces.first?.macAddress {
+            try machine.withPackageOwnership {
+                let seedURL = machine.bundle.seedImageURL
+                let seed = previous.os.family == .linux && previous.installation.attachesSeedImage
+                    && FileManager.default.fileExists(atPath: seedURL.path) ? try Data(contentsOf: seedURL) : nil
+                do {
+                    if seed != nil {
+                        try CloudInitSeed.updateNetwork(at: seedURL, macAddress: address)
+                    }
+                    try machine.updateConfiguration { $0 = edited }
+                } catch {
+                    // A failed settings write must not leave the setup disc looking for another network card.
+                    if let seed { try seed.write(to: seedURL, options: .atomic) }
+                    throw error
                 }
-                try machine.updateConfiguration { $0.networkInterfaces[0].macAddress = address.description }
-            } catch {
-                // A failed settings write must not leave the setup disc looking for another network card.
-                if let seed { try seed.write(to: seedURL, options: .atomic) }
-                throw error
             }
+        } else {
+            try machine.updateConfiguration { $0 = edited }
         }
+        guard previous.networkInterfaces != edited.networkInterfaces else { return }
         observedAddresses[machine.id] = nil
         lastSeenAddresses[machine.id] = nil
         syncSSHConfiguration()

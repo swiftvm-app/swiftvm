@@ -11,10 +11,14 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
     let displayView = NSView()
     let canRequestStop = true
+    var duringStart: (() async -> Void)?
     var startedInRecovery = false
     var capturesSystemKeys: Bool?
 
-    func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend { self }
+    func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend {
+        await duringStart?()
+        return self
+    }
     func backendDidStop(for machine: VirtualMachine) {}
     func start(options: VMStartOptions) async throws { startedInRecovery = options.startsInRecovery }
     func requestStop() throws {}
@@ -103,6 +107,51 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         await machine.forceStop()
     }
 
+    @Test func rejectedNetworkEditLeavesAliasesAndHostKeysAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        try machine.updateConfiguration { $0.ssh.alias = "before" }
+        let keys = Data("before key1\nafter key2\n".utf8)
+        try keys.write(to: host.sshWriter.knownHostsURL)
+        var edit = ControlRequest.ConfigurationChanges()
+        edit.sshAlias = "after"
+        edit.macAddress = "01:11:22:33:44:55"
+        #expect(try await !send(.init(command: .configure, machine: machine.id.uuidString, changes: edit)).ok)
+        #expect(try machine.bundle.loadConfiguration().ssh.alias == "before")
+        #expect(try Data(contentsOf: host.sshWriter.knownHostsURL) == keys)
+    }
+
+    @Test func quitCannotPromiseToStopAGuestWhileItsBackendIsBeingMade() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.macOS)
+        backend.duringStart = { [host] in
+            let reply = await host.handle(.init(command: .quitDecision, decision: .shutDown))
+            #expect(!reply.ok)
+        }
+        await machine.start()
+        #expect(machine.state == .running)
+        await machine.forceStop()
+    }
+
+    @Test func sharingKeepsExistingPermissionsAndEditsOnlyTheSelectedFolder() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        let id = machine.id.uuidString
+        let folder = directory.appending(path: "Projects", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let share = ControlRequest(command: .share, machine: id, folders: [.init(path: folder.path, readOnly: true)])
+        #expect(try await send(share).ok)
+        let original = try #require(machine.configuration.sharedFolders.first)
+        #expect(try await send(.init(command: .share, machine: id, folders: [.init(path: folder.path)])).ok)
+        #expect(machine.configuration.sharedFolders == [original])
+        try FileManager.default.removeItem(at: folder)
+        #expect(try await send(share).ok)
+        #expect(try await send(.init(command: .share, machine: id, isOn: false, itemID: original.id)).ok)
+        #expect(machine.configuration.sharedFolders.first?.readOnly == false)
+        #expect(try await send(.init(command: .unshare, machine: id, itemID: UUID())).ok)
+        #expect(machine.configuration.sharedFolders.first?.id == original.id)
+    }
+
     @Test func onlyTheMessageAndCreationSeenByTheClientAreDismissed() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try await add(.linux)
@@ -134,6 +183,20 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         #expect(try await send(.init(command: .quitDecision, decision: .shutDown)).ok)
         #expect(machine.state == .stopped)
         #expect(try await send(.init(command: .list)).ok)
+    }
+
+    @Test func restartSavesTheDisplaySizeRequestedByTheWindow() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.windows)
+        try machine.updateConfiguration { $0.display.adapter = .virtioGPU3D }
+        await machine.start()
+        backend.eventHandler?(.displaySizeWanted(.init(width: 2560, height: 1600, scale: 2)))
+        try #require(try await send(.init(command: .restartAtWindowSize, machine: machine.id.uuidString)).ok)
+        let saved = try machine.bundle.loadConfiguration().display
+        #expect(saved.widthInPixels == 2560)
+        #expect(saved.heightInPixels == 1600)
+        #expect(machine.isRestartPending)
+        await machine.forceStop()
     }
 
     @Test func cancelTargetsOnlyTheRequestedWork() async throws {
