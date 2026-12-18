@@ -63,7 +63,6 @@
 .docs-nav a {
     display: block;
     padding: 6px 10px;
-    border-radius: 7px;
     color: var(--text-secondary);
     font-size: 14px;
     line-height: 1.38;
@@ -79,7 +78,6 @@
     background: var(--fill);
     color: var(--text);
     font-weight: 580;
-    border-radius: 0;
     box-shadow: inset 2px 0 #ff7b32;
 }
 
