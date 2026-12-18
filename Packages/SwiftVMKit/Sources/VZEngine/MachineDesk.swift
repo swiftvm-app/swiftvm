@@ -15,9 +15,10 @@ import Virtualization
 /// at a login screen, and while the guest's screen is locked.
 @MainActor
 final class MachineDesk {
-    private let virtualMachine: VZVirtualMachine
-    private let view: VZVirtualMachineView
-    private let window: NSWindow
+    let virtualMachine: VZVirtualMachine
+    let view: VZVirtualMachineView
+    let window: DeskWindow
+    var display: DeskDisplay?
     /// What was asked of the mouse and the keyboard last. The next thing waits for it: two that went
     /// on at once would press each other's keys.
     private var turn = Task<Void, Never> {}
@@ -29,7 +30,7 @@ final class MachineDesk {
     /// The same between what a mouse does, which a guest reads more into: a click is two of them.
     private static let mousePause: Duration = .milliseconds(25)
     /// How far one notch of the wheel scrolls, in the guest's points.
-    private static let pointsPerNotch = 40
+    static let pointsPerNotch = 40
 
     init(virtualMachine: VZVirtualMachine) {
         self.virtualMachine = virtualMachine
@@ -39,13 +40,14 @@ final class MachineDesk {
         view.automaticallyReconfiguresDisplay = false
         view.autoresizingMask = [.width, .height]
         view.virtualMachine = virtualMachine
-        window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window = DeskWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.isExcludedFromWindowsMenu = true
         window.contentView?.addSubview(view)
     }
 
     func invalidate() {
+        display?.stop()
         view.virtualMachine = nil
         view.removeFromSuperview()
     }
@@ -83,7 +85,7 @@ final class MachineDesk {
 
     /// The view is the framework's own, and how it shows a display is its business. It does so by
     /// giving one of its layers a surface for its contents, so that is what is looked for.
-    private static func surface(in layer: CALayer) -> IOSurface? {
+    static func surface(in layer: CALayer) -> IOSurface? {
         if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() {
             return unsafeDowncast(contents as AnyObject, to: IOSurface.self)
         }
@@ -94,7 +96,7 @@ final class MachineDesk {
     }
 
     /// `BGRA`, the one way the framework lays a display's pixels out.
-    private static let pixelFormat: OSType = 0x4247_5241
+    static let pixelFormat: OSType = 0x4247_5241
 
     private static func copy(_ surface: IOSurface) throws -> ScreenFrame {
         guard surface.pixelFormat == pixelFormat, surface.width > 0, surface.height > 0 else { throw MachineDeskError.nothingShown }
@@ -175,10 +177,14 @@ final class MachineDesk {
         guard (0..<size.width).contains(x), (0..<size.height).contains(y) else {
             throw MachineDeskError.invalid("(\(x), \(y)) isn't on the screen, which is \(size.width) by \(size.height).")
         }
+        return place(CGPoint(x: x, y: y), in: CGSize(width: size.width, height: size.height))
+    }
+
+    func place(_ pixel: CGPoint, in size: CGSize) -> NSPoint {
         // The middle of the pixel, in the view's own points, which count upwards.
         let bounds = view.bounds
         let inView = NSPoint(
-            x: (Double(x) + 0.5) / Double(size.width) * bounds.width, y: (1 - (Double(y) + 0.5) / Double(size.height)) * bounds.height
+            x: (pixel.x + 0.5) / size.width * bounds.width, y: (1 - (pixel.y + 0.5) / size.height) * bounds.height
         )
         return view.convert(inView, to: nil)
     }
@@ -193,12 +199,17 @@ final class MachineDesk {
         try await mouse(.moved, .left, at: place)
     }
 
-    private enum MouseEvent {
+    enum MouseEvent {
         case moved, down, up, dragged
     }
 
     /// Hands the view what a mouse did at `place`, which is in its window.
     private func mouse(_ kind: MouseEvent, _ button: GuestPointer.Button, at place: NSPoint) async throws {
+        try postMouse(kind, button, at: place, flags: [], count: kind == .moved ? 0 : 1)
+        try await Task.sleep(for: Self.mousePause)
+    }
+
+    func postMouse(_ kind: MouseEvent, _ button: GuestPointer.Button, at place: NSPoint, flags: NSEvent.ModifierFlags, count: Int) throws {
         let event: NSEvent?
         switch (kind, button) {
         case (.moved, _), (_, .left):
@@ -209,8 +220,8 @@ final class MachineDesk {
             case .dragged: .leftMouseDragged
             }
             event = NSEvent.mouseEvent(
-                with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: kind == .moved ? 0 : 1,
+                with: type, location: place, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count,
                 pressure: kind == .down || kind == .dragged ? 1 : 0
             )
         case (_, .right), (_, .middle):
@@ -221,7 +232,12 @@ final class MachineDesk {
             case .up: isRight ? .rightMouseUp : .otherMouseUp
             case .moved, .dragged: isRight ? .rightMouseDragged : .otherMouseDragged
             }
-            event = Self.event(at: place) { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: $0, mouseButton: isRight ? .right : .center) }
+            event = Self.event(at: place) { point in
+                let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: isRight ? .right : .center)
+                event?.flags = CGEventFlags(rawValue: UInt64(flags.rawValue))
+                event?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+                return event
+            }
         }
         guard let event else { throw MachineDeskError.unavailable }
         switch event.type {
@@ -237,7 +253,6 @@ final class MachineDesk {
         case .otherMouseDragged: view.otherMouseDragged(with: event)
         default: throw MachineDeskError.unavailable
         }
-        try await Task.sleep(for: Self.mousePause)
     }
 
     /// Turns the wheel by so many of the guest's points. Only a wheel that counts in points is passed
@@ -255,7 +270,7 @@ final class MachineDesk {
     ///
     /// Such an event belongs to no window, so AppKit says where on the screen it happened, and the view
     /// takes that for a place in its window. It is made where the two are the same number.
-    private static func event(at place: NSPoint, _ make: (CGPoint) -> CGEvent?) -> NSEvent? {
+    static func event(at place: NSPoint, _ make: (CGPoint) -> CGEvent?) -> NSEvent? {
         // Core Graphics counts down from the top of the first display, AppKit up from its bottom.
         let onScreen = CGPoint(x: place.x, y: CGDisplayBounds(CGMainDisplayID()).height - place.y)
         guard let made = make(onScreen) else { return nil }
@@ -323,10 +338,19 @@ final class MachineDesk {
     }
 
     private func key(_ type: NSEvent.EventType, _ code: UInt16, _ held: NSEvent.ModifierFlags) async throws {
+        try postKey(type, code, held, characters: "", ignoringModifiers: "", repeating: false)
+        try await Task.sleep(for: Self.pause)
+    }
+
+    func postKey(
+        _ type: NSEvent.EventType, _ code: UInt16, _ held: NSEvent.ModifierFlags,
+        characters: String, ignoringModifiers: String, repeating: Bool
+    ) throws {
         // The view goes by the key's number. Which character that makes is the guest's business.
         let event = NSEvent.keyEvent(
             with: type, location: .zero, modifierFlags: held, timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
+            windowNumber: window.windowNumber, context: nil, characters: characters,
+            charactersIgnoringModifiers: ignoringModifiers, isARepeat: repeating, keyCode: code
         )
         guard let event else { throw MachineDeskError.unavailable }
         switch type {
@@ -334,7 +358,6 @@ final class MachineDesk {
         case .keyUp: view.keyUp(with: event)
         default: view.flagsChanged(with: event)
         }
-        try await Task.sleep(for: Self.pause)
     }
 
     // MARK: One thing after the other

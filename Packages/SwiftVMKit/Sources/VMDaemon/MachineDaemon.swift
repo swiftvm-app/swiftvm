@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import VMControl
 import VMCore
 
 @MainActor
@@ -20,8 +21,9 @@ public enum MachineDaemon {
             return source
         }
         try host.startControlServer(connectionChanged: idle.connectionChanged)
+        let displays = try DisplayListener(service: DaemonAgent.current.displayService, host: host)
         idle.observeHost()
-        withExtendedLifetime(signals) { application.run() }
+        withExtendedLifetime((signals, displays)) { application.run() }
     }
 }
 

@@ -43,9 +43,12 @@ public struct DaemonAgent {
 
     private var log: URL { directory.appending(path: "logs/daemon.log") }
 
+    package var displayService: String { "\(label).display" }
+
     var propertyList: [String: Any] {
         var properties: [String: Any] = [
             "Label": label,
+            "MachServices": [displayService: true],
             "ProgramArguments": [program, "daemon"],
             "LimitLoadToSessionType": "Aqua",
             "ProcessType": "Interactive",
@@ -60,7 +63,7 @@ public struct DaemonAgent {
         return properties
     }
 
-    static var current: Self {
+    package static var current: Self {
         get throws {
             guard let executable = Bundle.main.executablePath, let path = realpath(executable, nil) else {
                 throw Problem("Couldn't find this tool's own path.")
@@ -113,7 +116,7 @@ public struct DaemonAgent {
     private var domain: String { "gui/\(getuid())" }
     private var service: String { "\(domain)/\(label)" }
 
-    func loadedJob() throws -> (program: String, pid: pid_t?)? {
+    func loadedJob() throws -> (program: String, pid: pid_t?, hasDisplay: Bool)? {
         let job = try launchctl("print", service)
         guard job.ok else { return nil }
         let fields = job.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -122,9 +125,10 @@ public struct DaemonAgent {
             return fields.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
         }
         guard let program = value("program") else { throw Problem("Couldn't find the program for \(label).") }
-        guard let rawPID = value("pid") else { return (program, nil) }
+        let hasDisplay = fields.contains { $0.hasPrefix("\"\(displayService)\" =") }
+        guard let rawPID = value("pid") else { return (program, nil, hasDisplay) }
         guard let pid = pid_t(rawPID), pid > 0 else { throw Problem("Couldn't identify the process for \(label).") }
-        return (program, pid)
+        return (program, pid, hasDisplay)
     }
 
     private func start() throws {
@@ -133,17 +137,19 @@ public struct DaemonAgent {
         let plist = agents.appending(path: "\(label).plist")
         try files.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try files.createDirectory(at: agents, withIntermediateDirectories: true)
-        let arguments = NSDictionary(contentsOf: plist)?["ProgramArguments"] as? [String]
-        if arguments?.first != program {
+        let installed = NSDictionary(contentsOf: plist)
+        let arguments = installed?["ProgramArguments"] as? [String]
+        let services = installed?["MachServices"] as? [String: Bool]
+        if arguments?.first != program || services?[displayService] != true {
             try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0).write(to: plist, options: .atomic)
         }
 
         let bootstrap = try launchctl("bootstrap", domain, plist.path)
         if !bootstrap.ok {
             guard let loaded = try loadedJob() else { throw Problem(bootstrap.output) }
-            // launchd keeps the old path after an app moves. Only unload an idle job, never a
-            // daemon that could still be saving machines with its socket already closed.
-            if loaded.program != program {
+            // launchd keeps the old path and service list even after the plist is replaced.
+            // Never unload a daemon that could still be saving machines with its socket closed.
+            if loaded.program != program || (!loaded.hasDisplay && loaded.pid == nil) {
                 guard loaded.pid == nil else {
                     throw Problem("The daemon at the previous location is still running. Try again when it has stopped.")
                 }

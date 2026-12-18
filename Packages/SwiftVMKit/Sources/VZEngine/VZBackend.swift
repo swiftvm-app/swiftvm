@@ -2,6 +2,7 @@ import AccessoryAccess
 import AppKit
 import DiskTools
 import GuestChannel
+import IOSurface
 import SwiftVMProtocol
 import VMCore
 import Virtualization
@@ -20,6 +21,7 @@ public final class VZBackend: NSObject, VMBackend {
     private var view: VZVirtualMachineView?
     /// The display, the mouse and the keyboard for the app's own use, from when it first asks for them.
     private var desk: MachineDesk?
+    private var automationUsers = 0
     private var capturesSystemKeys: Bool
     /// The interfaces whose cable is out because the user pulled it.
     private var unpluggedInterfaces: Set<UUID>
@@ -82,15 +84,33 @@ public final class VZBackend: NSObject, VMBackend {
         return desk
     }
 
+    package func attachDisplay(onFrame: @escaping (IOSurface, Double) -> Void) -> VZDisplay {
+        VZDisplay(desk: ownDesk, onFrame: onFrame, onDetach: { [weak self] in self?.releaseDeskIfIdle() })
+    }
+
+    /// Keep the automation cache until a viewer detaches. A screenshot or a key sequence
+    /// already using that same view must finish before we can take it away.
+    private func releaseDeskIfIdle() {
+        guard automationUsers == 0, desk?.display?.isEmpty == true else { return }
+        desk?.invalidate()
+        desk = nil
+    }
+
     public func frame() async throws -> ScreenFrame {
-        try await ownDesk.frame()
+        automationUsers += 1
+        defer { automationUsers -= 1; releaseDeskIfIdle() }
+        return try await ownDesk.frame()
     }
 
     public func pointer(_ request: GuestPointer, guestTurnsWheel: Bool) async throws {
+        automationUsers += 1
+        defer { automationUsers -= 1; releaseDeskIfIdle() }
         try await ownDesk.pointer(request, guestTurnsWheel: guestTurnsWheel)
     }
 
     public func keys(_ request: GuestJob.Keys) async throws {
+        automationUsers += 1
+        defer { automationUsers -= 1; releaseDeskIfIdle() }
         try await ownDesk.keys(request)
     }
 

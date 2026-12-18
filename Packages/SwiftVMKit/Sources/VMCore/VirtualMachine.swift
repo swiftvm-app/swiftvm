@@ -739,7 +739,7 @@ public final class VirtualMachine: Identifiable {
         try await backend.keys(keys)
     }
 
-    private func drivableBackend() throws -> any VMBackend {
+    package func drivableBackend() throws -> any VMBackend {
         guard configuration.automation.isAllowed else { throw GuestJobError.notAllowed(name: name) }
         // The display, mouse and keyboard are this Mac's to use, and the guest has no say over them: only
         // this keeps a locked guest from being driven from the command line.

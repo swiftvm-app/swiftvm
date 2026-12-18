@@ -17,7 +17,8 @@ import Testing
         #expect(plist["LimitLoadToSessionType"] as? String == "Aqua")
         #expect(plist["ProcessType"] as? String == "Interactive")
         #expect(plist["ExitTimeOut"] as? Int == 60)
-        #expect(plist["KeepAlive"] == nil && plist["RunAtLoad"] == nil && plist["MachServices"] == nil)
+        #expect(plist["KeepAlive"] == nil && plist["RunAtLoad"] == nil)
+        #expect(plist["MachServices"] as? [String: Bool] == ["com.swiftvm.app.dev.host.home-2cb5be30.display": true])
     }
 
     @Test func theTwoAppsHaveSeparateJobsWithoutAnOverride() {
