@@ -1,4 +1,3 @@
-import GuestChannel
 import SwiftUI
 import Virtualization
 import SwiftVMProtocol
@@ -107,7 +106,19 @@ nonisolated enum MachineNetworkOptions: Equatable {
 /// Per-machine settings. Hardware changes apply the next time the machine starts; sharing and the network
 /// cable apply immediately.
 struct MachineSettingsView: View {
+    let snapshot: MachineSnapshot
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let machine = model.host.library.machine(id: snapshot.id) {
+            MachineSettingsForm(machine: machine, snapshot: snapshot)
+        }
+    }
+}
+
+private struct MachineSettingsForm: View {
     let machine: VirtualMachine
+    let snapshot: MachineSnapshot
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -277,7 +288,7 @@ struct MachineSettingsView: View {
             LabeledContent("Location") {
                 HStack {
                     Button(machine.bundle.url.abbreviatedPath) {
-                        model.revealInFinder(machine)
+                        model.revealInFinder(snapshot)
                     }
                     .buttonStyle(.link)
                     .lineLimit(1)
@@ -370,7 +381,7 @@ struct MachineSettingsView: View {
                         .disabled(machine.state != .stopped || machine.activity != nil || configuration.systemDisk == nil)
                         .help(machine.state == .stopped ? "Make the disk larger" : "Shut down the virtual machine to resize its disk")
                         .popover(isPresented: $isResizingDisk, arrowEdge: .bottom) {
-                            ResizeDiskView(machine: machine)
+                            ResizeDiskView(machine: snapshot)
                         }
                 }
             }
@@ -378,13 +389,13 @@ struct MachineSettingsView: View {
                 LabeledContent("Compression") {
                     HStack {
                         Text(isDiskCompressed ? "On" : "Off")
-                        if machine.activity == .convertingDisk {
+                        if snapshot.activity == .convertingDisk {
                             // All of the disk is written out anew, which takes as long as there is on it.
-                            ProgressView(value: machine.activityProgress)
+                            ProgressView(value: snapshot.activityProgress)
                                 .controlSize(.small)
                                 .frame(width: 64)
                                 .accessibilityLabel("Converting the disk")
-                            Button("Cancel") { model.host.cancelConversion(of: machine) }
+                            Button("Cancel") { model.client.perform(.cancelConversion, on: snapshot) }
                                 .accessibilityLabel("Cancel converting the disk")
                         } else {
                             Button(isDiskCompressed ? "Turn Off…" : "Turn On…") { isChangingCompression = true }
@@ -394,7 +405,7 @@ struct MachineSettingsView: View {
                                     ? (isDiskCompressed ? "Keep the disk as an ordinary disk image again, without compressing it" : "Keep the disk compressed, usually in less than half the space")
                                     : "Shut down the virtual machine to change how its disk is kept")
                                 .popover(isPresented: $isChangingCompression, arrowEdge: .bottom) {
-                                    CompressDiskView(machine: machine)
+                                    CompressDiskView(machine: snapshot)
                                 }
                         }
                     }
@@ -409,7 +420,7 @@ struct MachineSettingsView: View {
 
     private var drivesSection: some View {
         Section {
-            RemovableDrivesEditor(machine: machine)
+            RemovableDrivesEditor(machine: snapshot)
         } header: {
             Text("Disc and Disk Images")
         } footer: {
@@ -425,14 +436,14 @@ struct MachineSettingsView: View {
 
     private var sharingSection: some View {
         Section {
-            SharedFoldersEditor(machine: machine)
+            SharedFoldersEditor(machine: snapshot)
         } header: {
             Text("Shared Folders")
         } footer: {
             if configuration.os.family == .windows, configuration.networkInterfaces.first?.usesSharedNetwork == false {
                 Text("Windows shared folders require Shared (NAT) networking.")
             } else {
-                SharedFoldersGuestHint(configuration: configuration, isMountedByAgent: machine.hasAgentMountedSharedFolders)
+                SharedFoldersGuestHint(configuration: configuration, isMountedByAgent: snapshot.hasAgentMountedSharedFolders)
             }
         }
     }
@@ -525,7 +536,7 @@ struct MachineSettingsView: View {
 
     private var portForwardingSection: some View {
         Section {
-            PortForwardsEditor(machine: machine)
+            PortForwardsEditor(machine: snapshot)
         } header: {
             Text("Port Forwarding")
         } footer: {
@@ -564,7 +575,7 @@ struct MachineSettingsView: View {
 
     private var usbSection: some View {
         Section {
-            USBDevicesEditor(machine: machine)
+            USBDevicesEditor(machine: snapshot)
         } footer: {
             USBDevicesFootnote()
         }
@@ -590,18 +601,18 @@ struct MachineSettingsView: View {
     @ViewBuilder
     private var lockSection: some View {
         if configuration.os.family == .macOS {
-            let canLock = machine.agent.offers(GuestFeature.lock)
+            let canLock = snapshot.offersLock
             Section {
                 LabeledContent("Locked Against This Mac") {
                     HStack {
                         if canLock {
-                            Text(machine.agent.isLocked ? "Locked" : "Not locked")
+                            Text(snapshot.isLocked ? "Locked" : "Not locked")
                                 .foregroundStyle(.secondary)
                         }
-                        Button(machine.agent.isLocked ? "Unlock…" : "Lock…") { isChangingLock = true }
+                        Button(snapshot.isLocked ? "Unlock…" : "Lock…") { isChangingLock = true }
                             .disabled(!canLock)
                             .popover(isPresented: $isChangingLock, arrowEdge: .bottom) {
-                                LockMachineView(machine: machine)
+                                LockMachineView(machine: snapshot)
                             }
                     }
                 }

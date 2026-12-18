@@ -41,22 +41,13 @@ import VMCore
     }
 
     @MainActor
-    @Test func newFoldersAreReadOnlyFromTheFirstChangeTheGuestSees() throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-app-tests-\(UUID())")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let bundle = try VMBundle.create(at: directory.appending(path: "Test.swiftvm"), configuration: configuration(linux))
-        let machine = try VirtualMachine(bundle: bundle)
-        let editor = SharedFoldersEditor(machine: machine)
-        let reference = directory.appending(path: "Reference")
-        var changes: [[Bool]] = []
-        machine.onConfigurationChange = { changes.append($0.configuration.sharedFolders.map(\.readOnly)) }
-
-        editor.share([reference, directory.appending(path: "Samples")], readOnly: true)
-        // Selecting Reference again alongside a writable folder must not grant write access to it.
-        editor.share([reference, directory.appending(path: "Work")], readOnly: false)
-
-        #expect(changes == [[true, true], [true, true, false]])
-        #expect(try bundle.loadConfiguration().sharedFolders.map(\.readOnly) == [true, true, false])
+    @Test func newFoldersAreSentTogetherWithTheChosenPermissions() {
+        let id = UUID()
+        let folders = [URL(filePath: "/Reference"), URL(filePath: "/Samples")]
+        let share = SharedFoldersEditor.share(folders, readOnly: true, with: id)
+        #expect(share.machine == id.uuidString)
+        #expect(share.folders?.map(\.path) == folders.map(\.path))
+        #expect(share.folders?.map(\.readOnly) == [true, true])
     }
 
     @Test func aSavedBridgeCanBeRemovedWithoutBridgingPermission() {

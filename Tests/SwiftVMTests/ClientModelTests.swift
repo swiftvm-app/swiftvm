@@ -3,23 +3,26 @@ import SwiftVMProtocol
 import Testing
 @testable import SwiftVM
 
+func machineSnapshot(
+    _ name: String, id: UUID = UUID(), os: GuestOS = GuestOS(family: .linux, productName: "Ubuntu 26.04 LTS"),
+    state: VMState = .stopped, activity: VMActivity? = nil, error: VMErrorInfo? = nil, notice: VMErrorInfo? = nil
+) -> MachineSnapshot {
+    MachineSnapshot(
+        id: id, bundlePath: "/Machines/\(id).swiftvm",
+        configuration: VMConfiguration(id: id, name: name, os: os, cpuCount: 2, memorySize: 4 << 30, disks: []),
+        state: state, activity: activity, activityProgress: nil, snapshots: [], usage: nil,
+        allocatedDiskSize: 0, diskGrowthNote: "", setupTitle: nil, setupActivity: nil, address: nil, sshCommand: nil,
+        message: error ?? notice, lastError: error, notice: notice, canSuspend: false, isRestartPending: false, hasDisplay: false,
+        displaySize: nil, wantedDisplaySize: nil, hasStartingDisplaySize: false, startsAtDisplaySize: false,
+        isDisplaySharp: false, offersGuestTools: false, isInstallingGuestTools: false, guestToolsActionTitle: "",
+        guestToolsVersion: nil, isLocked: false, offersLock: false, hasAgentMountedSharedFolders: false,
+        canShowGuestWindows: false, usbDevices: [], portForwardStatuses: [:]
+    )
+}
+
 @MainActor
 @Suite struct ClientModelTests {
     private let linux = GuestOS(family: .linux)
-
-    private func machine(_ name: String, id: UUID = UUID()) -> MachineSnapshot {
-        MachineSnapshot(
-            id: id, bundlePath: "/Machines/\(id).swiftvm",
-            configuration: VMConfiguration(id: id, name: name, os: linux, cpuCount: 2, memorySize: 1 << 30, disks: []),
-            state: .stopped, activity: nil, activityProgress: nil, snapshots: [], usage: nil,
-            allocatedDiskSize: 0, diskGrowthNote: "", setupTitle: nil, setupActivity: nil, address: nil, sshCommand: nil,
-            message: nil, lastError: nil, notice: nil, canSuspend: false, isRestartPending: false, hasDisplay: false,
-            displaySize: nil, wantedDisplaySize: nil, hasStartingDisplaySize: false, startsAtDisplaySize: false,
-            isDisplaySharp: false, offersGuestTools: false, isInstallingGuestTools: false, guestToolsActionTitle: "",
-            guestToolsVersion: nil, isLocked: false, offersLock: false, hasAgentMountedSharedFolders: false,
-            canShowGuestWindows: false, usbDevices: [], portForwardStatuses: [:]
-        )
-    }
 
     private func host(cpuCount: Int) -> HostSnapshot {
         let folder = URL(filePath: "/Machines")
@@ -39,14 +42,14 @@ import Testing
 
     @Test func replacementsKeepLibraryOrderAndRemovalsUseIDs() {
         let model = ClientModel()
-        let first = machine("Web"), second = machine("Build"), third = machine("Test")
+        let first = machineSnapshot("Web"), second = machineSnapshot("Build"), third = machineSnapshot("Test")
         let creation = CreationSnapshot(id: UUID(), name: third.name, os: linux, status: "Creating", fraction: 0, errorMessage: nil, machineID: nil)
         model.apply(.snapshot(.init(machines: [first, second], creations: [creation], host: host(cpuCount: 4))))
         #expect(model.machines == [first, second])
         #expect(model.creations == [creation])
         #expect(model.host?.cpuCount == 4)
 
-        let renamed = machine("Server", id: first.id)
+        let renamed = machineSnapshot("Server", id: first.id)
         let done = CreationSnapshot(id: creation.id, name: third.name, os: linux, status: "Done", fraction: 1, errorMessage: nil, machineID: third.id)
         model.apply(.machine(renamed))
         model.apply(.machine(third))
@@ -64,20 +67,25 @@ import Testing
         #expect(model.machines == [renamed, third])
     }
 
-    @Test func aFreshSnapshotReplacesMissedChangesAndResetsBackoff() {
+    @Test func aFreshSnapshotReplacesMissedChangesAndResetsBackoff() throws {
         let model = ClientModel()
-        let original = machine("Web")
+        let original = machineSnapshot("Web")
         model.apply(.snapshot(.init(machines: [original], creations: [], host: host(cpuCount: 4))))
         let failure = ControlSocketError.connectionClosed
         let delays = (0..<7).map { _ in model.disconnected(failure) }
         #expect(delays == [1, 2, 4, 8, 16, 30, 30].map { Duration.seconds($0) })
         #expect(model.connectionError?.message == failure.localizedDescription)
+        model.dismiss(try #require(model.connectionError))
+        #expect(model.connectionError == nil)
+        #expect(model.disconnected(failure) == .seconds(30))
+        #expect(model.connectionError == nil)
 
-        let added = machine("Build")
+        let added = machineSnapshot("Build")
         model.apply(.snapshot(.init(machines: [added], creations: [], host: host(cpuCount: 8))))
         #expect(model.connectionError == nil)
         #expect(model.machines == [added])
         #expect(model.host?.cpuCount == 8)
         #expect(model.disconnected(failure) == .seconds(1))
+        #expect(model.connectionError != nil)
     }
 }

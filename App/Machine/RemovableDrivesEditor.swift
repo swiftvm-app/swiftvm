@@ -1,12 +1,12 @@
 import SwiftUI
 import SwiftVMProtocol
 import UniformTypeIdentifiers
-import VMCore
 
 /// The disc and disk images plugged into a machine as USB drives, with controls to attach and eject them.
 /// Changes reach a running guest right away.
 struct RemovableDrivesEditor: View {
-    let machine: VirtualMachine
+    @Environment(ClientModel.self) private var client
+    let machine: MachineSnapshot
 
     private var images: [RemovableImage] { machine.configuration.removableImages }
 
@@ -85,9 +85,12 @@ struct RemovableDrivesEditor: View {
         Task {
             for url in urls {
                 do {
-                    try await machine.attachImage(RemovableImage(url: url, readOnly: protects))
+                    _ = try await client.connection.send(.init(
+                        command: .attach, machine: machine.id.uuidString, drive: .init(path: url.path, readOnly: protects)
+                    ))
                 } catch {
-                    machine.lastError = VMErrorInfo(title: "Couldn't attach “\(url.lastPathComponent)”", message: error.localizedDescription)
+                    let problem = VMErrorInfo(title: "Couldn't attach “\(url.lastPathComponent)”", message: error.localizedDescription)
+                    client.report(problem, for: machine.id)
                     return
                 }
             }
@@ -95,19 +98,13 @@ struct RemovableDrivesEditor: View {
     }
 
     private func eject(_ image: RemovableImage) {
-        Task {
-            do {
-                try await machine.ejectImage(image.id)
-            } catch {
-                machine.lastError = VMErrorInfo(title: "Couldn't eject “\(image.name)”", message: error.localizedDescription)
-            }
-        }
+        client.perform(.init(command: .eject, machine: machine.id.uuidString, itemID: image.id), failure: "Couldn't eject “\(image.name)”")
     }
 }
 
 /// The toolbar popover for a machine's removable drives.
 struct RemovableDrivesPopover: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

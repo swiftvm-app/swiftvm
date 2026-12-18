@@ -48,7 +48,7 @@ struct WindowsMachineForm: View {
     @Binding var mode: NewMachineMode
     /// An installer disc to start with, instead of Microsoft's download.
     var initialDisc: URL?
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -279,7 +279,7 @@ struct WindowsMachineForm: View {
         let media: WindowsInstallRequest.Media = usesLocalDisc ? localDisc.map(WindowsInstallRequest.Media.localFile) ?? .download : .download
         let startsWhenReady = startsWhenReady
         model.host.create(settings.request(name: trimmedName, media: media), onReady: { machine in
-            onReady(machine, startsWhenReady)
+            onReady(machine.id, startsWhenReady)
         })
         dismiss()
     }

@@ -1,14 +1,12 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
-import VMNetworking
 
 /// The ports this Mac forwards to a machine, with controls to add and remove them. Changes take effect at
 /// once while the machine runs.
 struct PortForwardsEditor: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @State private var hostPort = ""
     @State private var guestPort = ""
     @State private var transport = PortForward.TransportProtocol.tcp
@@ -63,7 +61,7 @@ struct PortForwardsEditor: View {
     }
 
     private func row(for forward: PortForward) -> some View {
-        let status = model.host.portForwarder.statuses[forward.id]
+        let status = machine.portForwardStatuses[forward.id.uuidString]
         return HStack(spacing: 10) {
             Circle()
                 .fill(color(for: status))
@@ -87,7 +85,7 @@ struct PortForwardsEditor: View {
         }
     }
 
-    private func color(for status: PortRelay.Status?) -> Color {
+    private func color(for status: MachineSnapshot.PortForwardStatus?) -> Color {
         switch status {
         case .listening: .green
         case .starting: .yellow
@@ -96,7 +94,7 @@ struct PortForwardsEditor: View {
         }
     }
 
-    private func statusLabel(for status: PortRelay.Status?) -> String {
+    private func statusLabel(for status: MachineSnapshot.PortForwardStatus?) -> String {
         switch status {
         case .listening: "Open"
         case .starting: "Opening"
@@ -105,12 +103,12 @@ struct PortForwardsEditor: View {
         }
     }
 
-    private func isFailure(_ status: PortRelay.Status?) -> Bool {
+    private func isFailure(_ status: MachineSnapshot.PortForwardStatus?) -> Bool {
         if case .failed = status { return true }
         return false
     }
 
-    private func detail(for forward: PortForward, status: PortRelay.Status?) -> String {
+    private func detail(for forward: PortForward, status: MachineSnapshot.PortForwardStatus?) -> String {
         if case .failed(let reason) = status {
             return reason
         }
@@ -131,25 +129,29 @@ struct PortForwardsEditor: View {
     private func add() {
         guard let hostPortNumber else { return }
         guard guestPort.isEmpty || guestPortNumber != nil else { return }
-        let forward = PortForward(
-            transport: transport, hostPort: hostPortNumber, guestPort: guestPortNumber ?? hostPortNumber,
-            allowsOtherDevices: allowsOtherDevices
+        let forward = ControlRequest.ForwardParameters(
+            hostPort: hostPortNumber, guestPort: guestPortNumber, udp: transport == .udp, allowsOtherDevices: allowsOtherDevices
         )
-        do {
-            try model.host.addPortForward(forward, to: machine)
-            hostPort = ""
-            guestPort = ""
-            problem = nil
-        } catch {
-            problem = error.localizedDescription
+        Task {
+            do {
+                _ = try await client.connection.send(.init(command: .forward, machine: machine.id.uuidString, forward: forward))
+                guard self.hostPortNumber == forward.hostPort, guestPortNumber == forward.guestPort else { return }
+                hostPort = ""
+                guestPort = ""
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 
     private func remove(_ forward: PortForward) {
-        do {
-            try model.host.removePortForward(forward.id, from: machine)
-        } catch {
-            problem = error.localizedDescription
+        Task {
+            do {
+                _ = try await client.connection.send(.init(command: .unforward, machine: machine.id.uuidString, itemID: forward.id))
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 }

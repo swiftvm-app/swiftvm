@@ -39,10 +39,10 @@ extension MachineHost {
         isSSHIncludeInstalled = sshWriter.isIncludeInstalled
     }
 
-    /// The command that opens a shell in the guest, or `nil` if the machine has no SSH alias.
+    /// Only offer a command for a reachable alias that SSH will read as a host.
     public func sshCommand(for machine: VirtualMachine) -> String? {
         let alias = machine.configuration.ssh.alias
-        guard !alias.isEmpty, address(for: machine) != nil else { return nil }
+        guard SSHConfigWriter.isValidAlias(alias), !alias.hasPrefix("-"), address(for: machine) != nil else { return nil }
         if isSSHIncludeInstalled {
             return "ssh \(alias)"
         }

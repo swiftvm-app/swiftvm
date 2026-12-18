@@ -1,11 +1,9 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
-import VMDaemon
 
 /// One virtual machine in the menu bar panel.
 struct MachinePanelRow: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
     /// The arrow keys are on this row.
     let isHighlighted: Bool
     /// The row asks whether to delete its machine instead of showing it.
@@ -88,9 +86,9 @@ struct MachinePanelRow: View {
     private var statusLine: String {
         MachineListing.statusLine(
             for: machine,
-            address: model.host.address(for: machine),
+            address: machine.address,
             // Without the Include line the command names a file, which is too long to read here.
-            sshCommand: model.host.isSSHIncludeInstalled ? model.host.sshCommand(for: machine) : nil
+            sshCommand: model.client.host?.isSSHIncludeInstalled == true ? machine.sshCommand : nil
         )
     }
 
@@ -100,11 +98,11 @@ struct MachinePanelRow: View {
             onStart: start,
             onOpen: open,
             onSettings: {
-                model.windows.showSettings(of: machine)
+                model.windows.showSettings(of: machine.id)
                 dismiss()
             },
             onSnapshots: {
-                model.windows.showSnapshots(of: machine)
+                model.windows.showSnapshots(of: machine.id)
                 dismiss()
             },
             onSaveTemplate: {
@@ -124,12 +122,12 @@ struct MachinePanelRow: View {
             case .stopped, .suspended:
                 symbolButton("play", label: machine.state == .suspended ? "Resume" : "Start", action: start)
             case .paused:
-                symbolButton("play", label: "Resume") { Task { await machine.resume() } }
+                symbolButton("play", label: "Resume") { model.client.perform(.resume, on: machine) }
             case .running:
                 if machine.canSuspend {
-                    symbolButton("pause.circle", label: "Suspend") { Task { await machine.suspend() } }
+                    symbolButton("pause.circle", label: "Suspend") { model.client.perform(.suspend, on: machine) }
                 } else {
-                    symbolButton("pause", label: "Pause") { Task { await machine.pause() } }
+                    symbolButton("pause", label: "Pause") { model.client.perform(.pause, on: machine) }
                 }
             case .starting, .restoring, .suspending, .stopping:
                 progress(machine.state.label)
@@ -157,12 +155,13 @@ struct MachinePanelRow: View {
     /// Asked in the row itself: the panel goes away as soon as something else is in front, so a dialog
     /// would have nothing to hang on to.
     private var deletionQuestion: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let permanently = model.client.host?.settings.deletesMachinesPermanently == true
+        return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Delete “\(machine.name)”?")
                     .fontWeight(.medium)
                     .lineLimit(2)
-                Text(model.host.settings.deletesMachinesPermanently
+                Text(permanently
                     ? "The virtual machine and its disks are deleted immediately. This can't be undone."
                     : "The virtual machine and its disks are moved to the Trash.")
                     .font(.caption)
@@ -172,9 +171,9 @@ struct MachinePanelRow: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { isAskingToDelete = false }
-                Button(model.host.settings.deletesMachinesPermanently ? "Delete" : "Move to Trash", role: .destructive) {
+                Button(permanently ? "Delete" : "Move to Trash", role: .destructive) {
                     isAskingToDelete = false
-                    model.host.delete(machine)
+                    Task { await model.client.delete([machine], permanently: permanently) }
                 }
                 // It may have been started from somewhere else while the question was on the screen.
                 .disabled(machine.state.isActive || machine.activity != nil)
@@ -195,7 +194,7 @@ struct MachinePanelRow: View {
     }
 
     private func start() {
-        model.startShowingWindow(machine)
+        model.startShowingWindow(machine.id)
         dismiss()
     }
 }
@@ -231,7 +230,9 @@ struct UnavailablePanelRow: View {
             Spacer(minLength: 8)
 
             Menu {
-                Button("Remove from List", systemImage: "minus.circle") { model.host.library.forget(machine) }
+                Button("Remove from List", systemImage: "minus.circle") {
+                    model.client.perform(.init(command: .forgetMachine, location: machine.url.path), failure: "Couldn't remove “\(machine.name)” from the list")
+                }
             } label: {
                 Label("More Actions", systemImage: "ellipsis")
                     .labelStyle(PanelSymbolLabelStyle())
@@ -251,7 +252,7 @@ struct UnavailablePanelRow: View {
 
 /// A machine that is still being created, with its progress.
 struct CreationPanelRow: View {
-    let creation: MachineCreation
+    let creation: CreationSnapshot
     let onDismiss: () -> Void
 
     var body: some View {

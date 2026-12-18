@@ -1,12 +1,13 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
 
 /// The app's menus, which are in the menu bar while one of its windows is open: commands for the machine
 /// in the focused window, and the ways to a new machine and to the app's settings.
 struct MachineCommands: Commands {
-    @FocusedValue(\.machine) private var machine
+    @FocusedValue(\.machineID) private var machineID
     @FocusedValue(\.machineActions) private var actions
+
+    private var machine: MachineSnapshot? { machineID.flatMap { AppModel.shared.client.machine(id: $0) } }
 
     /// Nothing can be asked of a machine while its files are being worked on.
     private var state: VMState? {
@@ -35,27 +36,21 @@ struct MachineCommands: Commands {
         CommandMenu("Virtual Machine") {
             Button(state == .suspended || state == .paused ? "Resume" : "Start") {
                 guard let machine else { return }
-                Task {
-                    if machine.state == .paused {
-                        await machine.resume()
-                    } else {
-                        await machine.start()
-                    }
-                }
+                AppModel.shared.client.perform(machine.state == .paused ? .resume : .start, on: machine)
             }
             .keyboardShortcut("r")
             .disabled(!(state == .stopped || state == .suspended || state == .paused))
 
             Button("Suspend") {
                 guard let machine else { return }
-                Task { await machine.suspend() }
+                AppModel.shared.client.perform(.suspend, on: machine)
             }
             .keyboardShortcut("s", modifiers: [.command, .option])
             .disabled(machine?.canSuspend != true)
 
             Button("Pause") {
                 guard let machine else { return }
-                Task { await machine.pause() }
+                AppModel.shared.client.perform(.pause, on: machine)
             }
             .disabled(state != .running)
 
@@ -63,19 +58,19 @@ struct MachineCommands: Commands {
 
             Button("Restart") {
                 guard let machine else { return }
-                Task { await AppModel.shared.host.shutDown(machine, thenRestart: true) }
+                AppModel.shared.client.perform(.restart, on: machine)
             }
             .disabled(state != .running)
 
             Button("Shut Down") {
                 guard let machine else { return }
-                Task { await AppModel.shared.host.shutDown(machine) }
+                AppModel.shared.client.perform(.stop, on: machine)
             }
             .disabled(state != .running)
 
             Button("Force Stop") {
                 guard let machine else { return }
-                Task { await machine.forceStop() }
+                AppModel.shared.client.perform(.forceStop, on: machine)
             }
             .disabled(state?.isActive != true)
 
@@ -83,7 +78,7 @@ struct MachineCommands: Commands {
 
             Button("Take Snapshot") {
                 guard let machine else { return }
-                AppModel.shared.host.takeSnapshotReportingErrors(of: machine)
+                AppModel.shared.client.perform(.snapshot, on: machine)
                 // Taking one is over in a moment; the list is where it shows up and can be given a name.
                 actions?.showSnapshots()
             }
@@ -95,7 +90,7 @@ struct MachineCommands: Commands {
 
             Button("Duplicate") {
                 guard let machine else { return }
-                AppModel.shared.host.duplicateReportingErrors(machine)
+                AppModel.shared.client.perform(.clone, on: machine)
             }
             .keyboardShortcut("d")
             .disabled(state != .stopped)
@@ -122,7 +117,7 @@ struct MachineCommands: Commands {
                 AppModel.shared.copySSHCommand(for: machine)
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(machine.flatMap { AppModel.shared.host.sshCommand(for: $0) } == nil)
+            .disabled(machine?.sshCommand == nil)
 
             Button("Open in Terminal") {
                 guard let machine else { return }
@@ -137,11 +132,11 @@ struct MachineCommands: Commands {
             }
             .disabled(machine?.configuration.hasSerialConsole != true || AppModel.shared.commandLineToolURL == nil)
 
-            Button(machine.map { AppModel.shared.host.guestToolsActionTitle(for: $0) } ?? "Install Guest Tools…") {
+            Button(machine?.guestToolsActionTitle ?? "Install Guest Tools…") {
                 guard let machine else { return }
-                AppModel.shared.host.installGuestToolsReportingResult(on: machine)
+                AppModel.shared.client.perform(.installToolsAutomatically, on: machine)
             }
-            .disabled(machine.map { AppModel.shared.host.offersGuestTools(for: $0) && !AppModel.shared.host.isInstallingGuestTools(on: $0) } != true)
+            .disabled(machine.map { $0.offersGuestTools && !$0.isInstallingGuestTools } != true)
         }
     }
 }

@@ -137,7 +137,7 @@ public struct SSHConfigWriter: Sendable {
 
     // MARK: Helpers
 
-    static func isValidAlias(_ alias: String) -> Bool {
+    package static func isValidAlias(_ alias: String) -> Bool {
         !alias.isEmpty && alias.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") }
     }
 

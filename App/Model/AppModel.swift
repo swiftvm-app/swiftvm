@@ -47,7 +47,6 @@ final class AppModel {
             client = ClientModel()
             Task { await client.connect() }
         } catch {
-            // The app works without the command-line tool; don't interrupt launch for this.
             NSLog("SwiftVM: control socket unavailable: \(error.localizedDescription)")
             client = ClientModel()
             _ = client.disconnected(error)
@@ -59,24 +58,31 @@ final class AppModel {
         host.initialWindowsDisplay = { SharpDisplay.configuration(startingAt: SharpDisplay.startingSize()) }
     }
 
+    // T22 replaces this lookup when the display comes over XPC.
+    func displayView(for id: UUID) -> NSView? {
+        host.library.machine(id: id)?.displayView
+    }
+
     // MARK: Terminal
 
-    func copySSHCommand(for machine: VirtualMachine) {
-        guard let command = host.sshCommand(for: machine) else { return }
+    func copySSHCommand(for machine: MachineSnapshot) {
+        guard let command = machine.sshCommand else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(command, forType: .string)
     }
 
     /// Opens a terminal window connected to the guest.
-    func openTerminal(for machine: VirtualMachine) {
-        guard let command = host.sshCommand(for: machine) else { return }
+    func openTerminal(for machine: MachineSnapshot) {
+        guard machine.sshCommand != nil else { return }
         let alias = machine.configuration.ssh.alias
-        if host.isSSHIncludeInstalled, let url = URL(string: "ssh://\(alias)") {
+        if client.host?.isSSHIncludeInstalled == true, let url = URL(string: "ssh://\(alias)"), url.host == alias {
             // Goes to the user's default terminal app.
             NSWorkspace.shared.open(url)
             return
         }
-        runInTerminal(["exec \(command)"], scriptName: "swiftvm-ssh-\(alias)")
+        // The command on the stream is for display. Pass the selected host as one argument to ssh.
+        let config = MachineHost.shellQuoted(ControlPaths.sshConfig.path)
+        runInTerminal(["exec ssh -F \(config) -- \(MachineHost.shellQuoted(alias))"], scriptName: "swiftvm-ssh-\(machine.id.uuidString.prefix(8))")
     }
 
     /// The `swiftvm` tool that ships inside the app, if this build has one.
@@ -87,7 +93,7 @@ final class AppModel {
 
     /// Opens a terminal window on the guest's serial console, which works without a network and before
     /// the guest has finished starting.
-    func openSerialConsole(for machine: VirtualMachine) {
+    func openSerialConsole(for machine: MachineSnapshot) {
         guard let tool = commandLineToolURL else { return }
         var lines: [String] = []
         // The tool has to look where this copy keeps its data. A copy that was told to keep it elsewhere
@@ -109,11 +115,11 @@ final class AppModel {
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
             NSWorkspace.shared.open(script)
         } catch {
-            host.generalError = VMErrorInfo(title: "Couldn't open Terminal", message: error.localizedDescription)
+            client.generalError = VMErrorInfo(title: "Couldn't open Terminal", message: error.localizedDescription)
         }
     }
 
-    func revealInFinder(_ machine: VirtualMachine) {
-        NSWorkspace.shared.activateFileViewerSelecting([machine.bundle.url])
+    func revealInFinder(_ machine: MachineSnapshot) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: machine.bundlePath)])
     }
 }

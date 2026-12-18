@@ -8,7 +8,7 @@ import VMDaemon
 struct TemplateSourceForm: View {
     @Binding var source: NewMachineSource
     @Binding var mode: NewMachineMode
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
     @Environment(AppModel.self) private var model
     /// The template that was picked. Until one is, it is the first of the list.
@@ -71,7 +71,7 @@ struct TemplateMachineForm: View {
     /// Which template it is, where another one can be picked. `nil` in the Templates window.
     var selection: Binding<UUID>?
     /// Called when the new machine is in the library; the flag says whether to start it right away.
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -82,7 +82,7 @@ struct TemplateMachineForm: View {
 
     init(
         template: VMTemplate, source: Binding<NewMachineSource>? = nil, mode: Binding<NewMachineMode>? = nil, selection: Binding<UUID>? = nil,
-        onReady: @escaping (VirtualMachine, Bool) -> Void
+        onReady: @escaping (UUID, Bool) -> Void
     ) {
         self.template = template
         self.source = source
@@ -226,7 +226,7 @@ struct TemplateMachineForm: View {
         guard canCreate else { return }
         let starts = settings.startsWhenReady
         model.host.create(settings.request(name: trimmedName, template: template),
-            onReady: { machine in onReady(machine, starts) })
+            onReady: { machine in onReady(machine.id, starts) })
         dismiss()
     }
 }

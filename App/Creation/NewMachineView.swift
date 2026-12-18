@@ -42,7 +42,7 @@ enum NewMachineSource: Hashable {
 /// The form that creates a new virtual machine, shown in the New Virtual Machine window.
 struct NewMachineView: View {
     /// Called when the new machine is in the library; the flag says whether to start it right away.
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
     /// The kinds of system a machine can be made for, in the order they are offered.
     static let families: [GuestFamily] = [.macOS, .linux, .windows]
@@ -59,7 +59,7 @@ struct NewMachineView: View {
     /// The file the form was opened for.
     private let source: NewMachineRequest.Source
 
-    init(request: NewMachineRequest = NewMachineRequest(), onReady: @escaping (VirtualMachine, Bool) -> Void) {
+    init(request: NewMachineRequest = NewMachineRequest(), onReady: @escaping (UUID, Bool) -> Void) {
         self.onReady = onReady
         source = request.source
         _preferredMode = AppStorage(wrappedValue: UserDefaults.standard.string(forKey: "newLinuxMachineMode")
@@ -283,7 +283,7 @@ private struct LinuxMachineForm: View {
 
     @Binding var source: NewMachineSource
     @Binding var mode: NewMachineMode
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -300,7 +300,7 @@ private struct LinuxMachineForm: View {
     @State private var localISO: URL?
 
     /// - Parameter initialDisc: An installer disc image to start with, instead of Quick Create.
-    init(source: Binding<NewMachineSource>, mode: Binding<NewMachineMode>, initialDisc: URL? = nil, onReady: @escaping (VirtualMachine, Bool) -> Void) {
+    init(source: Binding<NewMachineSource>, mode: Binding<NewMachineMode>, initialDisc: URL? = nil, onReady: @escaping (UUID, Bool) -> Void) {
         _source = source
         _mode = mode
         self.onReady = onReady
@@ -761,7 +761,7 @@ private struct LinuxMachineForm: View {
         let memorySize = UInt64(chosenMemoryGigabytes) * HostResources.gibibyte
         let diskCapacity = UInt64(chosenDiskGigabytes) * HostResources.gibibyte
         let starts = startsWhenReady
-        let ready: @MainActor (VirtualMachine) -> Void = { machine in onReady(machine, starts) }
+        let ready: @MainActor (VirtualMachine) -> Void = { machine in onReady(machine.id, starts) }
 
         if isQuickCreate {
             guard let distribution = selectedDistribution else { return }
@@ -1345,7 +1345,7 @@ private struct MacMachineForm: View {
     @Binding var mode: NewMachineMode
     /// A restore image to start with, instead of the latest macOS.
     var initialImage: URL?
-    let onReady: (VirtualMachine, Bool) -> Void
+    let onReady: (UUID, Bool) -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -1669,7 +1669,7 @@ private struct MacMachineForm: View {
         guard canCreate else { return }
         model.host.create(request, onReady: { machine in
             // The account is set up on the first start, which has to happen while the app still knows it.
-            onReady(machine, true)
+            onReady(machine.id, true)
         })
         dismiss()
     }

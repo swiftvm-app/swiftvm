@@ -30,6 +30,7 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
     func setSharedFolders(_ folders: [SharedFolder]) throws {}
     func attachRemovableImage(_ image: RemovableImage) async throws {}
     func detachRemovableImage(_ id: UUID) async throws {}
+    func attachUSBDevice(_ device: USBDevice) async throws {}
     func setCapturesSystemKeys(_ captures: Bool) { capturesSystemKeys = captures }
     func connectToGuest(port: UInt32) async throws -> FileHandle { throw POSIXError(.ECONNRESET) }
     func invalidate() {}
@@ -80,6 +81,7 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         let hello = try #require(reply.hello)
         #expect(reply.ok && !hello.programVersion.isEmpty)
         #expect(hello.offers("subscribe") && hello.offers("configure"))
+        #expect(hello.offers("snapshot-actions"))
         #expect(!hello.offers("display"))
         #expect(try await send(.init(command: .list)).ok)
     }
@@ -152,18 +154,69 @@ private final class ClientBackend: VMBackendProvider, VMBackend {
         let machine = try await add(.linux)
         let id = machine.id.uuidString
         let folder = directory.appending(path: "Projects", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let other = directory.appending(path: "Work", directoryHint: .isDirectory)
+        for url in [folder, other] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        }
+        var changes: [[Bool]] = []
+        machine.onConfigurationChange = { changes.append($0.configuration.sharedFolders.map(\.readOnly)) }
         let share = ControlRequest(command: .share, machine: id, folders: [.init(path: folder.path, readOnly: true)])
         #expect(try await send(share).ok)
         let original = try #require(machine.configuration.sharedFolders.first)
-        #expect(try await send(.init(command: .share, machine: id, folders: [.init(path: folder.path)])).ok)
-        #expect(machine.configuration.sharedFolders == [original])
+        // Selecting Projects again alongside a writable folder must not grant write access to it.
+        let additions = [folder, other].map { ControlRequest.ShareParameters(path: $0.path) }
+        #expect(try await send(.init(command: .share, machine: id, folders: additions)).ok)
+        #expect(changes == [[true], [true, false]])
+        #expect(try machine.bundle.loadConfiguration().sharedFolders.map(\.readOnly) == [true, false])
+        #expect(machine.configuration.sharedFolders.first == original)
         try FileManager.default.removeItem(at: folder)
         #expect(try await send(share).ok)
         #expect(try await send(.init(command: .share, machine: id, isOn: false, itemID: original.id)).ok)
         #expect(machine.configuration.sharedFolders.first?.readOnly == false)
         #expect(try await send(.init(command: .unshare, machine: id, itemID: UUID())).ok)
         #expect(machine.configuration.sharedFolders.first?.id == original.id)
+    }
+
+    @Test func streamEditsKeepUnseenErrorsAndNeverFallBackToNames() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        let stale = UUID().uuidString
+        try machine.updateConfiguration { $0.name = stale }
+        let error = VMErrorInfo(title: "Earlier", message: "Disk missing.")
+        machine.lastError = error
+        #expect(try await !send(.init(command: .delete, machine: stale, fromSnapshot: true, deletePermanently: false)).ok)
+        #expect(try await send(.init(command: .unplug, machine: machine.id.uuidString, fromSnapshot: true)).ok)
+        #expect(machine.configuration.networkInterfaces.first?.isConnected == false)
+        #expect(machine.lastError == error)
+        #expect(try await send(.init(command: .info, machine: stale)).machines.first?.id == machine.id)
+    }
+
+    @Test func snapshotDeviceNumbersNeverSelectAnotherDevicesSerialNumber() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        let id = machine.id.uuidString
+        host.usb.availability = .available
+        let device = USBDevice(id: 123, vendorID: 1, productID: 2, serialNumber: "456")
+        host.usb.deviceDidConnect(device)
+        await machine.start()
+        #expect(try await !send(.init(command: .usbAttach, machine: id, usbDevice: "456", fromSnapshot: true)).ok)
+        #expect(machine.usbDevices.isEmpty)
+        #expect(try await send(.init(command: .usbAttach, machine: id, usbDevice: "123", fromSnapshot: true)).ok)
+        #expect(try await !send(.init(command: .usbDetach, machine: id, usbDevice: "456", fromSnapshot: true)).ok)
+        #expect(machine.usbDevices == [device])
+        await machine.forceStop()
+    }
+
+    @Test func snapshotDeletionNeedsTheConfirmedMode() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await add(.linux)
+        let id = machine.id.uuidString
+        try host.settings.setDeletesMachinesPermanently(true)
+        #expect(try await !send(.init(command: .delete, machine: id, fromSnapshot: true)).ok)
+        #expect(try await !send(.init(command: .delete, machine: id, fromSnapshot: true, deletePermanently: false)).ok)
+        #expect(host.library.machine(id: machine.id) === machine)
+        #expect(try await send(.init(command: .delete, machine: id, fromSnapshot: true, deletePermanently: true)).ok)
+        #expect(host.library.machine(id: machine.id) == nil)
     }
 
     @Test func onlyTheMessageAndCreationSeenByTheClientAreDismissed() async throws {

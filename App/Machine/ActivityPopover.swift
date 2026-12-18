@@ -1,10 +1,8 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
 
 /// The button that shows what a running machine takes of this Mac, in the window's toolbar and on the
-/// machine's row in the menu bar panel. A view of its own, so that a new reading every couple of seconds
-/// redraws it alone, not what it is in.
+/// machine's row in the menu bar panel.
 struct ActivityButton: View {
     enum Placement {
         /// In the window's toolbar, with the numbers beside the symbol.
@@ -13,7 +11,7 @@ struct ActivityButton: View {
         case panel
     }
 
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
     let placement: Placement
 
     @State private var isShowingActivity = false
@@ -58,7 +56,8 @@ struct ActivityButton: View {
 
 /// What the machine takes of this Mac's processor and memory, as it changes.
 private struct ActivityPopover: View {
-    let machine: VirtualMachine
+    @Environment(ClientModel.self) private var client
+    let machine: MachineSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -90,7 +89,7 @@ private struct ActivityPopover: View {
                 }
             }
 
-            Text("100% CPU is one of this Mac's \(HostResources.cpuCount) cores. Memory on Mac can exceed the RAM assigned to the guest because it includes the overhead of running the virtual machine.")
+            Text("100% CPU is one of this Mac's \(client.host?.cpuCount ?? 0) cores. Memory on Mac can exceed the RAM assigned to the guest because it includes the overhead of running the virtual machine.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

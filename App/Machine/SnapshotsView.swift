@@ -1,11 +1,10 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
 
 /// Lists a machine's snapshots and takes, restores and deletes them: a sheet in the machine's window, a
 /// window of its own when it is opened from the menu bar.
 struct SnapshotsView: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -21,7 +20,7 @@ struct SnapshotsView: View {
 
     /// Newest first: the one you are most likely to go back to is the one you just took.
     private var snapshots: [VMSnapshot] { machine.snapshots.reversed() }
-    private var isBusy: Bool { machine.activity != nil || machine.state.isTransitioning }
+    private var isBusy: Bool { isWorking || machine.activity != nil || machine.state.isTransitioning }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -176,47 +175,43 @@ struct SnapshotsView: View {
         guard !isBusy else { return }
         let name = newName
         newName = ""
-        isWorking = true
-        Task {
-            do {
-                try await machine.takeSnapshot(named: name)
-            } catch {
-                problem = VMErrorInfo(title: "Couldn't take the snapshot", message: error.localizedDescription)
-            }
-            isWorking = false
-        }
+        request(.init(command: .snapshot, machine: machine.id.uuidString, name: name), failure: "Couldn't take the snapshot")
     }
 
     private func revert(to snapshot: VMSnapshot) {
         // Someone who goes back while the guest is running wants to carry on from there, not find it off.
-        let wasActive = machine.state.isActive
-        isWorking = true
-        Task {
-            do {
-                try await machine.revert(to: snapshot)
-                if wasActive {
-                    await machine.start()
-                }
-            } catch {
-                problem = VMErrorInfo(title: "Couldn't go back to “\(snapshot.name)”", message: error.localizedDescription)
-            }
-            isWorking = false
-        }
+        request(
+            .init(command: .revert, machine: machine.id.uuidString, snapshot: snapshot.id.uuidString),
+            failure: "Couldn't go back to “\(snapshot.name)”", restart: machine.state.isActive
+        )
     }
 
     private func rename(_ snapshot: VMSnapshot) {
-        do {
-            try machine.renameSnapshot(snapshot, to: editedName)
-        } catch {
-            problem = VMErrorInfo(title: "Couldn't rename “\(snapshot.name)”", message: error.localizedDescription)
-        }
+        request(
+            .init(command: .renameSnapshot, machine: machine.id.uuidString, name: editedName, snapshot: snapshot.id.uuidString),
+            failure: "Couldn't rename “\(snapshot.name)”"
+        )
     }
 
     private func delete(_ snapshot: VMSnapshot) {
-        do {
-            try machine.deleteSnapshot(snapshot)
-        } catch {
-            problem = VMErrorInfo(title: "Couldn't delete “\(snapshot.name)”", message: error.localizedDescription)
+        request(
+            .init(command: .deleteSnapshot, machine: machine.id.uuidString, snapshot: snapshot.id.uuidString),
+            failure: "Couldn't delete “\(snapshot.name)”"
+        )
+    }
+
+    private func request(_ request: ControlRequest, failure title: String, restart: Bool = false) {
+        isWorking = true
+        Task {
+            defer { isWorking = false }
+            do {
+                _ = try await model.client.connection.send(request)
+                if restart {
+                    _ = try await model.client.connection.send(.init(command: .start, machine: machine.id.uuidString))
+                }
+            } catch {
+                problem = VMErrorInfo(title: title, message: error.localizedDescription)
+            }
         }
     }
 }

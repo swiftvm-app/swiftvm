@@ -341,12 +341,6 @@ public final class VMLibrary {
         return machine
     }
 
-    /// The machines that ``remove(_:movingToTrash:)`` takes right now: shut down, and with nothing being
-    /// done with their files.
-    public var removableMachines: [VirtualMachine] {
-        machines.filter { !$0.state.isActive && $0.activity == nil }
-    }
-
     /// Deletes a machine: takes it out of the library along with its bundle.
     ///
     /// - Parameter movingToTrash: Move its bundle to the Trash rather than remove it for good.

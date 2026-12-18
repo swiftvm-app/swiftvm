@@ -1,10 +1,11 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// The popover that locks a machine's guest against this Mac, or unlocks it with the password of an
 /// account that administers the guest.
 struct LockMachineView: View {
-    let machine: VirtualMachine
+    @Environment(ClientModel.self) private var client
+    let machine: MachineSnapshot
 
     @Environment(\.dismiss) private var dismiss
     @State private var password = ""
@@ -12,7 +13,7 @@ struct LockMachineView: View {
     @State private var problem: String?
     @State private var isWorking = false
 
-    private var isLocked: Bool { machine.agent.isLocked }
+    private var isLocked: Bool { machine.isLocked }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -77,11 +78,9 @@ struct LockMachineView: View {
         Task {
             defer { isWorking = false }
             do {
-                if isLocked {
-                    try await machine.unlock(password: password)
-                } else {
-                    try await machine.lock()
-                }
+                _ = try await client.connection.send(.init(
+                    command: .lock, machine: machine.id.uuidString, password: isLocked ? password : nil, isOn: !isLocked
+                ))
                 dismiss()
             } catch {
                 password = ""

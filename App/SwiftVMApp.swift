@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
 
 /// The app lives in the menu bar: its item there is always on the screen, and every window is opened
 /// from it or for it. None opens when the app starts, unless there is no machine yet.

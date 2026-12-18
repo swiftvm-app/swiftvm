@@ -136,10 +136,10 @@ private final class StubProvider: VMBackendProvider {
         await running.start()
         try #require(running.state == .running)
 
-        #expect(library.removableMachines.map(\.id) == [stopped.id])
-        for machine in library.removableMachines {
-            try library.remove(machine, movingToTrash: false)
+        #expect(throws: VMError.self) {
+            try library.remove(running, movingToTrash: false)
         }
+        try library.remove(stopped, movingToTrash: false)
         #expect(library.machines.map(\.id) == [running.id])
         #expect(FileManager.default.fileExists(atPath: running.bundle.url.path))
         await running.forceStop()

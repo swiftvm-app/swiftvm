@@ -1,18 +1,19 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// The popover that grows a machine's disk.
 struct ResizeDiskView: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.dismiss) private var dismiss
     @State private var gigabytes = 0
     @State private var isWorking = false
     @State private var problem: String?
 
     private var currentGigabytes: Int {
-        Int(((machine.configuration.systemDisk?.capacity ?? 0) + HostResources.gibibyte - 1) / HostResources.gibibyte)
+        let gibibyte: UInt64 = 1 << 30
+        return Int(((machine.configuration.systemDisk?.capacity ?? 0) + gibibyte - 1) / gibibyte)
     }
 
     /// A disk larger than this is more likely a typing mistake than a plan.
@@ -73,17 +74,17 @@ struct ResizeDiskView: View {
 
     private var note: String {
         let base = "The disk is \(currentGigabytes) GB now. It can grow, but it can't shrink again, and it only takes up space on your Mac as the guest fills it."
-        return "\(base) \(GuestIntegration.diskGrowthNote(for: machine.configuration))"
+        return "\(base) \(machine.diskGrowthNote)"
     }
 
     private func resize() {
         guard isValid, !isWorking else { return }
         isWorking = true
         problem = nil
-        let capacity = UInt64(gigabytes) * HostResources.gibibyte
+        let request = ControlRequest(command: .resize, machine: machine.id.uuidString, diskGigabytes: gigabytes)
         Task {
             do {
-                try await model.host.resizeDisk(of: machine, to: capacity)
+                _ = try await client.connection.send(request)
                 dismiss()
             } catch {
                 problem = error.localizedDescription

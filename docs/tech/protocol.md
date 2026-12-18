@@ -63,7 +63,7 @@ offering three features.
 | `protocolVersion int` | Highest major version the host speaks, currently 1 |
 | `oldestClientVersion int` | Lowest client version served, currently 1 |
 | `programVersion string` | Host bundle's short version, or `development` without one |
-| `features [string]` | Supported command names other than `hello`, plus `display` when the host serves XPC displays |
+| `features [string]` | Supported command names other than `hello`, plus `snapshot-actions` for selections from the state stream and `display` when the host serves XPC displays |
 
 A host reports its range even to a newer client. Check that the client's
 version falls within it, inclusive, and that each feature is listed before
@@ -73,6 +73,23 @@ require specific hardware, permissions or guest tools.
 `ProtocolHello.currentVersion` in `SwiftVMProtocol` applies to both channels.
 Additional fields, requests and events keep the version. Only a change
 that an existing reader would misinterpret calls for a new major version.
+
+### Actions from the state stream
+
+When the host offers `snapshot-actions`, a client following the state
+stream can send `fromSnapshot: true` for edits and power actions.
+Supply UUIDs for the machine, snapshot and template, and the USB device
+number for attach and detach. A missing ID cannot select another item by
+name or serial number. For `delete`, send `deletePermanently` with the
+boolean the user confirmed. A missing or changed setting prevents deletion.
+
+Machine errors and notices stay on the stream until dismissed. Read request
+failures from the reply as usual. The `stop` and `restart` replies report
+the state after asking the guest. Follow the stream for completion.
+The `forward` reply confirms that the forward was saved. The stream
+reports whether the port opened.
+Cancelling a disk conversion or template save ends that operation
+without a failure alert.
 
 ### Machines and power
 

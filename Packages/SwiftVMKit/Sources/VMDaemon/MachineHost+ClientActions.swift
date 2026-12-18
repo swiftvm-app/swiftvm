@@ -6,6 +6,22 @@ extension MachineHost {
     /// These requests come from a client following the state stream. In particular, receiving a
     /// request mustn't clear an error that the client hasn't seen yet.
     func clientAction(_ request: ControlRequest) async throws -> ControlResponse? {
+        // The CLI also accepts names. A stale selection in a window must never act on another
+        // machine or snapshot whose name happens to be the missing ID.
+        if request.fromSnapshot == true, request.machine != nil {
+            let machine = try clientMachine(request)
+            if let snapshot = request.snapshot {
+                guard let id = UUID(uuidString: snapshot), machine.snapshots.contains(where: { $0.id == id }) else {
+                    return .failure("The snapshot is no longer available.")
+                }
+            }
+            if request.command == .usbAttach || request.command == .usbDetach {
+                let devices = request.command == .usbAttach ? usb.devices : machine.usbDevices
+                guard let id = request.usbDevice.flatMap(UInt64.init), devices.contains(where: { $0.id == id }) else {
+                    return .failure("The USB device is no longer available.")
+                }
+            }
+        }
         if let id = request.itemID {
             let machine = try clientMachine(request)
             switch request.command {
@@ -78,7 +94,7 @@ extension MachineHost {
                 return .failure("Start in Recovery needs a stopped macOS machine.")
             }
             await machine.start(inRecovery: true)
-            if let error = machine.lastError { return .failure(error.message) }
+            if request.fromSnapshot != true, let error = machine.lastError { return .failure(error.message) }
         case .restartAtWindowSize:
             let machine = try clientMachine(request)
             guard machine.state == .running, machine.activity == nil, machine.startsAtDisplaySize,

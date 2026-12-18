@@ -30,32 +30,6 @@ extension MachineHost {
         return request
     }
 
-    public func delete(_ machine: VirtualMachine) {
-        do {
-            try remove(machine)
-        } catch {
-            generalError = VMErrorInfo(title: "Couldn't delete “\(machine.name)”", message: error.localizedDescription)
-        }
-    }
-
-    /// Deletes each of `machines`. One that can't be deleted, as one that was started in the meantime,
-    /// doesn't keep the others from it; what went wrong is said once for all of them.
-    public func delete(_ machines: [VirtualMachine]) {
-        var problems: [String] = []
-        for machine in machines {
-            do {
-                try remove(machine)
-            } catch {
-                problems.append("“\(machine.name)”: \(error.localizedDescription)")
-            }
-        }
-        guard !problems.isEmpty else { return }
-        generalError = VMErrorInfo(
-            title: problems.count == 1 ? "Couldn't delete a virtual machine" : "Couldn't delete \(problems.count) virtual machines",
-            message: problems.joined(separator: "\n")
-        )
-    }
-
     /// Takes the machine out of the library and its files to the Trash or away for good, as set in Settings.
     func remove(_ machine: VirtualMachine) throws {
         let alias = machine.configuration.ssh.alias

@@ -297,6 +297,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         }
     }
 
+    /// The caller selects items by ID and receives machine messages through the state stream.
+    public var fromSnapshot: Bool?
+    /// For delete, the setting shown when the user confirmed removal.
+    public var deletePermanently: Bool?
     public var scriptSource: String?
     /// The folder, drive or port forward in a machine snapshot. A path or port can have a new owner.
     public var itemID: UUID?
@@ -366,8 +370,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
         shutdownMechanism: String? = nil, changes: ConfigurationChanges? = nil, messageID: UUID? = nil,
         creationID: UUID? = nil, decision: QuitDecision? = nil, scriptSource: String? = nil,
-        itemID: UUID? = nil, folders: [ShareParameters]? = nil
+        itemID: UUID? = nil, folders: [ShareParameters]? = nil, fromSnapshot: Bool? = nil, deletePermanently: Bool? = nil
     ) {
+        self.fromSnapshot = fromSnapshot
+        self.deletePermanently = deletePermanently
         self.itemID = itemID
         self.folders = folders
         self.scriptSource = scriptSource

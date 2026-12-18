@@ -1,10 +1,9 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
 
 /// The glass capsule of controls in a machine window's toolbar.
 struct MachineToolbar: ToolbarContent {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
     @Binding var isShowingSettings: Bool
     @Binding var isShowingSnapshots: Bool
     /// Gives the window the size that shows the guest's display pixel for pixel.
@@ -43,7 +42,7 @@ struct MachineToolbar: ToolbarContent {
             Menu("Power", systemImage: "power") {
                 MachineMenu(
                     machine: machine,
-                    onStart: { Task { await machine.start() } },
+                    onStart: { model.client.perform(.start, on: machine) },
                     onSettings: { isShowingSettings = true },
                     onSnapshots: { isShowingSnapshots = true },
                     onSaveTemplate: { model.saveTemplateReportingErrors(of: machine) }
@@ -83,7 +82,7 @@ struct MachineToolbar: ToolbarContent {
             }
 
             // A copy that isn't signed for USB devices has none to show, ever.
-            if model.host.usb.availability != .notSigned {
+            if model.client.host?.usb.availability != .notSigned {
                 Button("USB Devices", systemImage: "cable.connector.horizontal") {
                     isShowingUSB.toggle()
                 }
@@ -120,10 +119,7 @@ struct MachineToolbar: ToolbarContent {
     private var audioButton: some View {
         let isOn = machine.configuration.audio.outputEnabled
         return Button("Sound", systemImage: isOn ? "speaker.wave.2" : "speaker.slash") {
-            update { $0.audio.outputEnabled.toggle() }
-            if machine.state.isActive {
-                restartNotice = .audio
-            }
+            update(.audio) { $0.outputEnabled = !isOn }
         }
         .help(isOn ? "Sound is on" : "Sound is off")
         .accessibilityValue(isOn ? "On" : "Off")
@@ -135,10 +131,7 @@ struct MachineToolbar: ToolbarContent {
     private var microphoneButton: some View {
         let isOn = machine.configuration.audio.inputEnabled
         return Button("Microphone", systemImage: isOn ? "microphone" : "microphone.slash") {
-            update { $0.audio.inputEnabled.toggle() }
-            if machine.state.isActive {
-                restartNotice = .microphone
-            }
+            update(.microphone) { $0.inputEnabled = !isOn }
         }
         .help(isOn ? "Microphone is on" : "Microphone is off")
         .accessibilityValue(isOn ? "On" : "Off")
@@ -158,11 +151,16 @@ struct MachineToolbar: ToolbarContent {
             .frame(width: 280, alignment: .leading)
     }
 
-    private func update(_ body: (inout VMConfiguration) -> Void) {
-        do {
-            try machine.updateConfiguration(body)
-        } catch {
-            machine.lastError = VMErrorInfo(title: "Couldn't change the setting", message: error.localizedDescription)
+    private func update(_ notice: RestartNotice, edit: (inout ControlRequest.ConfigurationChanges) -> Void) {
+        var changes = ControlRequest.ConfigurationChanges()
+        edit(&changes)
+        Task {
+            do {
+                _ = try await model.client.connection.send(.init(command: .configure, machine: machine.id.uuidString, changes: changes))
+                if machine.state.isActive { restartNotice = notice }
+            } catch {
+                model.client.report(VMErrorInfo(title: "Couldn't change the setting", message: error.localizedDescription), for: machine.id)
+            }
         }
     }
 }
@@ -170,7 +168,7 @@ struct MachineToolbar: ToolbarContent {
 // MARK: - Network
 
 private struct NetworkPopover: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     @Environment(AppModel.self) private var model
 
@@ -190,10 +188,10 @@ private struct NetworkPopover: View {
             Divider()
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                if let address = model.host.address(for: machine) {
+                if let address = machine.address {
                     valueRow("IP Address", value: address)
                 }
-                if let command = model.host.sshCommand(for: machine) {
+                if let command = machine.sshCommand {
                     valueRow("SSH", value: command)
                 }
                 if let interface = machine.configuration.networkInterfaces.first {
@@ -201,7 +199,7 @@ private struct NetworkPopover: View {
                 }
             }
 
-            if model.host.sshCommand(for: machine) != nil {
+            if machine.sshCommand != nil {
                 Button("Open in Terminal", systemImage: "apple.terminal") {
                     model.openTerminal(for: machine)
                 }
@@ -231,14 +229,10 @@ private struct NetworkPopover: View {
 
     private var connectionBinding: Binding<Bool> {
         Binding(get: { isConnected }, set: { connected in
-            do {
-                try machine.updateConfiguration { configuration in
-                    guard !configuration.networkInterfaces.isEmpty else { return }
-                    configuration.networkInterfaces[0].isConnected = connected
-                }
-            } catch {
-                machine.lastError = VMErrorInfo(title: "Couldn't change the network connection", message: error.localizedDescription)
-            }
+            model.client.perform(
+                .init(command: connected ? .plug : .unplug, machine: machine.id.uuidString),
+                failure: "Couldn't change the network connection"
+            )
         })
     }
 
@@ -266,7 +260,7 @@ private struct NetworkPopover: View {
 // MARK: - Shared folders
 
 struct SharedFoldersPopover: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -352,7 +346,8 @@ struct CopyableCommand: View {
 
 /// The list of shared folders with add, remove and read-only controls. Edits apply to a running guest.
 struct SharedFoldersEditor: View {
-    let machine: VirtualMachine
+    @Environment(ClientModel.self) private var client
+    let machine: MachineSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -381,7 +376,7 @@ struct SharedFoldersEditor: View {
                         .font(.callout)
                         .accessibilityLabel("\(folder.name), Read Only")
                     Button("Stop Sharing \(folder.name)", systemImage: "minus.circle") {
-                        update { $0.sharedFolders.removeAll { $0.id == folder.id } }
+                        update(.init(command: .unshare, machine: machine.id.uuidString, itemID: folder.id))
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -398,10 +393,7 @@ struct SharedFoldersEditor: View {
 
     private func readOnlyBinding(for folder: SharedFolder) -> Binding<Bool> {
         Binding(get: { folder.readOnly }, set: { readOnly in
-            update { configuration in
-                guard let index = configuration.sharedFolders.firstIndex(where: { $0.id == folder.id }) else { return }
-                configuration.sharedFolders[index].readOnly = readOnly
-            }
+            update(.init(command: .share, machine: machine.id.uuidString, isOn: readOnly, itemID: folder.id))
         })
     }
 
@@ -419,22 +411,14 @@ struct SharedFoldersEditor: View {
         panel.accessoryView = accessory
         panel.isAccessoryViewDisclosed = true
         guard panel.runModal() == .OK else { return }
-        share(panel.urls, readOnly: readOnly.state == .on)
+        update(Self.share(panel.urls, readOnly: readOnly.state == .on, with: machine.id))
     }
 
-    func share(_ urls: [URL], readOnly: Bool) {
-        update { configuration in
-            for url in urls where !configuration.sharedFolders.contains(where: { $0.path == url.path }) {
-                configuration.sharedFolders.append(SharedFolder(name: url.lastPathComponent, path: url.path, readOnly: readOnly))
-            }
-        }
+    static func share(_ urls: [URL], readOnly: Bool, with id: UUID) -> ControlRequest {
+        .init(command: .share, machine: id.uuidString, folders: urls.map { .init(path: $0.path, readOnly: readOnly) })
     }
 
-    private func update(_ body: (inout VMConfiguration) -> Void) {
-        do {
-            try machine.updateConfiguration(body)
-        } catch {
-            machine.lastError = VMErrorInfo(title: "Couldn't change shared folders", message: error.localizedDescription)
-        }
+    private func update(_ request: ControlRequest) {
+        client.perform(request, failure: "Couldn't change shared folders")
     }
 }

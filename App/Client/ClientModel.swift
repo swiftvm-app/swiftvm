@@ -8,7 +8,11 @@ final class ClientModel {
     private(set) var machines: [MachineSnapshot] = []
     private(set) var creations: [CreationSnapshot] = []
     private(set) var host: HostSnapshot?
-    private(set) var connectionError: VMErrorInfo?
+    var connectionError: VMErrorInfo?
+    /// Request failures belong to this client. Replacing a snapshot mustn't erase them.
+    var generalError: VMErrorInfo?
+    var templateError: VMErrorInfo?
+    var machineErrors: [UUID: VMErrorInfo] = [:]
     @ObservationIgnored private var retryDelay = Duration.seconds(1)
 
     func machine(id: UUID) -> MachineSnapshot? {
@@ -38,7 +42,10 @@ final class ClientModel {
     /// Only a disconnect schedules another connection. Double the wait up to 30 seconds until
     /// a fresh snapshot accounts for any changes missed while the daemon was unreachable.
     func disconnected(_ error: any Error) -> Duration {
-        connectionError = VMErrorInfo(title: "Can't reach the SwiftVM daemon", message: error.localizedDescription)
+        // Acknowledging the outage silences its retries until a fresh snapshot arrives.
+        if retryDelay == .seconds(1) {
+            connectionError = VMErrorInfo(title: "Can't reach the SwiftVM daemon", message: error.localizedDescription)
+        }
         defer { retryDelay = min(retryDelay * 2, .seconds(30)) }
         return retryDelay
     }
@@ -47,6 +54,10 @@ final class ClientModel {
         switch event {
         case .snapshot(let snapshot):
             machines = snapshot.machines
+            if !machineErrors.isEmpty {
+                let present = Set(machines.map(\.id))
+                machineErrors = machineErrors.filter { present.contains($0.key) }
+            }
             creations = snapshot.creations
             host = snapshot.host
             connectionError = nil
@@ -59,6 +70,7 @@ final class ClientModel {
             }
         case .machineRemoved(let id):
             machines.removeAll { $0.id == id }
+            machineErrors[id] = nil
         case .creation(let creation):
             if let index = creations.firstIndex(where: { $0.id == creation.id }) {
                 creations[index] = creation

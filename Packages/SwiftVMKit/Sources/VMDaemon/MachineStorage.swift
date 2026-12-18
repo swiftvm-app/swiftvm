@@ -128,18 +128,6 @@ extension MachineHost {
         }
     }
 
-    /// Duplicates a machine for a menu command. A failure is shown wherever the machine's errors are: in
-    /// its own window if that is open, otherwise in the menu bar panel.
-    public func duplicateReportingErrors(_ machine: VirtualMachine) {
-        Task {
-            do {
-                try await duplicate(machine)
-            } catch {
-                machine.lastError = VMErrorInfo(title: "Couldn't duplicate “\(machine.name)”", message: error.localizedDescription)
-            }
-        }
-    }
-
     /// Moves a machine that is shut down into `folder`, which may be on another disk: then its files
     /// are copied there, which takes a while, and can be called off with ``cancelMove(of:)``.
     public func move(_ machine: VirtualMachine, to folder: URL) async throws {
@@ -171,17 +159,6 @@ extension MachineHost {
                 // Called off by whoever started it.
             } catch {
                 machine.lastError = VMErrorInfo(title: "Couldn't move “\(machine.name)”", message: error.localizedDescription)
-            }
-        }
-    }
-
-    /// Takes a snapshot for a menu command, under the next free name.
-    public func takeSnapshotReportingErrors(of machine: VirtualMachine) {
-        Task {
-            do {
-                try await machine.takeSnapshot()
-            } catch {
-                machine.lastError = VMErrorInfo(title: "Couldn't take a snapshot of “\(machine.name)”", message: error.localizedDescription)
             }
         }
     }
@@ -235,23 +212,6 @@ extension MachineHost {
     /// Calls off the conversion of one machine's disk.
     public func cancelConversion(of machine: VirtualMachine) {
         conversions[machine.id]?.cancel()
-    }
-
-    /// Converts a machine's disk for a button in its settings. A failure is shown wherever the machine's
-    /// errors are.
-    public func setDiskCompressionReportingErrors(of machine: VirtualMachine, enabled: Bool) {
-        Task {
-            do {
-                try await setDiskCompression(of: machine, enabled: enabled)
-            } catch is CancellationError {
-                // Called off by whoever started it.
-            } catch {
-                machine.lastError = VMErrorInfo(
-                    title: enabled ? "Couldn't compress the disk of “\(machine.name)”" : "Couldn't turn off compression for “\(machine.name)”",
-                    message: error.localizedDescription
-                )
-            }
-        }
     }
 
     /// The machines whose disk is being converted, which like a move can take a long time.

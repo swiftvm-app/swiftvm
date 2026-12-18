@@ -35,11 +35,11 @@ public final class USBPassthrough {
         public var errorDescription: String? {
             switch self {
             case .unavailable(.failed(let reason)):
-                "macOS doesn't let this app use USB devices: \(reason)"
+                USBDevicesHint.unavailable(reason: reason)
             case .unavailable(.starting):
                 "The app is still finding out which USB devices it has. Try again in a moment."
             case .unavailable:
-                "This copy of the app can't use USB devices: it was built without the provisioning profile that macOS wants for them."
+                USBDevicesHint.unavailable(reason: nil)
             case .gone(let device):
                 "“\(device)” isn't with this app any more. It was pulled out, or given back to this Mac."
             case .inUse(let device, let machine):

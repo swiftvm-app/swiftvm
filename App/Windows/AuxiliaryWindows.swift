@@ -1,15 +1,15 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// Shows `content` for the machine a window was opened for, or says that the machine is gone.
 struct MachineLookup<Content: View>: View {
     let machineID: UUID?
-    @ViewBuilder let content: (VirtualMachine) -> Content
+    @ViewBuilder let content: (MachineSnapshot) -> Content
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
 
     var body: some View {
-        if let machineID, let machine = model.host.library.machine(id: machineID) {
+        if let machineID, let machine = client.machine(id: machineID) {
             content(machine)
         } else {
             ContentUnavailableView(
@@ -29,10 +29,10 @@ struct MachineSettingsWindow: View {
 
     var body: some View {
         MachineLookup(machineID: machineID) { machine in
-            MachineSettingsView(machine: machine)
+            MachineSettingsView(snapshot: machine)
                 .navigationTitle("\(machine.name) — Settings")
                 // The Virtual Machine menu acts on this machine while its settings are in front.
-                .focusedSceneValue(\.machine, machine)
+                .focusedSceneValue(\.machineID, machine.id)
         }
     }
 }
@@ -45,7 +45,7 @@ struct SnapshotsWindow: View {
         MachineLookup(machineID: machineID) { machine in
             SnapshotsView(machine: machine)
                 .navigationTitle("\(machine.name) — Snapshots")
-                .focusedSceneValue(\.machine, machine)
+                .focusedSceneValue(\.machineID, machine.id)
         }
     }
 }
@@ -64,10 +64,10 @@ struct NewMachineWindow: View {
         // happens when the window closes, not when a dropped file starts the form over.
         VStack(spacing: 0) {
             // The machine is ready long after this window has closed, so what happens then is the model's to do.
-            NewMachineView(request: request) { [model] machine, startsImmediately in
+            NewMachineView(request: request) { [model] id, startsImmediately in
                 if startsImmediately {
                     // Not brought forward: nobody asked for it just now, and an installation takes minutes.
-                    model.startShowingWindow(machine, activatingApp: false)
+                    model.startShowingWindow(id, activatingApp: false)
                 }
             }
             // A file that is dropped starts the form over with that file chosen.
@@ -96,22 +96,24 @@ struct NewMachineWindow: View {
     }
 
     private func handleDrop(of urls: [URL]) -> Bool {
-        var didAccept = false
-        var didAddMachine = false
-        for url in urls where url.pathExtension == VMBundle.pathExtension {
-            if model.host.openMachine(at: url) != nil {
-                didAccept = true
-                didAddMachine = true
-            }
-        }
+        let bundles = urls.filter { $0.pathExtension == "swiftvm" }
         // One form at a time: the first file a machine can be made from.
-        if let request = urls.lazy.compactMap(NewMachineRequest.init(droppedFile:)).first {
-            self.request = request
-            didAccept = true
-        } else if didAddMachine {
-            // Nothing is left to create: the machines that were dropped are in the menu bar now.
-            dismiss()
+        let form = urls.lazy.compactMap(NewMachineRequest.init(droppedFile:)).first
+        if let form { request = form }
+        guard !bundles.isEmpty else { return form != nil }
+        let original = request.id
+        Task {
+            var added = false
+            for url in bundles {
+                do {
+                    _ = try await model.client.connection.send(.init(command: .addMachine, location: url.path))
+                    added = true
+                } catch {
+                    model.client.generalError = VMErrorInfo(title: "Couldn't open “\(url.lastPathComponent)”", message: error.localizedDescription)
+                }
+            }
+            if added, form == nil, original == request.id { dismiss() }
         }
-        return didAccept
+        return true
     }
 }

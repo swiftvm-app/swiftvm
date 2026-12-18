@@ -1,6 +1,5 @@
 import Foundation
 import SwiftVMProtocol
-import VMCore
 
 /// What the menu bar panel lists, in which order, and what it says about each machine. The views only
 /// draw what this works out.
@@ -15,19 +14,19 @@ enum MachineListing {
     /// The machines of the panel's two groups.
     struct Groups {
         /// Machines that hold a guest: running, paused, or on their way to or from that.
-        var running: [VirtualMachine] = []
+        var running: [MachineSnapshot] = []
         /// Machines that are shut down or suspended.
-        var notRunning: [VirtualMachine] = []
+        var notRunning: [MachineSnapshot] = []
 
         var isEmpty: Bool { running.isEmpty && notRunning.isEmpty }
         /// From top to bottom, as the panel shows them.
-        var all: [VirtualMachine] { running + notRunning }
+        var all: [MachineSnapshot] { running + notRunning }
     }
 
     /// - Parameters:
     ///   - machines: The library's machines, oldest first.
     ///   - family: Leaves out machines with another kind of guest. `nil` shows them all.
-    static func groups(of machines: [VirtualMachine], sortedBy order: SortOrder, showing family: GuestFamily? = nil) -> Groups {
+    static func groups(of machines: [MachineSnapshot], sortedBy order: SortOrder, showing family: GuestFamily? = nil) -> Groups {
         var shown = machines.filter { family == nil || $0.configuration.os.family == family }
         if order == .name {
             shown.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -41,7 +40,7 @@ enum MachineListing {
     /// - Parameters:
     ///   - address: The address the guest holds, if known.
     ///   - sshCommand: What to type in a terminal to get into the guest, if that is short enough to show.
-    static func statusLine(for machine: VirtualMachine, address: String? = nil, sshCommand: String? = nil) -> String {
+    static func statusLine(for machine: MachineSnapshot, address: String? = nil, sshCommand: String? = nil) -> String {
         if let activity = machine.activity {
             // A move to another disk says how far it has come.
             let progress = machine.activityProgress.map { " \(Int(($0 * 100).rounded()))%" } ?? ""
@@ -95,5 +94,15 @@ extension UnavailableMachine {
         case .diskNotConnected: "externaldrive.badge.xmark"
         case .unreadable: "exclamationmark.triangle"
         }
+    }
+}
+
+extension ClientModel {
+    var removableMachines: [MachineSnapshot] {
+        machines.filter { !$0.state.isActive && $0.activity == nil }
+    }
+
+    var headline: String {
+        MachineListing.headline(running: machines.count(where: { $0.state.isActive }), total: machines.count)
     }
 }

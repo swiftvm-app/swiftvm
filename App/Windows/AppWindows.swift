@@ -1,5 +1,5 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 enum WindowID {
     static let machine = "machine"
@@ -49,12 +49,12 @@ final class AppWindows {
         show(WindowID.newMachine)
     }
 
-    func showSettings(of machine: VirtualMachine) {
-        show(WindowID.machineSettings, machineID: machine.id)
+    func showSettings(of id: UUID) {
+        show(WindowID.machineSettings, machineID: id)
     }
 
-    func showSnapshots(of machine: VirtualMachine) {
-        show(WindowID.snapshots, machineID: machine.id)
+    func showSnapshots(of id: UUID) {
+        show(WindowID.snapshots, machineID: id)
     }
 
     func showTemplates() {
@@ -95,8 +95,8 @@ final class AppWindows {
 extension AppModel {
     /// Starts or resumes a machine with its window open: that is where its display comes up, and where
     /// it says so if it can't start.
-    func startShowingWindow(_ machine: VirtualMachine, activatingApp: Bool = true) {
-        windows.showMachine(machine.id, activatingApp: activatingApp)
-        Task { await machine.start() }
+    func startShowingWindow(_ id: UUID, activatingApp: Bool = true) {
+        windows.showMachine(id, activatingApp: activatingApp)
+        client.perform(.init(command: .start, machine: id.uuidString), failure: "Couldn't start the virtual machine")
     }
 }

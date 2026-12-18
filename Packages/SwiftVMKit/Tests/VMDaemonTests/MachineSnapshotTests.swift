@@ -48,6 +48,13 @@ import VMCore
         #expect(dismissed.message == machine.notice)
         #expect(dismissed.sshCommand == "ssh web")
 
+        // An imported bundle can carry an alias that isn't safe as an SSH argument.
+        for alias in ["two words", "-V"] {
+            try machine.updateConfiguration { $0.ssh.alias = alias }
+            #expect(host.snapshot(of: machine).sshCommand == nil)
+        }
+        try machine.updateConfiguration { $0.ssh.alias = "web" }
+
         // A shared-network reservation left on a bridged card can't be used to reach the guest.
         try machine.updateConfiguration { $0.networkInterfaces[0].bridgedInterfaceIdentifier = "en0" }
         let bridged = host.snapshot(of: machine)

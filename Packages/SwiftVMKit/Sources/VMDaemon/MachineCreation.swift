@@ -390,9 +390,10 @@ extension MachineHost {
 
     private func performTemplateCreate(_ request: TemplateCreateRequest, creation: MachineCreation) async throws -> VirtualMachine {
         try prepareLocation(request.location)
-        let template = request.template
-        guard let source = templates.bundle(of: template), FileManager.default.fileExists(atPath: source.url.path) else {
-            throw VMError.invalidConfiguration("The template “\(template.name)” isn't there any more.")
+        // The client's copy omits the SSH identity file.
+        guard let template = templates.templates.first(where: { $0.id == request.template.id }),
+              let source = templates.bundle(of: template), FileManager.default.fileExists(atPath: source.url.path) else {
+            throw VMError.invalidConfiguration("The template “\(request.template.name)” isn't there any more.")
         }
         let alias = reserveAlias(for: request.name)
         defer { releaseAlias(alias) }

@@ -1,6 +1,5 @@
 import SwiftUI
 import SwiftVMProtocol
-import VMCore
 
 /// A machine's own window: the guest display with a toolbar of live controls.
 struct MachineWindow: View {
@@ -14,7 +13,7 @@ struct MachineWindow: View {
 }
 
 struct MachineView: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     @Environment(AppModel.self) private var model
     @State private var isShowingSettings = false
@@ -24,6 +23,8 @@ struct MachineView: View {
     /// The last of those the window took. Kept here, as the display's view is made anew whenever the
     /// machine pauses or resumes, and a window the user has resized since stays as it is.
     @State private var appliedSharpFit = AppliedFit()
+
+    private var message: VMErrorInfo? { model.client.machineErrors[machine.id] ?? machine.message }
 
     var body: some View {
         ZStack {
@@ -46,23 +47,25 @@ struct MachineView: View {
             )
         }
         .windowToolbarFullScreenVisibility(.onHover)
-        .focusedSceneValue(\.machine, machine)
+        .focusedSceneValue(\.machineID, machine.id)
         .focusedSceneValue(\.machineActions, MachineActions(
             showSettings: { isShowingSettings = true },
             showSnapshots: { isShowingSnapshots = true }
         ))
         .sheet(isPresented: $isShowingSettings) {
-            MachineSettingsView(machine: machine)
+            MachineSettingsView(snapshot: machine)
         }
         .sheet(isPresented: $isShowingSnapshots) {
             SnapshotsView(machine: machine)
         }
         .alert(
-            machine.message?.title ?? "",
-            isPresented: Binding(get: { machine.message != nil }, set: { if !$0 { machine.dismissMessage() } }),
-            presenting: machine.message
+            message?.title ?? "",
+            isPresented: Binding(get: { message != nil }, set: { [message] shown in
+                if !shown, let message { model.client.dismiss(message, for: machine.id) }
+            }),
+            presenting: message
         ) { error in
-            MessageButtons(message: error) { machine.dismissMessage() }
+            MessageButtons(message: error)
         } message: { error in
             Text(error.message)
         }
@@ -85,14 +88,14 @@ struct MachineView: View {
                 title: machine.name,
                 detail: Formatting.summary(of: machine),
                 actionTitle: "Start",
-                action: { Task { await machine.start() } }
+                action: { model.client.perform(.start, on: machine) }
             )
         case .suspended:
             placeholder(
                 title: "\(machine.name) is suspended",
                 detail: "Its state is saved on disk and uses no memory.",
                 actionTitle: "Resume",
-                action: { Task { await machine.start() } }
+                action: { model.client.perform(.start, on: machine) }
             )
         case .starting, .restoring:
             display
@@ -105,7 +108,7 @@ struct MachineView: View {
                 detail: "Its windows are on your desktop. Click SwiftVM in the Dock for the Start menu.",
                 actionTitle: "Exit Seamless Mode",
                 actionImage: "macwindow",
-                action: { model.exitSeamlessMode(machine, reopeningWindow: false) }
+                action: { model.exitSeamlessMode(machine.id, reopeningWindow: false) }
             )
         case .running, .stopping:
             display
@@ -125,7 +128,7 @@ struct MachineView: View {
                         VStack(spacing: 14) {
                             Text("Paused")
                                 .font(.title2.weight(.semibold))
-                            Button("Resume") { Task { await machine.resume() } }
+                            Button("Resume") { model.client.perform(.resume, on: machine) }
                                 .buttonStyle(.glassProminent)
                                 .controlSize(.large)
                         }
@@ -137,7 +140,7 @@ struct MachineView: View {
 
     @ViewBuilder
     private var display: some View {
-        if let displayView = machine.displayView {
+        if machine.hasDisplay, let displayView = model.displayView(for: machine.id) {
             MachineDisplayView(
                 displayView: displayView,
                 // Not the firmware's sizes the display shows on its way to its own.
@@ -316,6 +319,6 @@ struct MachineActions {
 
 extension FocusedValues {
     /// The machine shown in the focused window, for menu commands.
-    @Entry var machine: VirtualMachine?
+    @Entry var machineID: UUID?
     @Entry var machineActions: MachineActions?
 }

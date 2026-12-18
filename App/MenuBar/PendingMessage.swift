@@ -1,6 +1,5 @@
 import Foundation
 import SwiftVMProtocol
-import VMCore
 
 /// Something the app has to tell the user with no window open to tell it in: a problem that isn't about
 /// one machine, or the error or notice of a machine whose own window isn't open.
@@ -11,7 +10,7 @@ import VMCore
 /// command-line tool had already reported and cleared what it says.
 enum PendingMessage {
     case general(VMErrorInfo)
-    case machine(VirtualMachine, VMErrorInfo)
+    case machine(MachineSnapshot, VMErrorInfo)
 
     var info: VMErrorInfo {
         switch self {
@@ -23,18 +22,18 @@ enum PendingMessage {
     var isNotice: Bool {
         switch self {
         case .general: false
-        case .machine(let machine, let info): machine.lastError?.id != info.id
+        case .machine(let machine, let info): machine.notice?.id == info.id
         }
     }
 
     /// What to show: app-wide problems first, then what machines have to say whose own window isn't
     /// open. A machine with its window open says it there.
-    static func next(general: VMErrorInfo?, machines: [VirtualMachine], openWindows: Set<UUID>) -> PendingMessage? {
+    static func next(general: VMErrorInfo?, machines: [MachineSnapshot], openWindows: Set<UUID>, errors: [UUID: VMErrorInfo] = [:]) -> PendingMessage? {
         if let general {
             return .general(general)
         }
         for machine in machines where !openWindows.contains(machine.id) {
-            if let message = machine.message {
+            if let message = errors[machine.id] ?? machine.message {
                 return .machine(machine, message)
             }
         }
@@ -42,20 +41,17 @@ enum PendingMessage {
     }
 
     static func next(in model: AppModel) -> PendingMessage? {
-        next(general: model.host.generalError, machines: model.host.library.machines, openWindows: model.openMachineWindows)
+        let client = model.client
+        return next(
+            general: client.generalError ?? client.host?.generalError ?? client.connectionError,
+            machines: client.machines, openWindows: model.openMachineWindows, errors: client.machineErrors
+        )
     }
 
-    /// The user has seen the message. Something newer that has taken its place stays to be seen.
     func dismiss(in model: AppModel) {
         switch self {
-        case .general(let info):
-            if model.host.generalError?.id == info.id {
-                model.host.generalError = nil
-            }
-        case .machine(let machine, let info):
-            if machine.message?.id == info.id {
-                machine.dismissMessage()
-            }
+        case .general(let info): model.client.dismiss(info)
+        case .machine(let machine, let info): model.client.dismiss(info, for: machine.id)
         }
     }
 }
@@ -64,6 +60,6 @@ extension AppModel {
     /// Whether the item in the menu bar should say that the panel has something to show: a message, or
     /// a machine that couldn't be created. Nothing else of the app is on the screen to say so.
     var needsAttention: Bool {
-        PendingMessage.next(in: self) != nil || host.creations.contains { $0.errorMessage != nil }
+        PendingMessage.next(in: self) != nil || client.creations.contains { $0.errorMessage != nil }
     }
 }

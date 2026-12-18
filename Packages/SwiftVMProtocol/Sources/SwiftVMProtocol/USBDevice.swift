@@ -105,3 +105,16 @@ extension USBConfiguration {
         }
     }
 }
+
+/// What to tell someone who is looking for a USB device that isn't in the list.
+public enum USBDevicesHint {
+    /// macOS decides which app a USB device is used with, and asks the person at the Mac.
+    public static var howToGiveOne: String {
+        "To use a USB device in a virtual machine, plug it in and choose “Use with \(AppIdentity.current.name)” for it in the Virtual Machine Accessories menu, in the menu bar."
+    }
+
+    public static func unavailable(reason: String?) -> String {
+        if let reason { return "macOS doesn't let this app use USB devices: \(reason)" }
+        return "This copy of the app can't use USB devices: it was built without the provisioning profile that macOS wants for them."
+    }
+}

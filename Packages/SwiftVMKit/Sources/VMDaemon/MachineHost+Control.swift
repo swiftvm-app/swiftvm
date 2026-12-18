@@ -85,6 +85,9 @@ extension MachineHost {
             templates.load()
             do {
                 let template = try findTemplate(identifier)
+                if request.fromSnapshot == true, template.id != UUID(uuidString: identifier) {
+                    return .failure("The template is no longer available.")
+                }
                 if request.command == .renameTemplate {
                     try templates.rename(template, to: newName)
                 } else {
@@ -127,7 +130,7 @@ extension MachineHost {
             return ControlResponse(ok: true, note: note)
         }
         guard let machine = findMachine(identifier) else { return notFound(identifier) }
-        if request.command != .shutdownOnce { machine.lastError = nil }
+        if request.fromSnapshot != true, request.command != .shutdownOnce { machine.lastError = nil }
 
         switch request.command {
         case .start:
@@ -146,6 +149,10 @@ extension MachineHost {
                 requestError: result.requestError
             ))
         case .stop:
+            if request.fromSnapshot == true {
+                await shutDown(machine, activatingApp: true)
+                return success(machine)
+            }
             let request = await shutDown(machine)
             // The machine goes back to running when the guest doesn't act on the request.
             _ = await waitForState(of: machine, timeout: .seconds(90), where: { $0 != .stopping })
@@ -165,6 +172,10 @@ extension MachineHost {
             await machine.resume()
         case .restart:
             guard machine.state == .running else { return .failure("“\(machine.name)” isn't running.") }
+            if request.fromSnapshot == true {
+                await shutDown(machine, thenRestart: true, activatingApp: true)
+                return success(machine)
+            }
             let runs = machine.startCount
             let request = await shutDown(machine, thenRestart: true)
             // Wait for the guest to go down and come back up. Its state alone doesn't say: a guest that
@@ -195,6 +206,9 @@ extension MachineHost {
                 return .failure("\(AppIdentity.current.name) has only just opened and can't show a window yet. Try again in a moment.")
             }
         case .delete:
+            if request.fromSnapshot == true, request.deletePermanently != settings.deletesMachinesPermanently {
+                return .failure("The deletion setting changed. Confirm the deletion again.")
+            }
             guard !machine.state.isActive else { return .failure("Stop “\(machine.name)” before deleting it.") }
             let summary = summary(of: machine)
             do {
@@ -261,8 +275,8 @@ extension MachineHost {
             } catch {
                 return .failure(error.localizedDescription)
             }
-            // For a running machine the port is opened right away; say so if that didn't work.
-            if machine.state == .running {
+            // The editor shows binding failures on the saved forward as its status changes.
+            if request.fromSnapshot != true, machine.state == .running {
                 let deadline = ContinuousClock.now + .seconds(3)
                 while portForwarder.statuses[forward.id] ?? .starting == .starting, ContinuousClock.now < deadline {
                     try? await Task.sleep(for: .milliseconds(50))
@@ -472,6 +486,7 @@ extension MachineHost {
             do {
                 try await setDiskCompression(of: machine, enabled: isOn)
             } catch is CancellationError {
+                if request.fromSnapshot == true { return success(machine) }
                 return .failure("Converting the disk of “\(machine.name)” was called off. It is as it was.")
             } catch {
                 return .failure(error.localizedDescription)
@@ -509,7 +524,7 @@ extension MachineHost {
                 return .failure(error.localizedDescription)
             }
             // The guest is resumed afterwards; if that failed, say so rather than report success.
-            if let error = machine.lastError {
+            if request.fromSnapshot != true, let error = machine.lastError {
                 machine.lastError = nil
                 return .failure("The snapshot was taken, but: \(error.title): \(error.message)")
             }
@@ -551,6 +566,7 @@ extension MachineHost {
             do {
                 try await saveTemplate(of: machine, at: snapshot, named: request.name)
             } catch is CancellationError {
+                if request.fromSnapshot == true { return templatesResponse() }
                 return .failure("Saving “\(machine.name)” as a template was called off.")
             } catch {
                 return .failure(error.localizedDescription)
@@ -560,6 +576,7 @@ extension MachineHost {
             break
         }
 
+        if request.fromSnapshot == true { return success(machine) }
         // The command-line caller gets the error, so don't also raise an alert in the app.
         if let error = machine.lastError {
             machine.lastError = nil

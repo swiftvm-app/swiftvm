@@ -3,82 +3,24 @@ import Foundation
 import SwiftUI
 import SwiftVMProtocol
 import Testing
-import VMCore
 @testable import SwiftVM
-
-/// A guest that starts, pauses and stops at once, and does nothing else.
-@MainActor
-private final class StubBackend: VMBackend {
-    var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
-    let canRequestStop = true
-
-    func start(options: VMStartOptions) async throws {}
-    func requestStop() throws {}
-    func stop() async throws {}
-    func pause() async throws {}
-    func resume() async throws {}
-    func saveState(to url: URL) async throws { try Data("state".utf8).write(to: url) }
-    func setNetworkInterface(_ id: UUID, connected: Bool) throws {}
-    func setSharedFolders(_ folders: [SharedFolder]) throws {}
-    func attachRemovableImage(_ image: RemovableImage) async throws {}
-    func detachRemovableImage(_ id: UUID) async throws {}
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {}
-    func connectToGuest(port: UInt32) async throws -> FileHandle { throw POSIXError(.ECONNRESET) }
-    func invalidate() {}
-}
-
-@MainActor
-private final class StubProvider: VMBackendProvider {
-    func makeBackend(for machine: VirtualMachine, console: SerialConsole.GuestEnd, ownership: PackageOwnership) async throws -> any VMBackend { StubBackend() }
-    func backendDidStop(for machine: VirtualMachine) {}
-}
-
-/// Machines to list, in a folder of their own.
-@MainActor
-private struct Scratch {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-app-tests-\(UUID().uuidString)")
-    let provider = StubProvider()
-
-    /// - Parameter isSuspended: The machine has state saved on disk, as one that was suspended has.
-    func makeMachine(named name: String, os: GuestOS = GuestOS(family: .linux, productName: "Ubuntu 26.04 LTS"), isSuspended: Bool = false) throws -> VirtualMachine {
-        let configuration = VMConfiguration(name: name, os: os, cpuCount: 2, memorySize: 4 << 30, disks: [])
-        let bundle = try VMBundle.create(at: directory.appending(path: "\(UUID().uuidString).swiftvm"), configuration: configuration)
-        if isSuspended {
-            try Data("state".utf8).write(to: bundle.savedStateURL)
-        }
-        let machine = try VirtualMachine(bundle: bundle)
-        machine.backendProvider = provider
-        // Whatever the Mac running the tests is doing.
-        machine.isHostLocked = { false }
-        return machine
-    }
-
-    func makeRunningMachine(named name: String) async throws -> VirtualMachine {
-        let machine = try makeMachine(named: name)
-        await machine.start()
-        try #require(machine.state == .running)
-        return machine
-    }
-
-    func cleanUp() {
-        try? FileManager.default.removeItem(at: directory)
-    }
-}
 
 @MainActor
 @Suite struct MachineListingTests {
-    private let scratch = Scratch()
+    @Test func deleteAllSkipsActiveAndBusyMachines() {
+        let client = ClientModel()
+        client.apply(.machine(machineSnapshot("Running", state: .running)))
+        client.apply(.machine(machineSnapshot("Busy", activity: .duplicating)))
+        client.apply(.machine(machineSnapshot("Stopped")))
+        client.apply(.machine(machineSnapshot("Suspended", state: .suspended)))
+        #expect(client.removableMachines.map(\.name) == ["Stopped", "Suspended"])
+    }
 
-    @Test func machinesThatHoldAGuestAreListedFirst() async throws {
-        defer { scratch.cleanUp() }
-        let stopped = try scratch.makeMachine(named: "Stopped")
-        let running = try await scratch.makeRunningMachine(named: "Running")
-        let suspended = try scratch.makeMachine(named: "Suspended", isSuspended: true)
-        let paused = try await scratch.makeRunningMachine(named: "Paused")
-        await paused.pause()
-        #expect(suspended.state == .suspended)
-        #expect(paused.state == .paused)
+    @Test func machinesThatHoldAGuestAreListedFirst() {
+        let stopped = machineSnapshot("Stopped")
+        let running = machineSnapshot("Running", state: .running)
+        let suspended = machineSnapshot("Suspended", state: .suspended)
+        let paused = machineSnapshot("Paused", state: .paused)
 
         let groups = MachineListing.groups(of: [stopped, running, suspended, paused], sortedBy: .created)
 
@@ -87,62 +29,49 @@ private struct Scratch {
         #expect(groups.notRunning.map(\.name) == ["Stopped", "Suspended"])
         #expect(groups.all.map(\.name) == ["Running", "Paused", "Stopped", "Suspended"])
         #expect(!groups.isEmpty)
-
-        await running.forceStop()
-        await paused.forceStop()
     }
 
-    @Test func sortsByNameTheWayTheFinderDoes() throws {
-        defer { scratch.cleanUp() }
-        let machines = try ["VM 10", "vm 2", "Alpha"].map { try scratch.makeMachine(named: $0) }
+    @Test func sortsByNameTheWayTheFinderDoes() {
+        let machines = ["VM 10", "vm 2", "Alpha"].map { machineSnapshot($0) }
 
         #expect(MachineListing.groups(of: machines, sortedBy: .name).notRunning.map(\.name) == ["Alpha", "vm 2", "VM 10"])
         #expect(MachineListing.groups(of: machines, sortedBy: .created).notRunning.map(\.name) == ["VM 10", "vm 2", "Alpha"])
     }
 
-    @Test func theFilterLeavesOutOtherSystems() throws {
-        defer { scratch.cleanUp() }
-        let linux = try scratch.makeMachine(named: "Linux")
-        let mac = try scratch.makeMachine(named: "Mac", os: GuestOS(family: .macOS))
+    @Test func theFilterLeavesOutOtherSystems() {
+        let linux = machineSnapshot("Linux")
+        let mac = machineSnapshot("Mac", os: GuestOS(family: .macOS))
 
         #expect(MachineListing.groups(of: [linux, mac], sortedBy: .created, showing: .macOS).all.map(\.name) == ["Mac"])
         #expect(MachineListing.groups(of: [linux, mac], sortedBy: .created, showing: nil).all.map(\.name) == ["Linux", "Mac"])
         #expect(MachineListing.groups(of: [linux, mac], sortedBy: .created, showing: .windows).isEmpty)
     }
 
-    @Test func aMachineThatIsOffSaysWhatItIsMadeOf() throws {
-        defer { scratch.cleanUp() }
+    @Test func aMachineThatIsOffSaysWhatItIsMadeOf() {
         let memory = Formatting.bytes(4 << 30)
-        let stopped = try scratch.makeMachine(named: "Box")
-        let suspended = try scratch.makeMachine(named: "Asleep", isSuspended: true)
+        let stopped = machineSnapshot("Box")
+        let suspended = machineSnapshot("Asleep", state: .suspended)
 
         // The address a stopped machine has reserved is no news.
         #expect(MachineListing.statusLine(for: stopped, address: "192.168.64.3", sshCommand: "ssh box") == "2 CPU · \(memory) RAM · Ubuntu 26.04 LTS")
         #expect(MachineListing.statusLine(for: suspended) == "Suspended · 2 CPU · \(memory) RAM")
     }
 
-    @Test func aRunningMachineSaysWhereItIsReached() async throws {
-        defer { scratch.cleanUp() }
-        let machine = try await scratch.makeRunningMachine(named: "Box")
+    @Test func aRunningMachineSaysWhereItIsReached() {
+        let machine = machineSnapshot("Box", state: .running)
 
         #expect(MachineListing.statusLine(for: machine, address: "192.168.64.3", sshCommand: "ssh box") == "192.168.64.3 · ssh box")
         #expect(MachineListing.statusLine(for: machine, address: "192.168.64.3") == "192.168.64.3")
         // Nothing is known yet in the first moments of a start.
         #expect(MachineListing.statusLine(for: machine) == "Running")
 
-        await machine.pause()
-        #expect(MachineListing.statusLine(for: machine, address: "192.168.64.3", sshCommand: "ssh box") == "Paused · 192.168.64.3")
-
-        await machine.forceStop()
+        let paused = machineSnapshot("Box", state: .paused)
+        #expect(MachineListing.statusLine(for: paused, address: "192.168.64.3", sshCommand: "ssh box") == "Paused · 192.168.64.3")
     }
 
-    @Test func workOnAMachinesFilesComesBeforeItsState() async throws {
-        defer { scratch.cleanUp() }
-        let machine = try scratch.makeMachine(named: "Box")
-
-        try await machine.whileStopped(.duplicating) {
-            #expect(MachineListing.statusLine(for: machine) == "Duplicating…")
-        }
+    @Test func workOnAMachinesFilesComesBeforeItsState() {
+        let machine = machineSnapshot("Box", activity: .duplicating)
+        #expect(MachineListing.statusLine(for: machine) == "Duplicating…")
     }
 
     @Test func theHeadlineCountsMachines() {
@@ -156,19 +85,14 @@ private struct Scratch {
 
 @MainActor
 @Suite struct PendingMessageTests {
-    private let scratch = Scratch()
-
-    @Test func nothingToSayIsNothingToShow() throws {
-        defer { scratch.cleanUp() }
-        let machine = try scratch.makeMachine(named: "Box")
+    @Test func nothingToSayIsNothingToShow() {
+        let machine = machineSnapshot("Box")
 
         #expect(PendingMessage.next(general: nil, machines: [machine], openWindows: []) == nil)
     }
 
-    @Test func aProblemOfTheAppsComesBeforeAMachines() throws {
-        defer { scratch.cleanUp() }
-        let machine = try scratch.makeMachine(named: "Box")
-        machine.lastError = VMErrorInfo(title: "Couldn't start", message: "…")
+    @Test func aProblemOfTheAppsComesBeforeAMachines() {
+        let machine = machineSnapshot("Box", error: VMErrorInfo(title: "Couldn't start", message: "…"))
         let general = VMErrorInfo(title: "No network", message: "…")
 
         let first = PendingMessage.next(general: general, machines: [machine], openWindows: [])
@@ -179,12 +103,9 @@ private struct Scratch {
         }
     }
 
-    @Test func aMachineWithItsWindowOpenSaysItThere() throws {
-        defer { scratch.cleanUp() }
-        let shown = try scratch.makeMachine(named: "Shown")
-        let hidden = try scratch.makeMachine(named: "Hidden")
-        shown.lastError = VMErrorInfo(title: "Shown's", message: "…")
-        hidden.notice = VMErrorInfo(title: "Hidden's", message: "…", copyableText: "sudo sh install.sh")
+    @Test func aMachineWithItsWindowOpenSaysItThere() {
+        let shown = machineSnapshot("Shown", error: VMErrorInfo(title: "Shown's", message: "…"))
+        let hidden = machineSnapshot("Hidden", notice: VMErrorInfo(title: "Hidden's", message: "…", copyableText: "sudo sh install.sh"))
 
         let next = PendingMessage.next(general: nil, machines: [shown, hidden], openWindows: [shown.id])
 
@@ -194,23 +115,25 @@ private struct Scratch {
             Issue.record("A machine's notice should come with its machine.")
             return
         }
-        #expect(machine === hidden)
+        #expect(machine.id == hidden.id)
         #expect(PendingMessage.next(general: nil, machines: [shown, hidden], openWindows: [shown.id, hidden.id]) == nil)
     }
 
-    @Test func aMachinesErrorComesBeforeItsNotice() throws {
-        defer { scratch.cleanUp() }
-        let machine = try scratch.makeMachine(named: "Box")
-        machine.notice = VMErrorInfo(title: "A notice", message: "…")
-        machine.lastError = VMErrorInfo(title: "An error", message: "…")
+    @Test func aRequestFailureSurvivesStreamUpdatesAndLeavesTheNoticeToBeRead() throws {
+        let client = ClientModel()
+        let machine = machineSnapshot("Box", notice: VMErrorInfo(title: "A notice", message: "…"))
+        client.apply(.machine(machine))
+        let failure = VMErrorInfo(title: "An error", message: "…")
+        client.report(failure, for: machine.id)
+        client.apply(.machine(machineSnapshot("Renamed", id: machine.id, notice: machine.notice)))
 
-        let error = try #require(PendingMessage.next(general: nil, machines: [machine], openWindows: []))
-        #expect(error.info.title == "An error")
+        let error = try #require(PendingMessage.next(general: nil, machines: client.machines, openWindows: [], errors: client.machineErrors))
+        #expect(error.info.id == failure.id)
         #expect(!error.isNotice)
 
-        machine.dismissMessage()
-        let notice = try #require(PendingMessage.next(general: nil, machines: [machine], openWindows: []))
-        #expect(notice.info.title == "A notice")
+        client.dismiss(error.info, for: machine.id)
+        let notice = try #require(PendingMessage.next(general: nil, machines: client.machines, openWindows: [], errors: client.machineErrors))
+        #expect(notice.info.id == machine.notice?.id)
         #expect(notice.isNotice)
     }
 

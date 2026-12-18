@@ -19,7 +19,7 @@ import VMCore
         let disk = DiskConfiguration(fileName: "disk.img", capacity: 1 << 20, format: .raw)
         let configuration = VMConfiguration(
             name: "Original", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 4 << 30,
-            disks: [disk], ssh: SSHConfiguration(alias: "base")
+            disks: [disk], ssh: SSHConfiguration(alias: "base", identityFile: "/keys/base")
         )
         let bundle = try VMBundle.create(at: host.library.makeStagingBundleURL(), configuration: configuration)
         try Data("disk".utf8).write(to: bundle.diskURL(for: disk))
@@ -27,7 +27,9 @@ import VMCore
         let template = try await host.templates.save(original, named: "Base")
 
         // The first name needs a suffix because the original holds "base"; the second already has it.
-        let first = host.create(TemplateCreateRequest(name: "Base", template: template))
+        let selection = try #require(host.hostSnapshot().templates.first?.template)
+        #expect(selection.configuration.ssh.identityFile == nil)
+        let first = host.create(TemplateCreateRequest(name: "Base", template: selection))
         let second = host.create(TemplateCreateRequest(name: "Base 2", template: template))
         await first.task?.value
         await second.task?.value
@@ -35,6 +37,7 @@ import VMCore
         try #require(second.errorMessage == nil)
         let copies = host.library.machines.filter { $0.id != original.id }
         #expect(copies.count == 2)
+        #expect(copies.allSatisfy { $0.configuration.ssh.identityFile == "/keys/base" })
         #expect(Set(host.library.machines.map(\.configuration.ssh.alias)).count == 3)
 
         // Once the copies are forgotten their aliases are free, not still reserved by their creation.
