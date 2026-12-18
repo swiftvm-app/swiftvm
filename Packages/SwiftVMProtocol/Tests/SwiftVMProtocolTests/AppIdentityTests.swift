@@ -57,6 +57,17 @@ import Testing
         #expect(AppIdentity(ofProgramAt: elsewhere.appending(path: "Contents/Helpers/swiftvm")) == .development)
     }
 
+    @Test func theHostUsesTheSameLibraryAsItsApp() throws {
+        let scratch = Scratch()
+        defer { scratch.cleanUp() }
+        for identity in AppIdentity.allCases {
+            let host = try scratch.makeApp(named: "\(identity.name) Host", identifier: "\(identity.bundleIdentifier).host")
+            let program = host.appending(path: "Contents/MacOS/swiftvm")
+            try Data().write(to: program)
+            #expect(AppIdentity(ofProgramAt: program) == identity)
+        }
+    }
+
     @Test func anythingElseGoesWithTheApp() throws {
         let scratch = Scratch()
         defer { scratch.cleanUp() }

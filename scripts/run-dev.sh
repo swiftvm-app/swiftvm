@@ -43,9 +43,8 @@ if [[ -z $products ]]; then
     swift build --product SwiftVM
     products=$(swift build --show-bin-path)
 fi
-swift build --quiet --package-path Packages/SwiftVMKit --product swiftvm
-swift build --quiet --package-path Packages/SwiftVMKit --product swiftvm-agent
-helpers=$(swift build --package-path Packages/SwiftVMKit --show-bin-path)
+build_host --quiet
+helpers=$REPLY
 qemu=()
 if [[ ${SWIFTVM_QEMU:-} != - ]]; then
     qemu_folder=$("$root/scripts/build-qemu.sh")

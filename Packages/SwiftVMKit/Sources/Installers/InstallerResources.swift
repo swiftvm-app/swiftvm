@@ -1,8 +1,8 @@
 import Foundation
 import Synchronization
 
-/// The daemon supplies its resources once, before the catalog or guest tools are first read.
-/// The app and package tests use SwiftPM's bundle.
+/// The host supplies its resources once, before the catalog or guest tools are first read.
+/// Package tests use SwiftPM's bundle.
 package enum InstallerResources {
     private static let daemon = Mutex<(bundle: Bundle, qemuData: URL)?>(nil)
 

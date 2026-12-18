@@ -8,6 +8,7 @@ public enum AppIdentity: String, Sendable, CaseIterable {
     case development = "com.swiftvm.app.dev"
 
     public var bundleIdentifier: String { rawValue }
+    public var hostBundleIdentifier: String { "\(bundleIdentifier).host" }
 
     /// What the copy is called in the menu bar and in the Dock, and what it calls itself.
     public var name: String {
@@ -49,7 +50,7 @@ public enum AppIdentity: String, Sendable, CaseIterable {
             return
         }
         guard let identifier = Self.bundleIdentifier(ofAppAt: app) else { return nil }
-        self = AppIdentity(rawValue: identifier) ?? .release
+        self = Self.allCases.first { $0.bundleIdentifier == identifier || $0.hostBundleIdentifier == identifier } ?? .release
     }
 
     /// The app that `program` is inside of, be it the app's own program or a tool in its

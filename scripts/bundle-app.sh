@@ -3,9 +3,8 @@
 # scripts/run-dev.sh call this; there is rarely a reason to run it by hand.
 #   scripts/bundle-app.sh --products <folder> --helpers <folder> --output <app> [--development]
 #
-#   --products      where the build put the app's program, SwiftVM, with SwiftVMKit_Installers.bundle
-#                   and Sparkle.framework
-#   --helpers       where the build of Packages/SwiftVMKit put swiftvm and swiftvm-agent
+#   --products      where the build put the app's program, SwiftVM, with Sparkle.framework
+#   --helpers       where the build of Packages/SwiftVMKit put swiftvm, swiftvm-agent and their resources
 #   --output        the app to make. A copy of SwiftVM that is there is replaced, unless it is running
 #   --development   make the development copy, "SwiftVM Dev": an app of its own to macOS, which keeps
 #                   its machines apart from the app's (AppIdentity in Packages/SwiftVMKit)
@@ -56,7 +55,7 @@ done
     || fail "--sparkle-feed-url and --sparkle-public-key go together: an app that knows where its updates are has to be able to check them."
 [[ -n $products && -n $helpers && $output == *.app ]] \
     || fail "Usage: scripts/bundle-app.sh --products <folder> --helpers <folder> --output <app> [--development]"
-for built in "$products/SwiftVM" "$products/SwiftVMKit_Installers.bundle" "$products/Sparkle.framework" "$helpers/swiftvm" "$helpers/swiftvm-agent"; do
+for built in "$products/SwiftVM" "$products/Sparkle.framework" "$helpers/swiftvm" "$helpers/swiftvm-agent" "$helpers/SwiftVMKit_Installers.bundle"; do
     [[ -e $built ]] || fail "$built isn't there. Build first: scripts/build.sh, or swift run SwiftVM."
 done
 [[ -z $qemu || ( -x $qemu/bin/qemu-system-aarch64 && -f $qemu/lib/libSwiftVMDisplay.dylib ) ]] \
@@ -86,23 +85,28 @@ trap 'rm -rf "$stage"' EXIT
 trap 'exit 130' INT TERM HUP
 app=$stage/${output:t}
 contents=$app/Contents
+host="$contents/Helpers/$name Host.app"
+host_contents=$host/Contents
 mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Resources" "$contents/Frameworks"
+mkdir -p "$host_contents/MacOS" "$host_contents/Helpers" "$host_contents/Resources"
 
 cp "$products/SwiftVM" "$contents/MacOS/SwiftVM"
-cp "$helpers/swiftvm" "$helpers/swiftvm-agent" "$contents/Helpers/"
+cp "$helpers/swiftvm" "$host_contents/MacOS/"
+cp "$helpers/swiftvm-agent" "$host_contents/Helpers/"
+ln -s "${host:t}/Contents/MacOS/swiftvm" "$contents/Helpers/swiftvm"
 if [[ -n $qemu ]]; then
     # Code in Helpers, where only code may be; the firmware and the licences with the resources.
-    mkdir -p "$contents/Helpers/QEMU" "$contents/Resources/QEMU"
-    cp -R "$qemu/bin" "$qemu/lib" "$contents/Helpers/QEMU/"
-    cp -R "$qemu/share" "$qemu/licenses" "$qemu/README.txt" "$contents/Resources/QEMU/"
-    # CocoaSpice, which shows the screens of machines with graphics acceleration, looks for its Metal
-    # shaders in the app's resources.
-    mv "$contents/Resources/QEMU/share/CocoaSpice_CocoaSpiceRenderer.bundle" "$contents/Resources/"
+    mkdir -p "$host_contents/Helpers/QEMU" "$host_contents/Resources/QEMU"
+    cp -R "$qemu/bin" "$qemu/lib" "$host_contents/Helpers/QEMU/"
+    cp -R "$qemu/share" "$qemu/licenses" "$qemu/README.txt" "$host_contents/Resources/QEMU/"
+    # CocoaSpice looks for Metal shaders in the main bundle of whichever process hosts the display.
+    shaders=CocoaSpice_CocoaSpiceRenderer.bundle
+    mv "$host_contents/Resources/QEMU/share/$shaders" "$host_contents/Resources/"
+    cp -R "$host_contents/Resources/$shaders" "$contents/Resources/"
 fi
-# The resources of the package's Installers module, where Bundle.module looks for them in an app.
-cp -R "$products/SwiftVMKit_Installers.bundle" "$contents/Resources/"
-# The build signed that bundle to run locally. Inside the app it is covered by the app's signature.
-rm -rf "$contents/Resources/SwiftVMKit_Installers.bundle/Contents/_CodeSignature"
+# The host's signature covers the installer resources.
+cp -R "$helpers/SwiftVMKit_Installers.bundle" "$host_contents/Resources/"
+rm -rf "$host_contents/Resources/SwiftVMKit_Installers.bundle/Contents/_CodeSignature"
 
 # Sparkle, which updates the app. The build left it next to the program; in an app its place is
 # Contents/Frameworks, and the program has to be told to look there.
@@ -145,6 +149,19 @@ fi
 if [[ -n $build_number ]]; then
     plutil -replace CFBundleVersion -string "$build_number" "$contents/Info.plist"
 fi
+# LSUIElement keeps the host out of the Dock while letting AppKit create hidden windows and
+# present the microphone permission prompt in the user's session.
+info=$host_contents/Info.plist
+plutil -create xml1 "$info"
+for key in CFBundleDevelopmentRegion CFBundleShortVersionString CFBundleVersion CFBundleInfoDictionaryVersion \
+    CFBundlePackageType LSMinimumSystemVersion NSMicrophoneUsageDescription NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription; do
+    value=$(plutil -extract "$key" raw "$contents/Info.plist")
+    plutil -insert "$key" -string "$value" "$info"
+done
+plutil -insert CFBundleIdentifier -string "$identifier.host" "$info"
+plutil -insert CFBundleName -string "$name Host" "$info"
+plutil -insert CFBundleExecutable -string swiftvm "$info"
+plutil -insert LSUIElement -bool true "$info"
 if [[ -n $sparkle_feed_url ]]; then
     plutil -replace SUFeedURL -string "$sparkle_feed_url" "$contents/Info.plist"
     plutil -replace SUPublicEDKey -string "$sparkle_public_key" "$contents/Info.plist"
@@ -210,22 +227,39 @@ elif [[ $identity != - ]]; then
 else
     print -u2 -r -- "A provisioning profile goes with a signing certificate, and $name is signed to run on this Mac: building it without USB passthrough or bridged networking."
 fi
-if [[ -n $profile ]]; then
+embed_profile() {
+    local profile=$1 destination=$2 entitlements=$3 key value
     decode_profile "$profile" "$stage/profile.plist" || fail "$profile isn't a provisioning profile."
-    cp "$profile" "$contents/embedded.provisionprofile"
+    cp "$profile" "$destination/Contents/embedded.provisionprofile"
     # What says to macOS that this is the app the profile was made for.
     for key in com.apple.application-identifier com.apple.developer.team-identifier; do
         value=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:$key" "$stage/profile.plist" 2> /dev/null) \
             || fail "The provisioning profile $profile doesn't say $key, which the app's signature has to repeat."
-        /usr/libexec/PlistBuddy -c "Add :$key string $value" "$stage/entitlements.plist"
+        /usr/libexec/PlistBuddy -c "Add :$key string $value" "$entitlements"
     done
     for key in "$usb_entitlement" "$network_entitlement"; do
         if [[ $(/usr/libexec/PlistBuddy -c "Print :Entitlements:$key" "$stage/profile.plist" 2> /dev/null || true) == true ]]; then
-            /usr/libexec/PlistBuddy -c "Add :$key bool true" "$stage/entitlements.plist"
+            /usr/libexec/PlistBuddy -c "Add :$key bool true" "$entitlements"
         else
-            print -u2 -r -- "The provisioning profile doesn't grant $key; that capability isn't enabled in $name."
+            print -u2 -r -- "The provisioning profile doesn't grant $key; that capability isn't enabled in ${destination:t:r}."
         fi
     done
+}
+if [[ -n $profile ]]; then
+    embed_profile "$profile" "$app" "$stage/entitlements.plist"
+fi
+# A profile for the outer app cannot grant the host access to USB or bridged networking.
+cp "$root/Config/SwiftVM.entitlements" "$stage/host-entitlements.plist"
+if [[ $identity == - && -n $qemu ]]; then
+    /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$stage/host-entitlements.plist"
+fi
+if [[ -n $certificate && ${SWIFTVM_PROVISIONING_PROFILE:-} != - ]]; then
+    find_capability_profile "$identifier.host" "$certificate" $profile_folders
+    if (( ${#reply} )); then
+        embed_profile "$reply[1]" "$host" "$stage/host-entitlements.plist"
+    else
+        print -u2 -r -- "No matching provisioning profile for $identifier.host: building $name Host without USB passthrough or bridged networking."
+    fi
 fi
 
 sign() {
@@ -245,14 +279,9 @@ sign --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
 sign "$sparkle/Autoupdate"
 sign "$sparkle/Updater.app"
 sign "$contents/Frameworks/Sparkle.framework"
-if $development; then
-    sign --identifier com.swiftvm.app.swiftvm --entitlements "$root/Config/SwiftVM.entitlements" "$contents/Helpers/swiftvm"
-else
-    sign --identifier com.swiftvm.app.swiftvm "$contents/Helpers/swiftvm"
-fi
-sign --identifier com.swiftvm.app.swiftvm-agent "$contents/Helpers/swiftvm-agent"
+sign --identifier com.swiftvm.app.swiftvm-agent "$host_contents/Helpers/swiftvm-agent"
 if [[ -n $qemu ]]; then
-    for library in "$contents"/Helpers/QEMU/lib/*.dylib(N); do
+    for library in "$host_contents"/Helpers/QEMU/lib/*.dylib(N); do
         sign "$library"
     done
     # QEMU runs guests on the Hypervisor framework, which takes an entitlement of its own. Its libraries
@@ -261,22 +290,23 @@ if [[ -n $qemu ]]; then
     if [[ $identity == - ]]; then
         /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$stage/qemu-entitlements.plist"
     fi
-    sign --identifier com.swiftvm.app.qemu --entitlements "$stage/qemu-entitlements.plist" "$contents/Helpers/QEMU/bin/qemu-system-aarch64"
+    sign --identifier com.swiftvm.app.qemu --entitlements "$stage/qemu-entitlements.plist" "$host_contents/Helpers/QEMU/bin/qemu-system-aarch64"
     # swtpm, the TPM of Windows guests, loads the same libraries and needs nothing else. A QEMU built
     # before it was there comes without.
     print '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict></dict></plist>' > "$stage/tpm-entitlements.plist"
     if [[ $identity == - ]]; then
         /usr/libexec/PlistBuddy -c "Add :com.apple.security.cs.disable-library-validation bool true" "$stage/tpm-entitlements.plist"
     fi
-    if [[ -f $contents/Helpers/QEMU/bin/swtpm ]]; then
-        sign --identifier com.swiftvm.app.qemu.tpm --entitlements "$stage/tpm-entitlements.plist" "$contents/Helpers/QEMU/bin/swtpm"
+    if [[ -f $host_contents/Helpers/QEMU/bin/swtpm ]]; then
+        sign --identifier com.swiftvm.app.qemu.tpm --entitlements "$stage/tpm-entitlements.plist" "$host_contents/Helpers/QEMU/bin/swtpm"
     fi
     # virglrenderer's render server, which QEMU starts for Windows' Direct3D. Its Intel half loads
     # D3DMetal, which the user installed from Apple's Game Porting Toolkit: Apple signed it, not the
     # app's team, so this one loads libraries whoever signed them.
     print '<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>' > "$stage/renderer-entitlements.plist"
-    sign --identifier com.swiftvm.app.qemu.renderer --entitlements "$stage/renderer-entitlements.plist" "$contents/Helpers/QEMU/bin/virgl_render_server"
+    sign --identifier com.swiftvm.app.qemu.renderer --entitlements "$stage/renderer-entitlements.plist" "$host_contents/Helpers/QEMU/bin/virgl_render_server"
 fi
+sign --entitlements "$stage/host-entitlements.plist" "$host"
 sign --entitlements "$stage/entitlements.plist" "$app"
 codesign --verify --deep --strict "$app" || fail "The signature of $app doesn't hold."
 if $remember; then

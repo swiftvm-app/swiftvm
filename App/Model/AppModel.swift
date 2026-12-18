@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import QEMUEngine
 import SwiftVMProtocol
 import VMCore
 import VMDaemon
@@ -10,11 +9,8 @@ import VMDaemon
 final class AppModel {
     static let shared: AppModel = {
         do {
-            let host = try MachineHost(
-                qemuInstallation: QEMUInstallation.inApp(),
-                guestAgentProgram: Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm-agent")
-            )
-            return AppModel(host: host)
+            let tool = Bundle.main.bundleURL.appending(path: "Contents/Helpers/swiftvm")
+            return AppModel(host: try MachineHost.forDaemon(program: tool))
         } catch {
             EntryPoint.cannotOpenLibrary(error)
         }
