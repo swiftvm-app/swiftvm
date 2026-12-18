@@ -1,54 +1,43 @@
 {
   "fill" : {
-    "automatic-gradient" : "extended-srgb:0.11000,0.40000,0.96000,1.00000"
+    "solid" : "extended-srgb:0.00000,0.00000,0.00000,1.00000"
   },
   "groups" : [
     {
+      "blend-mode-specializations" : [
+        {
+          "appearance" : "dark",
+          "value" : "screen"
+        },
+        {
+          "appearance" : "tinted",
+          "value" : "screen"
+        }
+      ],
       "layers" : [
         {
           "fill" : "automatic",
           "glass" : false,
           "hidden" : false,
-          "image-name" : "symbols.svg",
-          "name" : "Symbols"
-        },
-        {
-          "fill" : "automatic",
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "front.svg",
-          "name" : "Window"
+          "image-name" : "Stack.png",
+          "name" : "Original stack",
+          "position" : {
+            "scale" : 0.705,
+            "translation-in-points" : [
+              0,
+              3
+            ]
+          }
         }
       ],
       "lighting" : "individual",
-      "name" : "Front",
+      "name" : "Prism",
       "shadow" : {
         "kind" : "neutral",
-        "opacity" : 0.5
+        "opacity" : 0
       },
       "translucency" : {
         "enabled" : false,
-        "value" : 0.5
-      }
-    },
-    {
-      "layers" : [
-        {
-          "fill" : "automatic",
-          "glass" : true,
-          "hidden" : false,
-          "image-name" : "back.svg",
-          "name" : "Display"
-        }
-      ],
-      "lighting" : "individual",
-      "name" : "Back",
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : true,
         "value" : 0.5
       }
     }

@@ -1,10 +1,10 @@
-// The menu bar panel in the landing page's hero: what it lists and what it says about each machine,
+// The menu bar panel on the landing page: what it lists and what it says about each machine,
 // worked out the way App/MenuBar/MachineListing.swift does it. The build renders the first state into
 // the page with this file and home.js renders every state after it, so the two can't drift apart.
 
 export const appName = 'SwiftVM'
 
-/** The machines the hero starts with: the two in the screenshot it is made after, and a Windows guest. */
+/** The machines the demo starts with: the two in the screenshot it is made after, and a Windows guest. */
 export function initialMachines() {
     return [
         {
@@ -127,7 +127,7 @@ export function machineMenu(machine) {
     return [
         ...(power[state] ?? [item(`${stateLabels[state]}…`, null, true)]),
         null,
-        item('Open Window'),
+        item('Open Window', 'open'),
         item('Settings…'),
         item('Snapshots…'),
         item('Duplicate', null, state !== 'stopped'),

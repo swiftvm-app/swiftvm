@@ -1,4 +1,4 @@
-<!-- The symbols of the hero and the feature list, drawn after the ones the app uses and defined once. -->
+<!-- The symbols of the panel and the page, drawn after the ones the app uses and defined once. -->
 <svg class="symbols" width="0" height="0" aria-hidden="true" focusable="false">
     <symbol id="symbol-plus" viewBox="0 0 26 26">
         <path d="M13 8.9v9.2M8.4 13.5h9.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
@@ -26,7 +26,7 @@
         </g>
     </symbol>
     <symbol id="symbol-apple" viewBox="0 0 30 30">
-        <path transform="translate(7.7 8.1) scale(.6)" fill="currentColor" d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/>
+        <use href="#guest-macos" width="24" height="24" transform="translate(7.7 8.1) scale(.6)"/>
     </symbol>
     <symbol id="symbol-terminal" viewBox="0 0 30 30">
         <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">
@@ -45,10 +45,6 @@
         </g>
         <g fill="currentColor"><circle cx="6.75" cy="6.75" r=".55"/><circle cx="8.35" cy="6.75" r=".55"/><circle cx="9.95" cy="6.75" r=".55"/></g>
     </symbol>
-    <symbol id="symbol-input" viewBox="0 0 22 15">
-        <mask id="symbol-input-letter"><rect width="22" height="15" fill="#fff"/><text x="11" y="11.6" text-anchor="middle" font-size="11.5" font-weight="700" fill="#000">A</text></mask>
-        <rect width="22" height="15" rx="4" fill="currentColor" mask="url(#symbol-input-letter)"/>
-    </symbol>
     <symbol id="symbol-search" viewBox="0 0 16 16">
         <g fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="6.7" cy="6.7" r="4.9" stroke-width="1.7"/><path d="M10.5 10.5l4 4" stroke-width="1.9"/></g>
     </symbol>
@@ -60,12 +56,6 @@
         <path fill="currentColor" fill-rule="evenodd" d="M3.3 0h10.4a3.3 3.3 0 0 1 0 6.6H3.3a3.3 3.3 0 0 1 0-6.6zm0 1.4a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM3.3 7.8h10.4a3.3 3.3 0 0 1 0 6.6H3.3a3.3 3.3 0 0 1 0-6.6zm10.4 1.4a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8z"/>
     </symbol>
 
-    <symbol id="feature-terminal" viewBox="0 0 24 24">
-        <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3.2"/><path d="M7 9.8l2.8 2.1L7 14M12.2 14.3h4"/></g>
-    </symbol>
-    <symbol id="feature-key" viewBox="0 0 24 24">
-        <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8.2" cy="15.8" r="3.7"/><path d="M10.9 13.1l8.3-8.3M15.6 8.4l2.5 2.5M13.2 10.8l1.8 1.8"/></g>
-    </symbol>
     <symbol id="feature-snapshot" viewBox="0 0 24 24">
         <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.4 12a7.6 7.6 0 1 0 2.5-5.6"/><path d="M4.1 3.9v3.4h3.4"/><path d="M12 8.1v4.2l2.8 1.7"/></g>
     </symbol>
@@ -78,51 +68,101 @@
     <symbol id="feature-network" viewBox="0 0 24 24">
         <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.7 2.7 2.7 13.3 0 16M12 4c-2.7 2.7-2.7 13.3 0 16"/></g>
     </symbol>
-    <symbol id="feature-usb" viewBox="0 0 24 24">
-        <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.6" y="9.4" width="8.8" height="9.2" rx="2.2"/><path d="M9.7 9.4V5.2h4.6v4.2M12 18.6v2.6"/></g>
+
+    <symbol id="guest-macos" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/>
     </symbol>
-    <symbol id="feature-prompt" viewBox="0 0 24 24">
-        <path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M5.5 7.5l5 4.5-5 4.5M13 17h5.5"/>
+    <symbol id="guest-linux" viewBox="0 0 24 24" fill="currentColor">
+        <path fill="none" stroke="currentColor" stroke-width="2.55" stroke-linecap="round" stroke-linejoin="round" d="m3.3 5.9 6.2 6.2-6.2 6.1m9.1.2h8.4"/>
+    </symbol>
+    <symbol id="guest-windows" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M1 1h10.2v10.2H1zm11.8 0H23v10.2H12.8zM1 12.8h10.2V23H1zm11.8 0H23V23H12.8z"/>
+    </symbol>
+    <symbol id="guest-ubuntu" viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.7"/><g transform="rotate(0 12 12)"><circle cx="2.8" cy="12" r="3.15" fill="var(--cut)"/><circle cx="2.8" cy="12" r="2"/><path d="M18 12h4" stroke="var(--cut)" stroke-width="1"/></g><g transform="rotate(120 12 12)"><circle cx="2.8" cy="12" r="3.15" fill="var(--cut)"/><circle cx="2.8" cy="12" r="2"/><path d="M18 12h4" stroke="var(--cut)" stroke-width="1"/></g><g transform="rotate(240 12 12)"><circle cx="2.8" cy="12" r="3.15" fill="var(--cut)"/><circle cx="2.8" cy="12" r="2"/><path d="M18 12h4" stroke="var(--cut)" stroke-width="1"/></g>
+    </symbol>
+    <symbol id="guest-debian" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M11.5 23C4.8 21.3 1.7 14.3 3.6 8 5-1.1 18.5-2 20.5 7.9c1.3 7-5.6 11.9-10.6 8.1-3.7-2.8-2.1-9 2.3-8.5-3.8 1.3-3.4 6.7.4 7.4 6 1.2 8-7.5 2.5-10.1 4.3 2.3 2.8 8-.5 8.9 1.4-.7 2-1.7 2.2-2.6.7-6.1-6.2-8.5-9.4-4.2l.7-1.7c-4.6 3.3-3.4 11.3.8 14.1L6.2 18c.6 1.7 3.2 4 5.3 5z"/>
+    </symbol>
+    <symbol id="guest-fedora" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 1C6 1 1 6 1 12v8q0 3 3 3h8a11 11 0 1 0 0-22Z"/><path d="M17.9 7.5C17 5 12 5 12 9v6c0 3.7-6 4.2-6 .1C6 12 8.5 12 10 12h5" fill="none" stroke="var(--cut)" stroke-width="2.1" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="guest-arch" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M12 .4c-1.1 2.7-1.9 4.4-3 6.6l3.7 3.2-4.5-2A122 122 0 0 1 .5 22.8a34 34 0 0 1 8.6-4.2c-.1-5.7 5.8-5.7 5.8 0 3 .9 5.8 2.3 8.6 4.2L20 16.9 16.4 15l2.8.7A118 118 0 0 1 12 .4Z"/>
+    </symbol>
+    <symbol id="chevron" viewBox="0 0 24 24" fill="currentColor">
+        <path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="expand" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M5 12h14M12 5v14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="copy" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M11 8h8q2 0 2 2v10q0 2-2 2h-9q-2 0-2-2V10q0-2 3-2ZM15 5V4q0-2-2-2H5Q3 2 3 4v10q0 2 2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
     </symbol>
 </svg>
 
-<section class="hero" data-hero data-panel-state="open">
-    <div class="sky" aria-hidden="true">
-        <div class="sky-night">
-            <i class="stars stars-far"></i>
-            <i class="stars stars-mid"></i>
-            <i class="stars stars-near"></i>
-        </div>
-        <div class="sky-day">
-            <i class="cloud cloud-far"></i>
-            <i class="cloud cloud-mid"></i>
-            <i class="cloud cloud-near"></i>
-        </div>
-    </div>
-
-    <div class="hero-inner">
-        <header class="menubar">
-            <a class="site-brand" href="/"><img src="/assets/logo.svg" alt="" width="24" height="24">{{site.name}}</a>
-            <nav class="site-nav" aria-label="Site">
-                <a href="#features">Features</a>
-                <a href="/docs/">Docs</a>
-                <a href="{{site.repository}}">GitHub</a>
-            </nav>
-            <div class="menubar-extras">
-                <button type="button" class="menubar-extra menubar-swiftvm" data-panel-toggle aria-expanded="true" aria-controls="panel" aria-label="{{site.name}}: {{panel.headline}}">
-                    <svg width="16" height="13.5" aria-hidden="true" focusable="false"><use href="#symbol-windows"/></svg>
-                </button>
-                <span class="menubar-extra menubar-optional" aria-hidden="true"><svg width="22" height="15"><use href="#symbol-input"/></svg></span>
-                <span class="menubar-extra menubar-optional" aria-hidden="true"><svg width="15" height="15"><use href="#symbol-search"/></svg></span>
-                <span class="menubar-extra" aria-hidden="true"><svg width="18" height="14"><use href="#symbol-wifi"/></svg></span>
-                <span class="menubar-extra" aria-hidden="true"><svg width="16" height="13.5"><use href="#symbol-controls"/></svg></span>
-                {{appearance}}
-                <span class="menubar-extra menubar-clock" aria-hidden="true" data-clock>9:41 AM</span>
+<main id="main">
+    <section class="wrap hardware">
+        <div class="caption">
+            <h1>Virtual machines<br> for Apple silicon.</h1>
+            <p>Run macOS, Linux, and Windows 11 for Arm from your menu bar or terminal. Free and open source.</p>
+            <div class="actions">
+                <a class="action primary" href="{{site.download}}"><svg aria-hidden="true"><use href="#guest-macos"/></svg>Download for Mac</a>
+                <a href="{{doc:user-guide/getting-started.md}}" class="action secondary">Quick start<svg aria-hidden="true"><use href="#chevron"/></svg></a>
             </div>
-        </header>
+            <div class="brew">
+                <svg aria-hidden="true"><use href="#guest-linux"/></svg>
+                <code>{{site.brew}}</code>
+                <button type="button" class="copy" data-copy aria-label="Copy the Homebrew command"><span>Copy</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
+            </div>
+        </div>
+        <figure class="stack">
+            <img src="/assets/stack.jpg" alt="Three suspended layers of crystal, one per guest system." width="1254" height="1254" fetchpriority="high">
+        </figure>
+    </section>
 
-        <div class="panel-slot">
-            <div class="panel-scale">
+    <nav class="wrap systems" aria-label="Explore supported systems">
+        <a href="{{doc:features/macos-guests.md}}" data-guest="macos"><span class="os-icon os-macos"><svg aria-hidden="true"><use href="#guest-macos"/></svg></span><span>macOS</span></a>
+        <a href="{{doc:features/windows-guests.md}}" data-guest="windows"><span class="os-icon os-windows"><svg aria-hidden="true"><use href="#guest-windows"/></svg></span><span>Windows 11</span></a>
+        <a href="{{doc:features/linux-guests.md}}" data-guest="ubuntu"><span class="os-icon os-ubuntu"><svg aria-hidden="true"><use href="#guest-ubuntu"/></svg></span><span>Ubuntu</span></a>
+        <a href="{{doc:features/linux-guests.md}}" data-guest="debian"><span class="os-icon os-debian"><svg aria-hidden="true"><use href="#guest-debian"/></svg></span><span>Debian</span></a>
+        <a href="{{doc:features/linux-guests.md}}" data-guest="fedora"><span class="os-icon os-fedora"><svg aria-hidden="true"><use href="#guest-fedora"/></svg></span><span>Fedora</span></a>
+        <a href="{{doc:features/linux-guests.md}}" data-guest="arch"><span class="os-icon os-arch"><svg aria-hidden="true"><use href="#guest-arch"/></svg></span><span>Arch Linux</span></a>
+    </nav>
+
+    <section class="wrap section" id="features">
+        <div>
+            <h2>Control from<br> the menu bar.</h2>
+            <p class="lead">One panel for every machine. Try starting Ubuntu or suspending macOS in the demo.</p>
+            <div class="folds">
+                <details name="functions" open>
+                    <summary><svg aria-hidden="true"><use href="#feature-snapshot"/></svg><span>Snapshots and templates</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                    <p>Save a working setup before you change it. Roll back with a <a href="{{doc:features/snapshots.md}}">snapshot</a> or use a <a href="{{doc:features/templates.md}}">template</a> to start another machine.</p>
+                </details>
+                <details name="functions">
+                    <summary><svg aria-hidden="true"><use href="#feature-folder"/></svg><span>Shared files and clipboard</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                    <p>Choose which <a href="{{doc:features/sharing.md}}">folders to share</a> with a guest. Copy and paste between desktops, or connect a <a href="{{doc:features/usb-devices.md}}">USB device</a> to macOS or Linux.</p>
+                </details>
+                <details name="functions">
+                    <summary><svg aria-hidden="true"><use href="#feature-suspend"/></svg><span>Suspend and resume</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                    <p><a href="{{doc:features/virtual-machines.md#power}}">Suspend a machine</a> to free up memory on your Mac. When you need it again, pick up where you left off.</p>
+                </details>
+                <details name="functions">
+                    <summary><svg aria-hidden="true"><use href="#feature-network"/></svg><span>Networking and SSH</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                    <p><a href="{{doc:features/networking.md}}">Forward a port</a> to a server in a guest, or enable <a href="{{doc:features/ssh.md}}">SSH by name</a> to connect without looking up an IP address.</p>
+                </details>
+            </div>
+        </div>
+        <div class="demo" data-panel-state="open">
+            <div class="macbar">
+                <div class="macleft" aria-hidden="true"><svg aria-hidden="true"><use href="#guest-macos"/></svg> Finder</div>
+                <button type="button" data-panel-toggle aria-expanded="true" aria-controls="panel" aria-label="{{site.name}}: {{panel.headline}}">
+                    <svg aria-hidden="true"><use href="#symbol-windows"/></svg>
+                </button>
+                <svg aria-hidden="true"><use href="#symbol-wifi"/></svg><svg aria-hidden="true"><use href="#symbol-search"/></svg><svg aria-hidden="true"><use href="#symbol-controls"/></svg>
+                <span aria-hidden="true">9:41 AM</span>
+            </div>
+            <div class="demo-body">
                 <div class="panel" id="panel" data-panel role="group" aria-label="A demonstration of the SwiftVM menu bar panel">
                     <div class="pn-header">
                         <div class="pn-heading">
@@ -138,155 +178,157 @@
                     </div>
                     <div class="pn-divider"></div>
                     <div class="pn-footer">
-                        <button type="button" data-action="close">Settings…</button>
+                        <button type="button" data-action="dismiss">Settings…</button>
                         <button type="button" data-action="close">Quit {{site.name}}</button>
                     </div>
                 </div>
             </div>
         </div>
+    </section>
 
-        <div class="hero-copy">
-            <h1>Virtual machines that live in your menu bar.</h1>
-            <p class="hero-lead">{{site.description}}</p>
-            <div class="hero-actions">
-                <a class="button button-primary" href="{{site.download}}">Download for macOS</a>
-                <a class="button button-glass" href="{{doc:user-guide/getting-started.md}}">Get started</a>
+    <section class="wrap section" id="terminal">
+        <div>
+            <h2>Script the same<br> machines.</h2>
+            <p class="lead">The <code>swiftvm</code> command works with or without the app. Manage guests, run scripts, or let an AI agent use a desktop through MCP.</p>
+            <div class="links">
+                <a class="read" href="{{doc:features/command-line.md}}">Command reference<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+                <a class="read" href="{{doc:features/automation.md}}">Automation and MCP<svg aria-hidden="true"><use href="#chevron"/></svg></a>
             </div>
-            <div class="command command-glass">
+        </div>
+        <div class="console">
+            <div class="examples" role="group" aria-label="Command examples">
+                <button type="button" aria-controls="create" aria-pressed="true">Create a server</button>
+                <button type="button" aria-controls="share" aria-pressed="false">Share a project</button>
+                <button type="button" aria-controls="snapshot" aria-pressed="false">Take a snapshot</button>
+            </div>
+            <div class="terminal">
+                <div class="terminal-title">
+                    <i></i><i></i><i></i><span>swiftvm — zsh</span>
+                    <button type="button" class="copy" data-copy aria-label="Copy commands"><span>Copy</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
+                </div>
+                <div class="session" id="create">
+                    <pre><code><span>swiftvm create ubuntu-26.04 --name <b>"Web Server"</b></span>
+<span>swiftvm wait web-server</span>
+<span>swiftvm ssh web-server</span></code></pre>
+                    <p>Let Quick Create download Ubuntu and set up your account. Wait for the guest to finish, then connect over SSH.</p>
+                </div>
+                <div class="session" id="share">
+                    <pre><code><span>swiftvm share web-server ~/Projects</span>
+<span>swiftvm forward web-server 8080:80</span></code></pre>
+                    <p>Mount your Mac’s Projects folder in the guest. Forward port 8080 on the Mac to port 80 on the guest.</p>
+                </div>
+                <div class="session" id="snapshot">
+                    <pre><code><span>swiftvm snapshot web-server <b>"Before upgrade"</b></span></code></pre>
+                    <p>Save the state of your server before the next upgrade. Restore it from the panel if you need to go back.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="wrap section" id="questions">
+        <h2>Before you install.</h2>
+        <div class="folds">
+            <details name="faq">
+                <summary><span>What do I need to run SwiftVM?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                <p>SwiftVM runs on {{site.requirements}}. You’ll also need space for installers, guest disks, and any snapshots you keep. <a href="{{doc:user-guide/getting-started.md}}">See the installation guide</a>.</p>
+            </details>
+            <details name="faq">
+                <summary><span>Which operating systems can I install?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                <p>Choose <a href="{{doc:features/macos-guests.md}}">macOS</a>, <a href="{{doc:features/linux-guests.md}}">ARM64 Linux</a>, or <a href="{{doc:features/windows-guests.md}}">Windows 11 for Arm</a>. SwiftVM can download installers and prepare the guest account for you.</p>
+            </details>
+            <details name="faq">
+                <summary><span>How does virtualization work?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                <p>SwiftVM uses Apple’s Virtualization framework for macOS and Linux, and bundles QEMU for Windows. Each machine’s disk and settings stay together in a <code>.swiftvm</code> package on your Mac. <a href="{{doc:tech/architecture.md}}">Explore the architecture</a> or <a href="{{doc:tech/building.md}}">build SwiftVM yourself</a>.</p>
+            </details>
+            <details name="faq">
+                <summary><span>Is SwiftVM free?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                <p>Yes. The app is <a href="{{site.repository}}">open source</a> under the Apache 2.0 license. You’ll need your own Windows license to activate a Windows guest.</p>
+            </details>
+            <details name="faq">
+                <summary><span>Can I use SwiftVM without the app?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                <p id="svm">Yes. <code>swiftvm</code> runs macOS, Linux and Windows virtual machines on your Mac, and they keep running when you close Terminal. To install just the command line, run <code>{{site.brewTap}}</code> first. <a href="{{doc:features/command-line.md#install}}">Installation options</a></p>
+                <div class="brew">
+                    <code>{{site.cliInstall}}</code>
+                    <button type="button" class="copy" data-copy aria-label="Copy the command that installs the SwiftVM CLI"><span>Copy</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
+                </div>
+                <pre><code>swiftvm list
+swiftvm start dev
+swiftvm wait dev
+swiftvm exec dev -- uname -sm
+swiftvm ssh dev</code></pre>
+            </details>
+        </div>
+    </section>
+
+    <section class="wrap" id="install">
+        <div>
+            {{logo}}
+            <h2>Install {{site.name}}</h2>
+            <p>Requires {{site.requirements}}.</p>
+        </div>
+        <div>
+            <a class="action primary" href="{{site.download}}"><svg aria-hidden="true"><use href="#guest-macos"/></svg>Download for Mac</a>
+            <div class="brew">
+                <svg aria-hidden="true"><use href="#guest-linux"/></svg>
                 <code>{{site.brew}}</code>
-                <button type="button" class="command-copy" data-copy="{{site.brew}}" aria-label="Copy the Homebrew command">Copy</button>
+                <button type="button" class="copy" data-copy aria-label="Copy the Homebrew command"><span>Copy</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
             </div>
-            <p class="hero-note">Free and open source · {{site.requirements}}</p>
         </div>
-    </div>
-</section>
+    </section>
+</main>
 
-<section class="section" id="features">
-    <div class="container">
-        <h2>What SwiftVM does</h2>
-        <p class="section-lead">Guests that set themselves up, and everything you need to work with them.</p>
-        <div class="features">
-            <a class="feature" href="{{doc:features/macos-guests.md}}">
-                <span class="feature-tile tile-blue"><svg aria-hidden="true"><use href="#symbol-apple"/></svg></span>
-                <h3>macOS guests</h3>
-                <p>SwiftVM installs macOS from Apple and, from macOS 27 on, sets it up for you. No setup assistant to click through.</p>
-            </a>
-            <a class="feature" href="{{doc:features/linux-guests.md}}">
-                <span class="feature-tile tile-orange"><svg aria-hidden="true"><use href="#feature-terminal"/></svg></span>
-                <h3>Linux guests</h3>
-                <p>Ubuntu, Debian, Fedora and Arch Linux from a ready-made image, with automatic setup and desktops from GNOME to Omarchy. Or install another ARM64 distribution from its installer disc.</p>
-            </a>
-            <a class="feature" href="{{doc:features/ssh.md}}">
-                <span class="feature-tile tile-green"><svg aria-hidden="true"><use href="#feature-key"/></svg></span>
-                <h3>SSH by name</h3>
-                <p>Enable SSH integration and run <code>ssh web-server</code> from your Mac, without looking up addresses.</p>
-            </a>
-            <a class="feature" href="{{doc:features/snapshots.md}}">
-                <span class="feature-tile tile-indigo"><svg aria-hidden="true"><use href="#feature-snapshot"/></svg></span>
-                <h3>Snapshots and duplicates</h3>
-                <p>Keep a machine as it is, and come back to it later. On the same APFS volume, duplicates share unchanged disk blocks.</p>
-            </a>
-            <a class="feature" href="{{doc:features/virtual-machines.md#power}}">
-                <span class="feature-tile tile-graphite"><svg aria-hidden="true"><use href="#feature-suspend"/></svg></span>
-                <h3>Suspend and resume</h3>
-                <p>Save a machine's memory to disk and free your Mac's. It continues where it was the next time you start it.</p>
-            </a>
-            <a class="feature" href="{{doc:features/sharing.md}}">
-                <span class="feature-tile tile-teal"><svg aria-hidden="true"><use href="#feature-folder"/></svg></span>
-                <h3>Shared folders and clipboard</h3>
-                <p>Open folders of your Mac in the guest, and copy and paste between the two.</p>
-            </a>
-            <a class="feature" href="{{doc:features/networking.md}}">
-                <span class="feature-tile tile-cyan"><svg aria-hidden="true"><use href="#feature-network"/></svg></span>
-                <h3>Networking</h3>
-                <p>Reach guests on SwiftVM's shared network, with reserved addresses and port forwarding for their services.</p>
-            </a>
-            <a class="feature" href="{{doc:features/usb-devices.md}}">
-                <span class="feature-tile tile-red"><svg aria-hidden="true"><use href="#feature-usb"/></svg></span>
-                <h3>USB devices and disk images</h3>
-                <p>Hand a physical USB device to a running macOS or Linux guest. Attach disc and disk images in any guest.</p>
-            </a>
-            <a class="feature" href="{{doc:features/command-line.md}}">
-                <span class="feature-tile tile-black"><svg aria-hidden="true"><use href="#feature-prompt"/></svg></span>
-                <h3>Command line</h3>
-                <p>Create and manage machines, run guest commands, and automate their screens with <code>swiftvm</code>.</p>
-            </a>
-        </div>
+<dialog class="guest-sheet" id="guests" aria-label="Guest systems">
+    <form method="dialog">
+        <button class="dismiss" aria-label="Close guest information">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+    </form>
+    <section class="guest-info" data-os="macos" hidden>
+        <span class="os-icon os-macos"><svg aria-hidden="true"><use href="#guest-macos"/></svg></span>
+        <h2>macOS</h2>
+        <p>Get a clean Mac for a build or a beta. SwiftVM downloads macOS from Apple and sets up your account automatically on macOS 27 and later.</p>
+        <a class="read" href="{{doc:features/macos-guests.md}}">Set up macOS<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <section class="guest-info" data-os="linux" hidden>
+        <span class="os-icon os-linux"><svg aria-hidden="true"><use href="#guest-linux"/></svg></span>
+        <h2>Linux</h2>
+        <p>Create an ARM64 server from Ubuntu, Debian, Fedora or Arch Linux. Select a desktop such as GNOME or KDE Plasma during setup, or bring your own installer.</p>
+        <a class="read" href="{{doc:features/linux-guests.md}}">Set up Linux<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <section class="guest-info" data-os="windows" hidden>
+        <span class="os-icon os-windows"><svg aria-hidden="true"><use href="#guest-windows"/></svg></span>
+        <h2>Windows 11</h2>
+        <p>SwiftVM downloads Windows 11 for Arm from Microsoft, installs the drivers and signs you in. Bring your own Windows license to activate it.</p>
+        <a class="read" href="{{doc:features/windows-guests.md}}">Set up Windows<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <section class="guest-info" data-os="ubuntu" hidden>
+        <span class="os-icon os-ubuntu"><svg aria-hidden="true"><use href="#guest-ubuntu"/></svg></span>
+        <h2>Ubuntu</h2>
+        <p>Choose Ubuntu 26.04 LTS or 24.04 LTS. Start with a server, or add a GNOME, KDE Plasma, Xfce or Cinnamon desktop during setup.</p>
+        <a class="read" href="{{doc:features/linux-guests.md}}">Set up Ubuntu<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <section class="guest-info" data-os="debian" hidden>
+        <span class="os-icon os-debian"><svg aria-hidden="true"><use href="#guest-debian"/></svg></span>
+        <h2>Debian</h2>
+        <p>Start a Debian 13 server from a cloud image. Add a desktop or a setup script for Docker when you create the machine.</p>
+        <a class="read" href="{{doc:features/linux-guests.md}}">Set up Debian<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <section class="guest-info" data-os="fedora" hidden>
+        <span class="os-icon os-fedora"><svg aria-hidden="true"><use href="#guest-fedora"/></svg></span>
+        <h2>Fedora</h2>
+        <p>Create a Fedora 45 guest with your account and SSH key ready. Add a desktop like GNOME during setup.</p>
+        <a class="read" href="{{doc:features/linux-guests.md}}">Set up Fedora<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <section class="guest-info" data-os="arch" hidden>
+        <span class="os-icon os-arch"><svg aria-hidden="true"><use href="#guest-arch"/></svg></span>
+        <h2>Arch Linux</h2>
+        <p>Start with the Arch Linux ARM image. Add a setup script to install Hyprland or Omarchy on first boot.</p>
+        <a class="read" href="{{doc:features/linux-guests.md}}">Set up Arch Linux<svg aria-hidden="true"><use href="#chevron"/></svg></a>
+    </section>
+    <div class="other-guests">
+        <button type="button" data-guest="macos"><span class="os-icon os-macos"><svg aria-hidden="true"><use href="#guest-macos"/></svg></span>macOS</button>
+        <button type="button" data-guest="linux"><span class="os-icon os-linux"><svg aria-hidden="true"><use href="#guest-linux"/></svg></span>Linux</button>
+        <button type="button" data-guest="windows"><span class="os-icon os-windows"><svg aria-hidden="true"><use href="#guest-windows"/></svg></span>Windows 11</button>
     </div>
-</section>
-
-<section class="section section-tinted">
-    <div class="container split">
-        <div class="split-copy">
-            <h2>Or drive it from a terminal</h2>
-            <p class="section-lead">The app and <code>swiftvm</code> use the same daemon. Start a machine in the terminal and it appears in the menu bar panel.</p>
-            <p><a class="more" href="{{doc:features/command-line.md}}">Every command</a></p>
-        </div>
-        <div class="terminal" role="img" aria-label="A terminal running swiftvm commands">
-            <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>zsh</span></div>
-            <pre aria-hidden="true"><code><span class="prompt">%</span> swiftvm create ubuntu-26.04 --name <span class="string">"Web Server"</span>
-<span class="prompt">%</span> swiftvm wait web-server
-<span class="prompt">%</span> swiftvm share web-server ~/Projects
-<span class="prompt">%</span> swiftvm forward web-server 8080:80
-<span class="prompt">%</span> swiftvm snapshot web-server <span class="string">"Before upgrade"</span>
-<span class="prompt">%</span> swiftvm ssh web-server<span class="caret"></span></code></pre>
-        </div>
-    </div>
-    <div class="container split" id="svm">
-        <div class="split-copy">
-            <h2>SwiftVM without the app</h2>
-            <p class="section-lead"><code>swiftvm</code> runs macOS, Linux and Windows virtual machines on your Mac. They keep running when you close Terminal. To install just the command line, run <code>{{site.brewTap}}</code> first.</p>
-            <div class="command">
-                <code>{{site.cliInstall}}</code>
-                <button type="button" class="command-copy" data-copy="{{site.cliInstall}}" aria-label="Copy the command that installs the SwiftVM CLI">Copy</button>
-            </div>
-            <p class="split-links"><a class="more" href="{{doc:features/command-line.md#install}}">Installation options</a> <a class="more" href="{{site.repository}}">Source on GitHub</a></p>
-        </div>
-        <div class="terminal" role="img" aria-label="A Mac terminal listing machines, starting dev, waiting for it, running uname and connecting over SSH">
-            <div class="terminal-bar" aria-hidden="true"><i></i><i></i><i></i><span>zsh</span></div>
-            <pre aria-hidden="true"><code><span class="prompt">%</span> swiftvm list
-<span class="prompt">%</span> swiftvm start dev
-<span class="prompt">%</span> swiftvm wait dev
-<span class="prompt">%</span> swiftvm exec dev -- uname -sm
-Linux aarch64
-<span class="prompt">%</span> swiftvm ssh dev<span class="caret"></span></code></pre>
-        </div>
-    </div>
-</section>
-
-<section class="section">
-    <div class="container">
-        <h2>How it is built</h2>
-        <div class="principles">
-            <div class="principle">
-                <h3>Runs as your Mac user</h3>
-                <p>macOS and Linux guests use Apple's Virtualization framework. Windows uses bundled QEMU. Both run without root privileges on your Mac.</p>
-            </div>
-            <div class="principle">
-                <h3>A machine is a folder</h3>
-                <p>Its settings, disk, firmware, and snapshots live in one <code>.swiftvm</code> package. Copies on the same APFS volume share unchanged blocks.</p>
-            </div>
-            <div class="principle">
-                <h3>Open source</h3>
-                <p>Written in Swift and released under the Apache-2.0 license. Read the <a href="{{doc:tech/README.md}}">technical guide</a>, or <a href="{{doc:tech/building.md}}">build it yourself</a>.</p>
-            </div>
-        </div>
-    </div>
-</section>
-
-<section class="section section-tinted" id="install">
-    <div class="container install">
-        <img src="/assets/logo.svg" alt="" width="72" height="72">
-        <h2>Install SwiftVM</h2>
-        <p class="section-lead">SwiftVM runs on {{site.requirements}}.</p>
-        <div class="command">
-            <code>{{site.brew}}</code>
-            <button type="button" class="command-copy" data-copy="{{site.brew}}" aria-label="Copy the Homebrew command">Copy</button>
-        </div>
-        <p class="install-or">Or download the disk image from the latest release.</p>
-        <div class="hero-actions">
-            <a class="button button-primary" href="{{site.download}}">Download for macOS</a>
-            <a class="button button-plain" href="{{doc:user-guide/getting-started.md}}">Getting started</a>
-        </div>
-    </div>
-</section>
+</dialog>
+<div class="toast" role="status"></div>

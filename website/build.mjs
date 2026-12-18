@@ -14,8 +14,8 @@ import { site } from './lib/config.mjs'
 import { loadDocs, renderPage } from './lib/docs.mjs'
 import { llmsFull, llmsIndex } from './lib/llms.mjs'
 import { serve } from './lib/serve.mjs'
-import { starTiles } from './lib/stars.mjs'
-import { appearanceButton, docsIndex, docsPage, homePage, notFoundPage } from './lib/templates.mjs'
+import { githubStars } from './lib/stars.mjs'
+import { docsIndex, docsPage, githubLink, homePage, logo, notFoundPage } from './lib/templates.mjs'
 import { escapeHTML, headline, initialMachines, renderList } from './src/assets/panel.js'
 
 const website = path.dirname(fileURLToPath(import.meta.url))
@@ -40,7 +40,7 @@ function fillHome(template, { pages, problems }) {
     const values = {
         'panel.list': renderList({ machines }),
         'panel.headline': escapeHTML(headline(machines)),
-        appearance: appearanceButton('menubar-extra menubar-appearance'),
+        logo,
         ...Object.fromEntries(Object.entries(site).map(([key, value]) => [`site.${key}`, escapeHTML(value)])),
     }
     return template.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (match, key) => {
@@ -70,7 +70,8 @@ async function renderSite() {
     const files = new Map()
     const problems = []
 
-    const docs = await loadDocs(docsDirectory)
+    const [docs, stars] = await Promise.all([loadDocs(docsDirectory), githubStars(site.repository)])
+    const github = githubLink(stars)
     const attachments = new Set()
     const context = { ...docs, repositoryRoot, docsDirectory, site, problems, attachments }
 
@@ -80,14 +81,14 @@ async function renderSite() {
         const { html, hasDiagram } = renderPage(page, context)
         page.hasDiagram = hasDiagram
         if (files.has(page.file)) problems.push(`docs/${page.source} would be at ${page.url}, where another page already is`)
-        files.set(page.file, docsPage({ page, html, ...docs }))
+        files.set(page.file, docsPage({ page, html, github, ...docs }))
     }
     for (const page of docs.pages.values()) files.set(`docs/${page.source}`, page.text)
     for (const source of attachments) files.set(`docs/${source}`, await readFile(path.join(docsDirectory, ...source.split('/'))))
-    files.set('docs/index.html', docsIndex(docs))
+    files.set('docs/index.html', docsIndex({ ...docs, github }))
 
-    files.set('index.html', homePage(fillHome(await readFile(path.join(website, 'src/home.html'), 'utf8'), context)))
-    files.set('404.html', notFoundPage())
+    files.set('index.html', homePage(fillHome(await readFile(path.join(website, 'src/home.html'), 'utf8'), context), github))
+    files.set('404.html', notFoundPage(github))
     files.set('llms.txt', llmsIndex(docs))
     files.set('llms-full.txt', llmsFull(docs))
 
@@ -108,7 +109,6 @@ async function renderSite() {
         files.set(name, await readFile(path.join(website, 'src/static', name)))
     }
     files.set('assets/logo.svg', await readFile(path.join(repositoryRoot, 'assets/logo.svg')))
-    for (const [name, tile] of Object.entries(starTiles())) files.set(`assets/${name}`, tile)
     if (docs.ordered.some((page) => page.hasDiagram)) {
         const mermaid = path.join(website, 'node_modules/@mermaid-js/tiny/dist/mermaid.tiny.js')
         files.set('assets/vendor/mermaid.js', await readFile(mermaid))

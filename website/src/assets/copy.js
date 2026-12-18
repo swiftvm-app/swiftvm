@@ -18,22 +18,22 @@ function announce(text) {
  * @param text What to copy, or a function that works it out when the button is pressed.
  */
 export function makeCopyButton(button, text) {
-    const label = button.textContent
+    const caption = button.querySelector('span') ?? button
+    const label = caption.textContent
     let reset
     button.addEventListener('click', async () => {
         try {
             await navigator.clipboard.writeText(typeof text === 'function' ? text() : text)
+            caption.textContent = 'Copied'
         } catch {
-            // Without permission to write to the clipboard, the button has nothing to say.
-            return
+            caption.textContent = 'Copy failed'
         }
-        button.textContent = 'Copied'
-        button.classList.add('is-copied')
-        announce('Copied')
+        button.classList.add('has-feedback')
+        announce(caption.textContent)
         clearTimeout(reset)
         reset = setTimeout(() => {
-            button.textContent = label
-            button.classList.remove('is-copied')
+            caption.textContent = label
+            button.classList.remove('has-feedback')
             announce('')
         }, 1600)
     })

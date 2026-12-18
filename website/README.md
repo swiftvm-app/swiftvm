@@ -20,7 +20,7 @@ npm run build    # the site, in website/dist
 | | |
 | --- | --- |
 | `src/home.html` | The landing page. `{{doc:features/ssh.md}}` is a link to a page of `docs/` |
-| `src/assets/` | Stylesheets and scripts. `panel.js` draws the panel of the hero, for the build and for the page |
+| `src/assets/` | Stylesheets and scripts. `panel.js` draws the menu bar demo at build time and in the browser |
 | `src/static/` | Files that go to the site as they are |
 | `lib/` | The build: Markdown, navigation, the pages' frame, `llms.txt` |
 | `build.mjs` | Puts it all in `dist/` |
@@ -44,21 +44,26 @@ npm run build    # the site, in website/dist
 - **For language models.** `/llms.txt` lists every page, `/llms-full.txt` is
   all of them in one file, and every page is also there as Markdown, at
   `/docs/features/ssh.md`.
+- **GitHub stars.** The build asks GitHub once for the repository's star
+  count. If GitHub is unreachable or rate limited, the site still builds
+  and shows the GitHub link without a count.
 
-## The hero
+## The landing page and documentation
 
-The landing page's hero is the app's menu bar panel, made after
-[`App/MenuBar`](../App/MenuBar): the same sizes, labels, and menus. When the
-panel changes in the app, change it in `src/assets/panel.js` and
-`src/assets/home.css`.
+The landing page uses a dark background for the glass stack in
+`src/assets/stack.jpg`. The documentation follows the system appearance
+until a visitor switches it with the sun or moon in the header. The top
+layer of [the logo](../assets/logo.svg) takes its colour from the wordmark.
 
-It is night there in the dark appearance and day in the light one, and the
-panel is the app's in each. The page follows the system until a visitor turns
-it with the sun or moon in the menu bar. Every colour that differs between the
-two is written once, as `light-dark()`.
+The menu bar demo in the Features section follows
+[`App/MenuBar`](../App/MenuBar). When the panel changes in the app, change
+it in `src/assets/panel.js` and `src/assets/home.css` too.
 
-`src/static/og.jpg`, the picture that stands for the site where a link to it is
-shared, is a capture of the hero at 1200 × 630.
+The guide search matches words in the section, title and description of
+each link on the documentation index. It runs in the browser.
+
+`src/static/og.jpg` is the 1200 × 630 preview for shared links. It shows
+the landing page without its navigation or install buttons.
 
 ## Deploying
 
