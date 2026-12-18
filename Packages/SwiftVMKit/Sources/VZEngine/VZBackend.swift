@@ -1,7 +1,9 @@
 import AccessoryAccess
-import AppKit
 import DiskTools
+import Foundation
 import GuestChannel
+import IOSurface
+import SwiftVMProtocol
 import VMCore
 import Virtualization
 
@@ -16,10 +18,9 @@ public final class VZBackend: NSObject, VMBackend {
     private let ownership: PackageOwnership
     /// Creates a fresh attachment when an interface is plugged back in.
     private let attachmentProvider: @MainActor (NetworkInterfaceConfiguration) throws -> VZNetworkDeviceAttachment
-    private var view: VZVirtualMachineView?
     /// The display, the mouse and the keyboard for the app's own use, from when it first asks for them.
     private var desk: MachineDesk?
-    private var capturesSystemKeys: Bool
+    private var automationUsers = 0
     /// The interfaces whose cable is out because the user pulled it.
     private var unpluggedInterfaces: Set<UUID>
     /// Finds what the system knows a USB device of this Mac by, which is what the guest is handed.
@@ -45,7 +46,6 @@ public final class VZBackend: NSObject, VMBackend {
         self.vzConfiguration = vzConfiguration
         self.machineConfiguration = machineConfiguration
         self.ownership = ownership
-        self.capturesSystemKeys = machineConfiguration.keyboard.capturesSystemKeys
         self.unpluggedInterfaces = Set(machineConfiguration.networkInterfaces.filter { !$0.isConnected }.map(\.id))
         self.attachmentProvider = attachmentProvider
         self.usbAccessory = usbAccessory
@@ -60,18 +60,6 @@ public final class VZBackend: NSObject, VMBackend {
 
     // MARK: Display
 
-    public var displayView: NSView {
-        if let view {
-            return view
-        }
-        let view = VZVirtualMachineView()
-        view.virtualMachine = virtualMachine
-        view.capturesSystemKeys = capturesSystemKeys
-        view.automaticallyReconfiguresDisplay = machineConfiguration.display.automaticallyResizes
-        self.view = view
-        return view
-    }
-
     private var ownDesk: MachineDesk {
         if let desk {
             return desk
@@ -81,15 +69,33 @@ public final class VZBackend: NSObject, VMBackend {
         return desk
     }
 
+    package func attachDisplay(onFrame: @escaping (IOSurface, Double) -> Void) -> VZDisplay {
+        VZDisplay(desk: ownDesk, onFrame: onFrame, onDetach: { [weak self] in self?.releaseDeskIfIdle() })
+    }
+
+    /// Keep the automation cache until a viewer detaches. A screenshot or a key sequence
+    /// already using that same view must finish before we can take it away.
+    private func releaseDeskIfIdle() {
+        guard automationUsers == 0, desk?.display?.isEmpty == true else { return }
+        desk?.invalidate()
+        desk = nil
+    }
+
     public func frame() async throws -> ScreenFrame {
-        try await ownDesk.frame()
+        automationUsers += 1
+        defer { automationUsers -= 1; releaseDeskIfIdle() }
+        return try await ownDesk.frame()
     }
 
     public func pointer(_ request: GuestPointer, guestTurnsWheel: Bool) async throws {
+        automationUsers += 1
+        defer { automationUsers -= 1; releaseDeskIfIdle() }
         try await ownDesk.pointer(request, guestTurnsWheel: guestTurnsWheel)
     }
 
     public func keys(_ request: GuestJob.Keys) async throws {
+        automationUsers += 1
+        defer { automationUsers -= 1; releaseDeskIfIdle() }
         try await ownDesk.keys(request)
     }
 
@@ -200,8 +206,6 @@ public final class VZBackend: NSObject, VMBackend {
         for device in vzConfiguration.networkDevices {
             device.attachment = nil
         }
-        view?.virtualMachine = nil
-        view = nil
         desk?.invalidate()
         desk = nil
         // The machine has stopped, so nothing is being written any more. What a disk can't commit
@@ -231,11 +235,6 @@ public final class VZBackend: NSObject, VMBackend {
               let drive = controller.usbDevices.first(where: { $0.uuid == id })
         else { return }
         try await perform { controller.detach(device: drive, completionHandler: $0) }
-    }
-
-    public func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {
-        self.capturesSystemKeys = capturesSystemKeys
-        view?.capturesSystemKeys = capturesSystemKeys
     }
 
     // MARK: USB devices

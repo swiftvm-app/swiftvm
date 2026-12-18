@@ -1,0 +1,236 @@
+import AppKit
+import Observation
+import QEMUEngine
+import SwiftVMProtocol
+import VMCore
+import VZEngine
+import XPC
+
+/// The connection owns this attachment until detach, an XPC error or the end of this run.
+@MainActor
+final class DisplayAttachment {
+    private typealias Key = DisplayMessage
+    private var peer: xpc_connection_t?
+    private let host: MachineHost
+    private var display: VZDisplay?
+    private var qemu: QEMUDisplay?
+    private var windows: DisplayWindows?
+    private var machine: VirtualMachine?
+    private weak var backend: (any VMBackend)?
+    private var surfaces = DisplaySurfaces()
+    private var releaseTimer: Task<Void, Never>?
+    private let cursor = DisplayCursor()
+    private var observation: Task<Void, Never>?
+
+    init(peer: xpc_connection_t, host: MachineHost) {
+        self.peer = peer
+        self.host = host
+    }
+
+    private var isCurrent: Bool {
+        guard let backend, let machine else { return false }
+        return machine.displayBackend === backend
+    }
+
+    func receive(_ message: xpc_object_t) {
+        guard let peer else { return }
+        guard xpc_get_type(message) == XPC_TYPE_DICTIONARY,
+              DisplayListener.accepts(peerUID: { xpc_connection_get_euid(peer) }) else {
+            detach(reply: false)
+            return
+        }
+        let what = string(message, Key.what)
+        if what == Key.detach { detach(); return }
+        if what == Key.attach {
+            if let reason = Self.versionProblem(message) { detach(reason: reason); return }
+            guard machine == nil, !host.isClosingDown, !host.isQuittingUnattended,
+                  let id = UUID(uuidString: string(message, Key.machineID)),
+                  let machine = host.library.machine(id: id),
+                  let backend = machine.displayBackend else { detach(); return }
+            self.machine = machine
+            self.backend = backend
+            if let backend = backend as? VZBackend {
+                display = backend.attachDisplay { [weak self] surface, scale in
+                    self?.offer(surface, scale: scale)
+                }
+                cursor.replay(for: backend, to: peer)
+            } else if let source = (backend as? QEMUBackend)?.displays {
+                qemu = source.attach { [weak self] picture, scale, damage, alpha in
+                    self?.offer(picture.surface, scale: scale, damage: damage, alpha: alpha)
+                } cursor: { [weak self] shape in
+                    guard let self, let peer = self.peer, isCurrent else { return }
+                    cursor.send(shape, to: peer)
+                }
+            } else {
+                detach()
+                return
+            }
+            // Detach when the run ends even if the picture and input are idle.
+            observation = Task { [weak self] in
+                let access = Observations { self?.isCurrent == true }
+                for await allowed in access where !allowed {
+                    self?.detach()
+                    break
+                }
+            }
+            return
+        }
+        guard let machine, isCurrent else { detach(); return }
+        switch what {
+        case Key.release:
+            guard !surfaces.timedOut else { detachForTimeout(); return }
+            surfaces.release(xpc_dictionary_get_int64(message, Key.sequence), to: peer)
+        case Key.focusLost:
+            display?.focusLost()
+            qemu?.controls.focusLost()
+        case Key.resize:
+            let width = xpc_dictionary_get_int64(message, Key.width)
+            let height = xpc_dictionary_get_int64(message, Key.height)
+            let scale = xpc_dictionary_get_double(message, Key.scale)
+            guard (1...16384).contains(width), (1...16384).contains(height), scale.isFinite, scale > 0 else { return }
+            if let qemu, scale <= 16 { qemu.resize(width: Int(width), height: Int(height), scale: scale) }
+            display?.resize(CGSize(width: Int(width), height: Int(height)), scale: scale) { [weak self] error in
+                self?.machine?.lastError = VMErrorInfo(title: "Couldn't resize the display", message: error.localizedDescription)
+            }
+        case Key.regions:
+            if let active = DisplayWindows.hasRegions(message) { qemu?.setRegions(active) }
+        case Key.windows:
+            guard let qemu else { return }
+            if xpc_dictionary_get_bool(message, Key.enabled) {
+                guard windows == nil, machine.canShowGuestWindows else { return }
+                windows = DisplayWindows(machine: machine, display: qemu) { [weak self] event in
+                    guard let self, let peer = self.peer, isCurrent else { return }
+                    xpc_connection_send_message(peer, event)
+                }
+            } else {
+                windows?.stop()
+                windows = nil
+            }
+        case Key.activateWindow, Key.moveWindow, Key.resizeWindow, Key.hitTest:
+            windows?.receive(what, message)
+        default:
+            do { try input(what, message) }
+            catch { detach() }
+        }
+    }
+
+    static func versionProblem(_ message: xpc_object_t) -> String? {
+        guard let field = xpc_dictionary_get_value(message, Key.protocolVersion), xpc_get_type(field) == XPC_TYPE_INT64 else {
+            return "Display attach requires protocol version \(ProtocolHello.currentVersion) as a signed integer."
+        }
+        let version = xpc_int64_get_value(field)
+        guard version == ProtocolHello.currentVersion else {
+            return "Unsupported display protocol version \(version). This daemon expects version \(ProtocolHello.currentVersion)."
+        }
+        return nil
+    }
+
+    private func offer(_ surface: IOSurface, scale: Double, damage: CGRect? = nil, alpha: String = "opaque") {
+        guard let peer, isCurrent else { return }
+        surfaces.offer(surface, scale: scale, damage: damage, alpha: alpha, to: peer)
+        // One sleeper per viewer checks the current frame at the previous deadline.
+        // A busy display needs no task per frame and an idle one stops waking.
+        guard releaseTimer == nil else { return }
+        releaseTimer = Task { [weak self] in
+            while let deadline = self?.surfaces.releaseDeadline {
+                do { try await Task.sleep(until: deadline) } catch { return }
+                if self?.surfaces.timedOut == true { self?.detachForTimeout(); return }
+            }
+            self?.releaseTimer = nil
+        }
+    }
+
+    private func detachForTimeout() {
+        detach(reason: "The viewer did not release a display frame within two seconds.")
+    }
+
+    private func detach(reply: Bool = true, reason: String? = nil) {
+        guard let peer else { return }
+        self.peer = nil
+        releaseTimer?.cancel()
+        observation?.cancel()
+        cursor.stop()
+        windows?.stop()
+        windows = nil
+        qemu?.detach()
+        qemu = nil
+        display?.detach()
+        display = nil
+        machine = nil
+        surfaces = DisplaySurfaces()
+        if reply {
+            let message = displayMessage(Key.detach)
+            if let reason { xpc_dictionary_set_string(message, Key.reason, reason) }
+            xpc_connection_send_message(peer, message)
+            xpc_connection_send_barrier(peer) { xpc_connection_cancel(peer) }
+            // A hung peer's full receive queue can prevent the send barrier from running.
+            if reason != nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { xpc_connection_cancel(peer) }
+            }
+        } else {
+            xpc_connection_cancel(peer)
+        }
+    }
+
+    private func string(_ message: xpc_object_t, _ key: String) -> String {
+        xpc_dictionary_get_string(message, key).map { String(cString: $0) } ?? ""
+    }
+
+    private func input(_ what: String, _ message: xpc_object_t) throws {
+        func integer(_ key: String) -> Int { Int(xpc_dictionary_get_int64(message, key)) }
+        func number(_ key: String) -> Double? {
+            guard let field = xpc_dictionary_get_value(message, key), xpc_get_type(field) == XPC_TYPE_DOUBLE else { return nil }
+            let value = xpc_double_get_value(field)
+            return value.isFinite ? value : nil
+        }
+        let flags = NSEvent.ModifierFlags(rawValue: UInt(bitPattern: integer(Key.modifiers)))
+        let action = string(message, Key.action)
+        if what == Key.key {
+            guard let field = xpc_dictionary_get_value(message, Key.keyCode), xpc_get_type(field) == XPC_TYPE_INT64,
+                  let code = UInt16(exactly: xpc_int64_get_value(field)) else { return }
+            let type: NSEvent.EventType
+            switch action {
+            case "down": type = .keyDown
+            case "up": type = .keyUp
+            case "flagsChanged": type = .flagsChanged
+            default: return
+            }
+            qemu?.controls.key(type, code: code, flags: flags, repeating: xpc_dictionary_get_bool(message, Key.isRepeat))
+            try display?.key(
+                type, code: code, flags: flags, characters: string(message, Key.characters),
+                ignoringModifiers: string(message, Key.charactersIgnoringModifiers), repeating: xpc_dictionary_get_bool(message, Key.isRepeat)
+            )
+            return
+        }
+        guard let x = number(Key.x), let y = number(Key.y) else { return }
+        let point = CGPoint(x: x, y: y)
+        let phase = NSEvent.Phase(rawValue: UInt(bitPattern: integer(Key.phase)))
+        switch what {
+        case Key.pointer:
+            if let qemu {
+                guard ["enter", "move", "down", "drag", "up"].contains(action) else { return }
+                qemu.controls.pointer(action, at: point, buttons: integer(Key.buttons), flags: flags)
+                return
+            }
+            try display?.pointer(
+                action, at: point, buttons: integer(Key.buttons), button: integer(Key.button),
+                count: min(3, max(1, integer(Key.clickCount))), flags: flags
+            )
+            if action == "enter", let peer { cursor.start(peer) }
+            if action == "exit" { cursor.stop() }
+        case Key.scroll:
+            guard let dx = number(Key.deltaX), let dy = number(Key.deltaY), abs(dx) <= 1_000_000, abs(dy) <= 1_000_000 else { return }
+            qemu?.controls.scroll(
+                at: point, delta: CGPoint(x: dx, y: dy), precise: xpc_dictionary_get_bool(message, Key.precise), startsGesture: phase == .began
+            )
+            try display?.scroll(
+                at: point, delta: CGPoint(x: dx, y: dy), precise: xpc_dictionary_get_bool(message, Key.precise),
+                phase: phase, momentum: NSEvent.Phase(rawValue: UInt(bitPattern: integer(Key.momentumPhase))), flags: flags
+            )
+        case Key.magnify:
+            guard let amount = number(Key.magnification) else { return }
+            display?.magnify(at: point, by: amount, phase: phase, flags: flags)
+        default: break
+        }
+    }
+}

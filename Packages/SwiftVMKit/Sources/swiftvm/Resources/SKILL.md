@@ -5,8 +5,11 @@ description: Control SwiftVM virtual machines (macOS, Windows, Linux) from the M
 
 # SwiftVM
 
-`swiftvm` drives the virtual machines of the SwiftVM app on this Mac. The app has to be running. Commands
-reach the guest over the hypervisor: no network or SSH key is needed. This file matches the installed
+`swiftvm` works without the app on macOS. Run `brew install --cask swiftvm-app/tap/swiftvm-cli` or unpack the release and link `SwiftVM Host.app/Contents/MacOS/swiftvm` onto your `PATH`.
+The daemon starts on demand and exits after five idle minutes. Choose **Leave Running** when quitting the app to keep machines running.
+`swiftvm daemon start` waits for it, `swiftvm daemon stop` stops it, and `swiftvm quit` also quits the app. A newer CLI upgrades an idle daemon. `swiftvm daemon status` reports pending upgrades on stderr.
+Commands reach the guest over the hypervisor
+without a network or SSH key. This file matches the installed
 `swiftvm`: `swiftvm skill` prints it again, `swiftvm help <command>` has every option.
 
 ## Choose the shortest way
@@ -20,6 +23,7 @@ reach the guest over the hypervisor: no network or SSH key is needed. This file 
 
 ```bash
 swiftvm list
+swiftvm watch --json          # one snapshot, then one JSON event per change until Ctrl-C. Omit --json for short lines
 swiftvm create ubuntu-24.04 --name box --user username --script gnome --password-stdin < /secure/guest-password   # or macos, windows
 swiftvm wait box              # until set up and ready, restarts included; run it again if it times out
 swiftvm start box; swiftvm stop box; swiftvm snapshot box before-risky; swiftvm revert box before-risky

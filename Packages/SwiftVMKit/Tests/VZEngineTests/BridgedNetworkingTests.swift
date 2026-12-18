@@ -1,5 +1,5 @@
+import SwiftVMProtocol
 import Testing
-import VMCore
 import VMNetworking
 @testable import VZEngine
 

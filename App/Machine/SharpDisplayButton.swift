@@ -1,15 +1,15 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// The title bar's way back to a sharp picture, for a guest whose display takes a new size only as it
-/// starts (``VirtualMachine/startsAtDisplaySize``) and whose window has since changed size: the window
+/// starts (``MachineSnapshot/startsAtDisplaySize``) and whose window has since changed size: the window
 /// shows that display scaled until either fits the other again.
 struct SharpDisplayButton: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
     /// Gives the window the size that shows the guest's display pixel for pixel.
     let onReturnToSharpSize: () -> Void
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @State private var isShowingChoices = false
 
     var body: some View {
@@ -42,7 +42,7 @@ struct SharpDisplayButton: View {
                 Spacer()
                 Button("Restart at This Size") {
                     isShowingChoices = false
-                    restartAtWindowSize()
+                    client.perform(.restartAtWindowSize, on: machine)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
@@ -53,15 +53,5 @@ struct SharpDisplayButton: View {
         }
         .padding(16)
         .frame(width: 380)
-    }
-
-    private func restartAtWindowSize() {
-        do {
-            try machine.startAtWantedDisplaySize()
-        } catch {
-            machine.lastError = VMErrorInfo(title: "Couldn't save the new screen size", message: error.localizedDescription)
-            return
-        }
-        Task { await model.shutDown(machine, thenRestart: true) }
     }
 }

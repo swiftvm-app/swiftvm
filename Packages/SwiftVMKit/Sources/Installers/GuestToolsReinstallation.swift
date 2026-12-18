@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import GuestChannel
 import Observation
+import SwiftVMProtocol
 import VMCore
 
 /// Installs, including disc preparation, take turns per machine across the menus and command line.

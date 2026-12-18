@@ -1,6 +1,7 @@
 import Darwin
 import Darwin.membership
 import Foundation
+import SwiftVMProtocol
 import Synchronization
 
 /// Exclusive use of a package by a controller and its backends. The ownership file is never removed.

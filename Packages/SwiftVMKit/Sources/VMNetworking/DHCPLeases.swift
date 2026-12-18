@@ -1,5 +1,5 @@
 import Foundation
-import VMCore
+import SwiftVMProtocol
 
 /// Reads the system DHCP lease database to find the addresses a guest was given.
 public enum DHCPLeases {

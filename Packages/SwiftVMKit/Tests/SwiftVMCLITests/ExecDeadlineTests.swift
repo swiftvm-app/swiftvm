@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
-import VMControl
 @testable import SwiftVMCLI
 
 @Suite struct ExecDeadlineTests {

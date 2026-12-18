@@ -81,6 +81,7 @@ for Windows guests.
 | --- | --- |
 | `~/Library/Application Support/SwiftVM/Machines/` | One `<name>.swiftvm` package per machine, unless you [keep them elsewhere](#storage) |
 | `~/Library/Application Support/SwiftVM/library.json` | The list of your machines and where each one is |
+| `~/Library/Application Support/SwiftVM/settings.json` | The downloads folder, whether to delete machines immediately, and whether Windows machines always use DXMT |
 | `~/Library/Application Support/SwiftVM/library.lock` | Keeps two copies of SwiftVM from using the same data folder. Leave it in place, even after quitting |
 | `~/Library/Application Support/SwiftVM/Templates/` | One `<name>.swiftvmtemplate` package per [template](../features/templates.md), unless you [keep them elsewhere](#storage) |
 | `~/Library/Application Support/SwiftVM/templates.json` | Where templates are kept, once you have chosen another folder for them |
@@ -107,8 +108,9 @@ To back up a machine, shut it down and copy its package. To move one, use
 
 A machine can appear in two libraries. If SwiftVM says it's in use, shut it
 down in the copy that started it and wait for the engine to finish stopping.
-If the other copy changed its settings or saved new memory, quit and reopen
-this copy to see the current state. SwiftVM won't discard saved memory to
+If the other copy changed its settings or saved new memory, run
+[`swiftvm quit`](../features/command-line.md#quitting) for this library and
+reopen it to reload the machine. SwiftVM won't discard saved memory to
 start it. If SwiftVM couldn't update the machine's reserved network address
 while it was in use, it tries again when you start the machine here.
 

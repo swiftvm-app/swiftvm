@@ -1,5 +1,6 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 

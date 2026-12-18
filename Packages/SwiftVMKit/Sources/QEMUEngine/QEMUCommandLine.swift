@@ -1,5 +1,6 @@
 import DiskTools
 import Foundation
+import SwiftVMProtocol
 import VMCore
 
 /// What QEMU is told about a machine when it starts: everything in a ``VMConfiguration`` that QEMU

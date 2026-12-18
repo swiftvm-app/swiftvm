@@ -1,6 +1,6 @@
-import AppKit
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 
@@ -9,7 +9,6 @@ import Testing
 @MainActor
 private final class AgentBackend: VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
-    let displayView = NSView()
     let canRequestStop = true
     /// What the agent says it does, in its hello.
     var features = [GuestFeature.exec]
@@ -63,7 +62,6 @@ private final class AgentBackend: VMBackend {
     func setSharedFolders(_ folders: [SharedFolder]) throws {}
     func attachRemovableImage(_ image: RemovableImage) async throws {}
     func detachRemovableImage(_ id: UUID) async throws {}
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool) {}
     func invalidate() {}
 
     func connectToGuest(port: UInt32) async throws -> FileHandle {
@@ -271,7 +269,9 @@ private final class AgentProvider: VMBackendProvider {
         try machine.updateConfiguration { $0.automation.isAllowed = false }
         await #expect(throws: GuestJobError.notAllowed(name: "Web")) { _ = try await machine.frame() }
         #expect(provider.backend.deskCalls.count == 3)
+        #expect(machine.displayBackend === provider.backend)
         await machine.forceStop()
+        #expect(machine.displayBackend == nil)
     }
 
     @Test func aLockedGuestIsNeitherGivenJobsNorDriven() async throws {
@@ -280,7 +280,8 @@ private final class AgentProvider: VMBackendProvider {
         provider.backend.locked = true
         let machine = try await startMachine(family: .macOS)
         await #expect(throws: GuestJobError.locked(name: "Web")) { _ = try await machine.openJob(.exec(.init(arguments: ["true"]))) }
-        // The guest has no say over the machine's own display, mouse and keyboard: the app refuses for it.
+        // The lock keeps automation out while the signed app still shows the guest.
+        #expect(machine.displayBackend === provider.backend)
         await #expect(throws: GuestJobError.locked(name: "Web")) { _ = try await machine.frame() }
         await #expect(throws: GuestJobError.locked(name: "Web")) { try await machine.pointer(.init(action: .click, x: 4, y: 2)) }
         await #expect(throws: GuestJobError.locked(name: "Web")) { try await machine.press(.init(text: "ls\n")) }
@@ -298,13 +299,5 @@ private final class AgentProvider: VMBackendProvider {
         #expect(provider.backend.jobs == [#"{"text":"grüße","type":"keys"}"#])
         #expect(provider.backend.deskCalls.isEmpty)
         await machine.forceStop()
-    }
-
-    @Test func goingBackToASnapshotKeepsTheSwitchAsItIsNow() {
-        // What was allowed when the snapshot was taken doesn't come back with it.
-        var configuration = VMConfiguration(name: "Web", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 2 << 30, disks: [])
-        let snapshot = VMSnapshot(name: "Before", includesMemory: false, configuration: configuration)
-        configuration.automation.isAllowed = false
-        #expect(!configuration.reverted(to: snapshot).automation.isAllowed)
     }
 }

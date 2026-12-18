@@ -147,7 +147,7 @@ Moving needs the machine shut down.
 - On the same disk, a move doesn't need to copy the machine's files.
 - To another disk the machine is copied, and the original is removed once the
   copy is complete and written to that disk. The panel shows how far it is.
-  **Cancel** in the machine's settings, or quitting SwiftVM, calls it off and
+  **Cancel** in the machine's settings calls it off and
   leaves the machine where it was.
 - The disk still only takes up what the guest has written.
 
@@ -186,14 +186,22 @@ right away. This also applies to `swiftvm delete`.
 
 ## Quitting
 
-Quitting SwiftVM while machines are running asks what to do with them:
+When you quit the app with machines running, SwiftVM asks what to do with them.
 
+- **Leave Running** keeps them running in the daemon. Reopen the app to see
+  their displays again. You can still use `swiftvm` while the app is closed.
 - **Suspend and Quit** saves their state. They continue where they were the
-  next time you start them. If saving fails, SwiftVM force-stops that machine.
+  next time you start them. This requires every machine to support suspension.
+  If saving fails, SwiftVM force-stops that machine.
 - **Shut Down and Quit** turns them off. Machines without the guest tools are
-  stopped at once; guests that do not finish shutting down are force-stopped
+  stopped at once. Guests that do not finish shutting down are force-stopped
   after a timeout. Force-stopped machines lose unsaved work.
+- **Cancel** keeps the app open.
 
-Quitting while a machine is being created cancels it. The download can
+With no machines running, the app quits without asking. Work in progress
+continues in the daemon, just as it does with **Leave Running**.
+
+**Suspend and Quit** and **Shut Down and Quit** cancel machine creations,
+moves, disk conversions and template saves in progress. A cancelled download can
 [resume](../user-guide/troubleshooting.md#a-download-started-over) the next
 time you create that system, while its partial file is still available.

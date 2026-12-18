@@ -1,6 +1,7 @@
 import Foundation
 import GuestChannel
 import Observation
+import SwiftVMProtocol
 
 /// The app's end of the line to the agent in a machine's guest.
 ///
@@ -54,8 +55,6 @@ public final class GuestAgent {
     /// Called when the agent reports where the guest's setup script has got to: once when it connects
     /// to a guest that has one, and whenever that changes.
     @ObservationIgnored public var onSetupChange: (@MainActor (GuestSetupStatus) -> Void)?
-    /// Called when ``windows`` has changed.
-    @ObservationIgnored public var onWindowsChange: (@MainActor () -> Void)?
     /// Called with the pointer the Mac is to draw instead of the guest, or `nil` to draw none: the guest
     /// hides it, or draws it itself. Only from an agent that offers ``GuestFeature/nativePointer``.
     @ObservationIgnored public var onCursor: (@MainActor (GuestCursor?) -> Void)?
@@ -371,7 +370,6 @@ public final class GuestAgent {
             case .windows(let list):
                 if hasSaidHello, wantsWindows, offers(GuestFeature.seamless), list != windows {
                     windows = list
-                    onWindowsChange?()
                 }
             case .hit(let hit):
                 answerHitTest(hit.request, isTitleBar: hit.area == GuestHit.titleBar)
@@ -390,7 +388,6 @@ public final class GuestAgent {
     private func forgetWindows() {
         guard windows != nil else { return }
         windows = nil
-        onWindowsChange?()
     }
 
     /// A guest that is gone, or that has been given its pointer back, draws it itself again.

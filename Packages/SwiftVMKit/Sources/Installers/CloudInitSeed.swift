@@ -1,5 +1,6 @@
 import DiskTools
 import Foundation
+import SwiftVMProtocol
 import VMCore
 
 /// First-boot configuration for a Linux cloud image, delivered as a cloud-init NoCloud seed ISO.

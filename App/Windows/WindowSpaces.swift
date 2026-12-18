@@ -27,7 +27,7 @@ struct WindowSpaces: NSViewRepresentable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { stopFollowing() }
     }
 
-    private static func window(id: String, machineID: UUID?) -> NSWindow? {
+    static func window(id: String, machineID: UUID?) -> NSWindow? {
         for view in views.allObjects where view.id == id && view.machineID == machineID {
             // SwiftUI can reuse a closed window on its previous desktop.
             if let window = view.window { return window }

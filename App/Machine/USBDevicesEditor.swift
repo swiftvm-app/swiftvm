@@ -1,46 +1,38 @@
 import SwiftUI
-import VMControl
-import VMCore
-
-/// What to tell someone who is looking for a USB device that isn't in the list.
-enum USBDevicesHint {
-    /// macOS decides which app a USB device is used with, and asks the person at the Mac.
-    static var howToGiveOne: String {
-        "To use a USB device in a virtual machine, plug it in and choose “Use with \(AppIdentity.current.name)” for it in the Virtual Machine Accessories menu, in the menu bar."
-    }
-}
+import SwiftVMProtocol
 
 /// The USB devices this Mac has given the app, each with a switch that hands it to this machine's guest
 /// or takes it back, and the devices the machine takes by itself whenever they are there.
 struct USBDevicesEditor: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
 
-    private var usb: USBPassthrough { model.usb }
+    private var usb: HostSnapshot.USB? { client.host?.usb }
 
     /// Devices the machine takes by itself that aren't here right now.
     private var absentRules: [USBConfiguration.DeviceRule] {
-        machine.configuration.usb.autoConnect.filter { rule in !usb.devices.contains(where: rule.matches) }
+        machine.configuration.usb.autoConnect.filter { rule in usb?.devices.contains(where: rule.matches) != true }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            switch usb.availability {
+            switch usb?.availability {
             case .available:
-                if usb.devices.isEmpty {
+                let devices = usb?.devices ?? []
+                if devices.isEmpty {
                     note("No USB devices have been given to \(AppIdentity.current.name).")
                 }
-                ForEach(usb.devices) { device in
+                ForEach(devices) { device in
                     row(for: device)
                 }
-                if machine.state != .running, !usb.devices.isEmpty {
+                if machine.state != .running, !devices.isEmpty {
                     note("A device can be attached while the virtual machine is running.")
                 }
-            case .starting:
+            case .starting, nil:
                 note("Looking for USB devices…")
             case .notSigned, .failed:
-                note(USBPassthrough.Failure.unavailable(usb.availability).localizedDescription)
+                note(USBDevicesHint.unavailable(reason: usb?.failure))
             }
 
             ForEach(absentRules) { rule in
@@ -59,7 +51,7 @@ struct USBDevicesEditor: View {
                     }
                     Spacer(minLength: 8)
                     Button("Stop Attaching \(rule.name) by Itself", systemImage: "minus.circle") {
-                        update { $0.usb.autoConnect.removeAll { $0.id == rule.id } }
+                        setAutomatic(false, device: rule.id)
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -70,8 +62,9 @@ struct USBDevicesEditor: View {
     }
 
     private func row(for device: USBDevice) -> some View {
-        let holder = usb.holder(of: device.id)
-        let isElsewhere = holder != nil && holder?.id != machine.id
+        let holder = usb?.holders[String(device.id)]
+        let holderName = holder.flatMap { client.machine(id: $0)?.name } ?? ""
+        let isElsewhere = holder != nil && holder != machine.id
         // A guest takes a device while it runs, and can give one back for as long as it has it.
         let canChange = !isElsewhere && (machine.state == .running || holder != nil)
         return VStack(alignment: .leading, spacing: 4) {
@@ -84,7 +77,7 @@ struct USBDevicesEditor: View {
                     Text(device.name)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text(isElsewhere ? "In use by “\(holder?.name ?? "")”" : [device.manufacturer, device.identifier].compactMap(\.self).joined(separator: " · "))
+                    Text(isElsewhere ? "In use by “\(holderName)”" : [device.manufacturer, device.identifier].compactMap(\.self).joined(separator: " · "))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -95,7 +88,7 @@ struct USBDevicesEditor: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
                     .disabled(!canChange)
-                    .help(isElsewhere ? "Detach it from “\(holder?.name ?? "")” first" : "Hand this device to the virtual machine, or give it back to this Mac")
+                    .help(isElsewhere ? "Detach it from “\(holderName)” first" : "Hand this device to the virtual machine, or give it back to this Mac")
             }
             Toggle("Attach whenever it is plugged in", isOn: automaticBinding(for: device))
                 .toggleStyle(.checkbox)
@@ -114,44 +107,30 @@ struct USBDevicesEditor: View {
 
     private func attachmentBinding(for device: USBDevice) -> Binding<Bool> {
         Binding(get: { machine.usbDevices.contains { $0.id == device.id } }, set: { attach in
-            Task {
-                do {
-                    if attach {
-                        try await usb.attach(device, to: machine)
-                    } else {
-                        try await usb.detach(device, from: machine)
-                    }
-                } catch {
-                    machine.lastError = VMErrorInfo(
-                        title: "Couldn't \(attach ? "attach" : "detach") “\(device.name)”", message: error.localizedDescription
-                    )
-                }
-            }
+            client.perform(
+                .init(command: attach ? .usbAttach : .usbDetach, machine: machine.id.uuidString, usbDevice: String(device.id)),
+                failure: "Couldn't \(attach ? "attach" : "detach") “\(device.name)”"
+            )
         })
     }
 
     private func automaticBinding(for device: USBDevice) -> Binding<Bool> {
         Binding(get: { machine.configuration.usb.connectsAutomatically(device) }, set: { isOn in
-            do {
-                try usb.setConnectsAutomatically(isOn, device, to: machine)
-            } catch {
-                machine.lastError = VMErrorInfo(title: "Couldn't save the setting", message: error.localizedDescription)
-            }
+            setAutomatic(isOn, device: String(device.id))
         })
     }
 
-    private func update(_ body: (inout VMConfiguration) -> Void) {
-        do {
-            try machine.updateConfiguration(body)
-        } catch {
-            machine.lastError = VMErrorInfo(title: "Couldn't save the setting", message: error.localizedDescription)
-        }
+    private func setAutomatic(_ isOn: Bool, device: String) {
+        var changes = ControlRequest.ConfigurationChanges()
+        changes.usbDevice = device
+        changes.connectsAutomatically = isOn
+        client.perform(.init(command: .configure, machine: machine.id.uuidString, changes: changes), failure: "Couldn't save the setting")
     }
 }
 
 /// The toolbar popover for the USB devices a machine can be handed.
 struct USBDevicesPopover: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

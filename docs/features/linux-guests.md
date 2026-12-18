@@ -134,7 +134,7 @@ through virglrenderer to your Mac's GPU. That changes a few things:
 - Programs get OpenGL ES 3.0 and OpenGL 2.1, translated to Metal. A program
   that needs a later desktop OpenGL doesn't start with it; started with
   `LIBGL_ALWAYS_SOFTWARE=1` it draws on the machine's processors instead.
-- The guest tools talk to the app over a serial line instead of a socket
+- The guest tools talk to the daemon over a serial line instead of a socket
   device. `swiftvm ssh --vsock` goes through them, to the SSH server on port 22.
 - USB devices can't be handed to it.
 

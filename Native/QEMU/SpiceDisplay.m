@@ -1,6 +1,10 @@
 #import "GuestDisplayBridge.h"
 #import "CocoaSpice.h"
 #import "CSSession+Protected.h"
+#import "CSChannel+Protected.h"
+#import "CSDisplay+Protected.h"
+#include <spice-client.h>
+#include <spice/protocol.h>
 @import CocoaSpiceRenderer;
 @import MetalKit;
 @import QuartzCore;
@@ -9,6 +13,147 @@
 // Windows sound goes through QEMU's CoreAudio device. SPICE carries local surfaces, with streaming
 // video disabled, so it needs no statically registered GStreamer audio or video plugins.
 void gst_ios_init(void) { gst_init(NULL, NULL); }
+
+// CocoaSpice owns the scanout lookup. Only its draw handler changes for the daemon, so a
+// scanout's pipe is still read once and exactly one handler releases each draw.
+@interface CSDisplay (Scanout)
+@property (nonatomic) id<MTLTexture> glTexture;
+@property (nonatomic, readonly) CGRect visibleArea;
+@property (atomic) id<MTLTexture> presentTexture;
+@property (nonatomic) id<MTLTexture> shadowTexture;
+@end
+
+@interface SVMSpiceStream : NSObject
+@property (nonatomic, strong) id<SVMGuestDisplaySink> sink;
+@property (nonatomic, strong) id<MTLCommandQueue> queue;
+@property (nonatomic, weak) CSConnection *connection;
+@property (nonatomic, weak) CSDisplay *display;
+@property (nonatomic) BOOL hidden;
+@end
+
+@implementation SVMSpiceStream
+@end
+
+static void drawScanout(SpiceDisplayChannel *channel, guint x, guint y, guint width, guint height, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    CSDisplay *display = stream.display;
+    id<MTLTexture> source = display.channel == channel ? display.glTexture : nil;
+    CGRect area = display.visibleArea;
+    CGRect visible = CGRectIntersection(area, CGRectMake(0, 0, source.width, source.height));
+    CGRect damage = CGRectOffset(CGRectMake(x, y, width, height), -visible.origin.x, -visible.origin.y);
+    id<MTLTexture> destination = source && !CGRectIsEmpty(visible)
+        ? [stream.sink destinationFor:source visible:visible damage:&damage] : nil;
+    id<MTLCommandBuffer> commands = destination ? [stream.queue commandBuffer] : nil;
+    id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+    if (!blit) {
+        if (destination) [stream.sink finished:destination success:NO];
+        spice_display_channel_gl_draw_done(channel);
+        return;
+    }
+    [blit copyFromTexture:source sourceSlice:0 sourceLevel:0
+             sourceOrigin:MTLOriginMake(visible.origin.x + damage.origin.x, visible.origin.y + damage.origin.y, 0)
+               sourceSize:MTLSizeMake(damage.size.width, damage.size.height, 1)
+                toTexture:destination destinationSlice:0 destinationLevel:0
+        destinationOrigin:MTLOriginMake(damage.origin.x, damage.origin.y, 0)];
+    [blit endEncoding];
+    // The channel may close or the monitor change while Metal reads the source.
+    g_object_ref(channel);
+    [commands addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
+        [CSMain.sharedInstance asyncWith:^{
+            BOOL valid = buffer.status == MTLCommandBufferStatusCompleted && stream.display == display &&
+                         display.isGLEnabled && display.glTexture == source && CGRectEqualToRect(display.visibleArea, area);
+            if (valid) {
+                // A same-size scanout can reuse this shadow. CocoaSpice otherwise allocates
+                // another private texture and forgets the picture used for screenshots.
+                display.shadowTexture = destination;
+                display.presentTexture = destination;
+            }
+            [stream.sink finished:destination success:valid];
+            spice_display_channel_gl_draw_done(channel);
+            g_object_unref(channel);
+        }];
+    }];
+    [commands commit];
+}
+
+// A monitor can disappear while a blit is in flight. Drop the old source even
+// when the replacement monitor has exactly the same dimensions.
+static void canvasDestroyed(SpiceChannel *channel, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    stream.display.glTexture = nil;
+}
+
+static void canvasChanged(SpiceChannel *channel, gint x, gint y, gint w, gint h, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    SpiceDisplayPrimary canvas;
+    if (!spice_display_channel_get_primary(channel, 0, &canvas) || !canvas.data) return;
+    if (canvas.format != SPICE_SURFACE_FMT_32_xRGB && canvas.format != SPICE_SURFACE_FMT_16_555) return;
+    [stream.sink canvas:canvas.data width:canvas.width height:canvas.height stride:canvas.stride
+                 rgb555:canvas.format == SPICE_SURFACE_FMT_16_555 damage:CGRectMake(x, y, w, h)];
+}
+
+static void canvasCreated(SpiceChannel *channel, gint format, gint width, gint height, gint stride,
+                          gint shmid, gpointer pixels, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    if (!pixels || (format != SPICE_SURFACE_FMT_32_xRGB && format != SPICE_SURFACE_FMT_16_555)) return;
+    [stream.sink canvas:pixels width:width height:height stride:stride
+                 rgb555:format == SPICE_SURFACE_FMT_16_555 damage:CGRectNull];
+}
+
+static void cursorChanged(SpiceCursorChannel *channel, GParamSpec *property, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    SpiceCursorShape *shape = NULL;
+    g_object_get(channel, "cursor", &shape, NULL);
+    if (!shape) return;
+    stream.hidden = NO;
+    [stream.sink cursor:shape->data size:CGSizeMake(shape->width, shape->height)
+                hotspot:CGPointMake(shape->hot_spot_x, shape->hot_spot_y) inverted:!stream.display.isGLEnabled];
+    g_boxed_free(SPICE_TYPE_CURSOR_SHAPE, shape);
+}
+
+static void hideCursor(SpiceCursorChannel *channel, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    stream.hidden = YES;
+    [stream.sink cursor:NULL size:CGSizeZero hotspot:CGPointZero inverted:NO];
+}
+
+static void moveCursor(SpiceCursorChannel *channel, gint x, gint y, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    if (stream.hidden && stream.display.cursor.isVisible) cursorChanged(channel, NULL, data);
+}
+
+static void releaseStream(gpointer data) {
+    CFBridgingRelease(data);
+}
+
+static void streamChannel(SpiceSession *session, SpiceChannel *channel, gpointer data) {
+    SVMSpiceStream *stream = (__bridge SVMSpiceStream *)data;
+    gint idNumber;
+    g_object_get(channel, "channel-id", &idNumber, NULL);
+    if (idNumber != 0 || (!SPICE_IS_CURSOR_CHANNEL(channel) && !SPICE_IS_DISPLAY_CHANNEL(channel))) return;
+    g_object_set_data_full(G_OBJECT(channel), "swiftvm-stream", (__bridge_retained void *)stream, releaseStream);
+    if (SPICE_IS_CURSOR_CHANNEL(channel)) {
+        g_signal_connect(channel, "notify::cursor", G_CALLBACK(cursorChanged), data);
+        g_signal_connect(channel, "cursor-hide", G_CALLBACK(hideCursor), data);
+        g_signal_connect(channel, "cursor-reset", G_CALLBACK(hideCursor), data);
+        g_signal_connect(channel, "cursor-move", G_CALLBACK(moveCursor), data);
+        return;
+    }
+    for (CSChannel *candidate in stream.connection.channels) {
+        if (candidate.spiceChannel != channel) continue;
+        CSDisplay *display = (CSDisplay *)candidate;
+        guint draw = g_signal_lookup("gl-draw", G_OBJECT_TYPE(channel));
+        if (!g_signal_handlers_disconnect_matched(channel, G_SIGNAL_MATCH_ID | G_SIGNAL_MATCH_DATA,
+                                                  draw, 0, NULL, NULL, (__bridge void *)display)) return;
+        stream.display = display;
+        display.device = stream.queue.device;
+        g_signal_connect(channel, "gl-draw", G_CALLBACK(drawScanout), data);
+        g_signal_connect(channel, "display-primary-create", G_CALLBACK(canvasCreated), data);
+        g_signal_connect(channel, "display-primary-destroy", G_CALLBACK(canvasDestroyed), data);
+        g_signal_connect(channel, "display-invalidate", G_CALLBACK(canvasChanged), data);
+        break;
+    }
+}
 
 // An MTKView that says when it moves to another window, or out of one.
 @interface SVMMetalView : MTKView
@@ -37,6 +182,7 @@ void gst_ios_init(void) { gst_init(NULL, NULL); }
 @property (nonatomic, copy) void (^resized)(CGSize size);
 @property (nonatomic) BOOL closed;
 @property (nonatomic) BOOL didConnect;
+@property (nonatomic) BOOL streaming;
 @property (nonatomic) BOOL canResize;
 @property (nonatomic) CGSize requestedSize;
 @property (nonatomic) CGSize sentSize;
@@ -193,6 +339,17 @@ void gst_ios_init(void) { gst_init(NULL, NULL); }
 
 - (void)drawFrame:(CADisplayLink *)link { [self.metalView draw]; }
 
+- (void)streamTo:(id<SVMGuestDisplaySink>)sink {
+    self.streaming = YES;
+    SVMSpiceStream *stream = [SVMSpiceStream new];
+    stream.sink = sink;
+    stream.queue = self.renderer.commandQueue;
+    stream.connection = self.connection;
+    SpiceSession *session = self.connection.session.session;
+    g_object_set_data_full(G_OBJECT(session), "swiftvm-stream", (__bridge_retained void *)stream, releaseStream);
+    g_signal_connect_after(session, "channel-new", G_CALLBACK(streamChannel), (__bridge void *)stream);
+}
+
 - (void)connect {
     if (![self.connection connect]) {
         [self finishConnecting:[NSError errorWithDomain:@"SwiftVM.GuestDisplay" code:3 userInfo:@{
@@ -283,10 +440,20 @@ void gst_ios_init(void) { gst_init(NULL, NULL); }
 
 - (void)screenshot:(void (^)(NSData *))completion {
     if (!self.display || self.closed) { completion(nil); return; }
-    [self.display screenshotWithCompletion:^(CSScreenshot *shot) {
-        NSBitmapImageRep *bitmap = shot ? [[NSBitmapImageRep alloc] initWithData:shot.image.TIFFRepresentation] : nil;
-        NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(png); });
+    CSDisplay *display = self.display;
+    BOOL streaming = self.streaming;
+    [CSMain.sharedInstance asyncWith:^{
+        // Without a completed copy CocoaSpice falls back to the scanout itself, which
+        // QEMU may already be writing. Check on the same context that takes the shot.
+        if (streaming && display.isGLEnabled && !display.presentTexture) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil); });
+            return;
+        }
+        [display screenshotWithCompletion:^(CSScreenshot *shot) {
+            NSBitmapImageRep *bitmap = shot ? [[NSBitmapImageRep alloc] initWithData:shot.image.TIFFRepresentation] : nil;
+            NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(png); });
+        }];
     }];
 }
 
@@ -324,7 +491,7 @@ void gst_ios_init(void) { gst_init(NULL, NULL); }
         if (self.closed || !display.isPrimaryDisplay) return;
         self.display = display;
         self.sentSize = CGSizeZero;
-        [display addRenderer:self.renderer];
+        if (!self.streaming) [display addRenderer:self.renderer];
         for (SVMSpiceRegion *region in self.regions.allObjects) [region show:display];
         [self updateDisplay];
         [self sendRequestedSize];

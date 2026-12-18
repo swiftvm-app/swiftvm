@@ -1,22 +1,47 @@
 # Command Line
 
-`swiftvm` does from a terminal what the app does from the menu bar. It drives
-the running app, so SwiftVM must be open.
-
-To run Linux machines without the app, on a Mac or on a Linux server, or from
-your own app, use [`svm`](../svm/README.md), a separate command line that needs
-nothing else.
+`swiftvm` runs macOS, Linux and Windows virtual machines on your Mac with
+or without the SwiftVM app. Both use the same machines. The separate
+[`svm` command](../svm/README.md) is retired.
 
 ## Install
 
-Homebrew puts `swiftvm` on your `PATH`. Otherwise choose **Settings… → Command
-Line → Install Command Line Tool…**, which links `/usr/local/bin/swiftvm`. The
-tool itself is inside the app, at `SwiftVM.app/Contents/Helpers/swiftvm`.
+The [app](../user-guide/getting-started.md#install) includes `swiftvm` at
+`SwiftVM.app/Contents/Helpers/swiftvm`. Homebrew links it for you. If you
+installed from the DMG, choose **Settings… → Command Line → Install Command
+Line Tool…** to link it at `/usr/local/bin/swiftvm`.
+
+For the command line alone, use the SwiftVM Homebrew tap. The `swiftvm-cli`
+and `swiftvm` casks conflict because both install the same command.
+
+```bash
+brew tap swiftvm-app/tap
+brew install --cask swiftvm-cli
+```
+
+Upgrading or reinstalling either cask suspends running machines (or shuts
+down those that can't suspend) and cancels unfinished creations, so start
+the machines and retry the creations afterwards.
+
+Or download `swiftvm-cli-<version>-macos-arm64.tar.gz` and its `.sha256` file
+from the [release](https://github.com/swiftvm-app/swiftvm/releases/latest).
+Put both files where you want to keep **SwiftVM Host.app** and run these
+commands there. Replace `<version>` and use an existing directory on your
+`PATH` in place of `~/.local/bin`.
+
+```bash
+archive="swiftvm-cli-<version>-macos-arm64.tar.gz"
+shasum -a 256 -c "$archive.sha256" &&
+  tar -xzf "$archive" &&
+  ln -s "$PWD/SwiftVM Host.app/Contents/MacOS/swiftvm" "$HOME/.local/bin/swiftvm"
+```
 
 ## Basics
 
 ```bash
-swiftvm help                 # every command
+swiftvm help                 # overview
+swiftvm help create          # one command
+swiftvm help all             # every command and option
 swiftvm list                 # your machines
 swiftvm info web-server      # one machine in detail
 swiftvm stats                # CPU and memory of the running machines
@@ -24,11 +49,32 @@ swiftvm stats                # CPU and memory of the running machines
 
 `<machine>` is a machine's name, its [SSH name](ssh.md), or its UUID.
 
+## The daemon
+
+The app and `swiftvm` start the same daemon on demand. It runs your machines
+and exits after five minutes with no active machines, creations, file
+operations or control connections.
+
+| Command | What it does |
+| --- | --- |
+| `swiftvm daemon status` | Show whether the daemon is running, its process ID, program, data folder and launchd label |
+| `swiftvm daemon start` | Start the daemon in the background if needed and wait until it's ready |
+| `swiftvm daemon stop` | Stop just the daemon. Stop or suspend machines and finish any creations or file operations first. An open app restarts the daemon |
+| `swiftvm daemon` | Run the daemon in this terminal |
+
+The background daemon logs to `<data folder>/logs/daemon.log`. The default
+data folder is `~/Library/Application Support/SwiftVM`.
+
+The app and CLI replace an older daemon when it's idle. While it's busy,
+commands use the compatible daemon and `swiftvm daemon status` reports the
+pending upgrade on stderr. An older CLI keeps a newer daemon.
+
 ## Machines
 
 | Command | What it does |
 | --- | --- |
-| `list` | List virtual machines, and those still being created or that failed to be |
+| `list` | List machines, including creations in progress and failed attempts |
+| `watch [--json]` | Show current state and changes until Ctrl-C. With `--json`, read one snapshot followed by one JSON event per line |
 | `info <machine>` | Show one machine in detail |
 | `stats [<machine>]` | Show how much CPU and memory the running machines use on your Mac, or one machine |
 | `create <system> [options]` | Create a machine and start it, unless `--no-start` is given |
@@ -37,20 +83,19 @@ swiftvm stats                # CPU and memory of the running machines
 | `move <machine> <folder>` | Move a machine that is shut down to [another folder or disk](virtual-machines.md#where-machines-are-kept), and wait until it is there |
 | `resize <machine> <GB>` | Grow the disk of a machine that is shut down |
 | `compression <machine> on\|off` | Enable or disable [disk compression](disks.md#keeping-the-disk-compressed) for a shut-down Linux or Windows machine |
-| `open <machine>` | Show the machine's window |
-| `delete <machine>` | Move a stopped machine to the Trash, or delete it for good if set so in Settings. A machine still being created is cancelled, and one that failed to be is cleared, which frees its name |
+| `open <machine>` | Show the machine's window. Requires the SwiftVM app to be open and connected |
+| `delete <machine>` | Move a stopped machine to the Trash, or delete it permanently if set in Settings. Cancelling a creation or clearing a failed one frees its name |
 
 `<system>` is `macos`, `windows`, or a Linux image: `ubuntu-26.04`,
-`ubuntu-24.04`, `debian-13`, or `arch`.
+`ubuntu-24.04`, `debian-13`, `fedora-45`, or `arch`.
 
-`create` waits for the machine to be created and started, not for setup inside
-the guest to finish. `swiftvm wait <machine>` waits for that: until the machine is
-ready for `exec`, `cp` and `desktop`. It also waits for a machine that is still being
-created, so it can follow a `create` that was interrupted or run in the background.
+By default, `create` returns after the machine starts. Use `swiftvm wait <machine>` to
+wait for setup inside the guest to finish before using `exec`, `cp` or
+`control`. You can also use `wait` while creation is still in progress.
 
-Stopping `create` with Ctrl-C doesn't stop the creation: the app goes on with it,
-and `create` says so as it stops. `swiftvm list` shows the machines still being created,
-and `swiftvm delete <machine>` cancels one, which frees its name.
+If you press Ctrl-C during `create`, the daemon continues creating the
+machine. Use `swiftvm list` to check progress or `swiftvm delete <machine>`
+to cancel.
 
 To keep the password out of the command line and shell history, pipe it to
 `create` or redirect a file. `--password-stdin` refuses to read from a terminal
@@ -67,10 +112,9 @@ NUL and other line breaks, including Unicode separators, are rejected before
 creation starts. Use either `--password-stdin` or `--password <password>` once,
 not both.
 
-`swiftvm scripts` lists the [setup scripts](setup-scripts.md) for `--script`:
-SwiftVM's [built-in scripts](setup-scripts.md#built-in-scripts), and
-[your own](setup-scripts.md#your-own-scripts). With a Linux image, as in
-`swiftvm scripts debian-13`, it lists those for that image.
+`swiftvm scripts [<system>]` lists the [built-in setup scripts](setup-scripts.md#built-in-scripts)
+and [your own](setup-scripts.md#your-own-scripts) for `--script`.
+Use `swiftvm scripts debian-13` to list only those for Debian 13.
 
 | `create` option | What it sets |
 | --- | --- |
@@ -134,7 +178,7 @@ The command reports the request separately from the machine's state:
 - `unsupported`, `busy` or `already-stopped`: SwiftVM sent no request.
 
 Exit status 0 means SwiftVM observed `stopped`, not that every resource has been released.
-Status 124 means the wait timed out. If the app doesn't reply within another 250 ms,
+Status 124 means the wait timed out. If the daemon doesn't reply within another 250 ms,
 the tool reports that delivery and state are unknown. Other failures exit with 1.
 
 A timeout or disconnect ends the wait, not a shutdown already underway. SwiftVM keeps
@@ -149,6 +193,10 @@ can send another request.
 | `ip <machine>` | Print the machine's IP address |
 | `console <machine> [--wait <seconds>]` | Connect to a Linux guest's [serial console](linux-guests.md#serial-console). `Ctrl+]` leaves |
 | `vsock <machine> <port>` | Connect input and output to a port in the guest over its socket device |
+| `network-interfaces` | List Mac interfaces available for [bridged networking](networking.md#bridged-networking) |
+| `network <machine> shared` | Use SwiftVM's shared NAT network. Shut down the machine first |
+| `network <machine> bridged <interface>` | Connect a shut-down machine to your LAN through a listed interface |
+| `network <machine> mac <address>` | Set a shut-down machine's [MAC address](networking.md#mac-addresses) |
 | `plug <machine>`, `unplug <machine>` | Plug in the network cable, or pull it |
 | `forward <machine> <port>[:<guest port>]` | [Forward a port](networking.md#port-forwarding). `--udp`, `--allow-others` |
 | `unforward <machine> <port>` | Stop forwarding it. `--udp` |
@@ -166,24 +214,23 @@ can send another request.
 | `usb attach <machine> <device>` | Hand a USB device to a running machine |
 | `usb detach <machine> <device>` | Give it back to your Mac |
 | `usb auto <machine> <device> on\|off` | Attach it whenever it is plugged in, or stop |
-| `install-tools <machine>` | Install or reinstall the [guest tools](guest-tools.md). Connected tools replace themselves; otherwise use SSH or `--disc`. `--password <password>` supplies macOS sudo over SSH |
+| `install-tools <machine> [--disc] [--password <password>]` | Install or reinstall the [guest tools](guest-tools.md) in a running machine. Connected tools replace themselves. Otherwise use SSH (macOS needs a password) or insert the tools disc with `--disc` |
 
 ## Automation
 
-These work inside a running guest. Requirements vary by guest and command;
-see [Automation](automation.md#what-works-where).
+See [Automation](automation.md#what-works-where) for guest requirements.
 
 | Command | What it does |
 | --- | --- |
-| `wait <machine>` | Wait until the machine is [ready](automation.md#getting-ready): created, its guest tools answering, its setup done, restarts included, and a desktop that logs in by itself logged in. A setup that failed is reported. `--timeout <seconds>`, 300 by default |
-| `control <machine> <action>` | [See and work the guest's desktop](automation.md#the-desktop), on any system and at a login screen: `look`, `click`, `type`, `key`, `set`, `scroll`, `drag`, `wait`, `open`, `clipboard`, `screenshot`. Steps joined with `--then` run in one go. `swiftvm help control` has all of it |
-| `exec <machine> [--] <command>` | [Run a command](automation.md#commands) in the guest, and end with its exit status. `--root`, `--user <name>`, `--cwd <folder>`, `--env <name>=<value>`, `--timeout <seconds>` |
-| `cp <from> <to>` | [Copy a file or a folder](automation.md#files) into the guest or out of it. The guest's side is `<machine>:<path>`. `--root`, `--user <name>` |
+| `wait <machine> [--timeout <seconds>]` | Wait for [setup](automation.md#getting-ready), including restarts and automatic login, and for the guest tools to answer. Reports setup failures. The default timeout is 300 seconds |
+| `control <machine> <action> [arguments] [--then <action> [arguments]]... [--json]` | [See and work the guest's desktop](automation.md#the-desktop), even at a login screen. Join steps with `--then` to run them in one go. `swiftvm help control` lists all actions and options |
+| `exec <machine> [options] [--] <command> [arguments]` | [Run a command](automation.md#commands) in the guest and return its exit status. Use `--root` or `--user <name>` to choose an account. Other options include `--cwd <folder>`, `--env <name>=<value>`, `--timeout <seconds>` and `--result-fd <descriptor>` |
+| `cp [--root \| --user <name>] <from> <to>` | [Copy a file or a folder](automation.md#files) into the guest or out of it. The guest's side is `<machine>:<path>` |
 | `control <machine> allow --password <password>` | Have a macOS guest [let the guest tools read its screen](automation.md#macos-guests), once. Quick Create does it by itself |
 | `automation <machine> on\|off` | Enable or disable `exec`, `cp`, and `control`. See [Automation](automation.md#turning-it-off) |
 | `lock <machine> on\|off` | Lock a macOS guest against your Mac, or unlock it with `--password <password>` or `--password-stdin`. See [Locking a machine](automation.md#locking-a-machine) |
 | `mcp` | Serve all of this to AI agents as a [Model Context Protocol server](automation.md#mcp) |
-| `skill [install]` | Print [what an AI agent needs to know](automation.md#for-ai-agents), or install it as a skill |
+| `skill [install [--to <folder>]]` | Print [what an AI agent needs to know](automation.md#for-ai-agents), or install it as a skill |
 
 ## Snapshots
 
@@ -209,12 +256,19 @@ see [Automation](automation.md#what-works-where).
 
 ## Quitting
 
-`swiftvm quit` quits the app. It never asks anything, so it refuses while a
+When you [quit the app](virtual-machines.md#quitting), choose **Leave Running**
+to keep your machines running in the daemon. You can still use `swiftvm`.
+Reopen the app to see their windows.
+
+`swiftvm quit` quits the connected apps and the daemon. It never asks anything, so it refuses while a
 machine is running. While one is being created it refuses too, unless you add
 `--cancel-creations`.
 
 It also refuses while machine files are being moved, copied, resized, or
 converted, or a dialog is open. Finish or cancel that work first.
+
+Ctrl-C in the daemon's terminal or SIGTERM gives it up to 55 seconds to
+suspend machines where possible and shut down the rest.
 
 ## Example
 

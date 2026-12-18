@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import Sparkle
-import VMCore
+import SwiftVMProtocol
 
 /// Which updates a copy of the app is offered.
 enum UpdateChannel {
@@ -66,7 +66,7 @@ final class UpdateService: NSObject {
         do {
             try updater.start()
         } catch {
-            AppModel.shared.generalError = VMErrorInfo(title: "Updates aren't available", message: error.localizedDescription)
+            AppModel.shared.client.generalError = VMErrorInfo(title: "Updates aren't available", message: error.localizedDescription)
         }
     }
 

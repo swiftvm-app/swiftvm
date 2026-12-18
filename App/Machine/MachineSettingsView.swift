@@ -1,16 +1,12 @@
-import GuestChannel
 import SwiftUI
-import Virtualization
-import VMControl
-import VMCore
-import VMNetworking
+import SwiftVMProtocol
 
 /// The panes of a machine's settings.
 nonisolated enum MachineSettingsPane: String, SettingsPane {
     case general, hardware, storage, sharing, network, ssh, usb, keyboard, automation, startup
 
     /// The panes for a machine with this configuration, when the app can take USB devices as `usb` says.
-    static func panes(for configuration: VMConfiguration, usb: USBPassthrough.Availability) -> [Self] {
+    static func panes(for configuration: VMConfiguration, usb: HostSnapshot.USB.Availability) -> [Self] {
         var panes: [Self] = [.general, .hardware, .storage, .sharing, .network, .ssh]
         // A copy that isn't signed for USB devices has none to show, but a machine may have been
         // told elsewhere to take some by itself, and that can be taken back here.
@@ -107,29 +103,32 @@ nonisolated enum MachineNetworkOptions: Equatable {
 /// Per-machine settings. Hardware changes apply the next time the machine starts; sharing and the network
 /// cable apply immediately.
 struct MachineSettingsView: View {
-    let machine: VirtualMachine
-
+    let machine: MachineSnapshot
+    @Environment(ClientModel.self) private var client
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var selection = MachineSettingsPane.general
-    @State private var name = ""
-    @State private var sshAlias = ""
-    @State private var sshUser = ""
-    @State private var sshPort = ""
+    @State private var name: String?
+    @State private var sshAlias: String?
+    @State private var sshUser: String?
+    @State private var sshPort: String?
     /// What is wrong with the SSH name or port that was typed, while something is.
     @State private var sshProblem: String?
-    @State private var macAddress = ""
+    @State private var macAddress: String?
     @State private var macAddressProblem: String?
     @State private var isResizingDisk = false
     @State private var isChangingCompression = false
     @State private var isChangingLock = false
-    @State private var bridgeInterfaces: [BridgedNetworking.Interface] = []
+    @State private var refreshedInterfaces: [ControlResponse.NetworkInterface]?
+    @State private var pendingEdit: Task<Void, Never>?
+    @State private var isClosing = false
+    @State private var isPresented = false
 
     private var configuration: VMConfiguration { machine.configuration }
     private var isActive: Bool { machine.state != .stopped }
 
     private var panes: [MachineSettingsPane] {
-        MachineSettingsPane.panes(for: configuration, usb: model.usb.availability)
+        MachineSettingsPane.panes(for: configuration, usb: client.host?.usb.availability ?? .notSigned)
     }
 
     var body: some View {
@@ -145,18 +144,8 @@ struct MachineSettingsView: View {
             }
         }
         .frame(width: 780, height: 580)
-        .onAppear {
-            name = configuration.name
-            sshAlias = configuration.ssh.alias
-            sshUser = configuration.ssh.user
-            sshPort = String(configuration.ssh.port)
-            macAddress = configuration.networkInterfaces.first?.macAddress ?? ""
-        }
-        .onChange(of: configuration.networkInterfaces.first?.macAddress) { previous, current in
-            if macAddress == previous {
-                macAddress = current ?? ""
-            }
-        }
+        .disabled(isClosing)
+        .onAppear { isPresented = true }
         // What was typed in a pane is saved when another one is chosen, as its fields are gone then.
         .onChange(of: selection) { commitTextFields() }
         // A pane that is no longer on offer, as USB devices may stop being, gives way to the first one.
@@ -167,7 +156,10 @@ struct MachineSettingsView: View {
         }
         // In a window of their own the settings can be closed without Done. What was typed is kept all
         // the same, as far as it can be.
-        .onDisappear { commitTextFields() }
+        .onDisappear {
+            isPresented = false
+            if !isClosing { commitTextFields() }
+        }
     }
 
     /// The machine the settings are for, above the panes.
@@ -221,11 +213,7 @@ struct MachineSettingsView: View {
             Spacer(minLength: 0)
             Button("Done") {
                 // What can't be saved as it is typed stays on the screen to be put right.
-                if commitTextFields() {
-                    dismiss()
-                } else {
-                    selection = macAddressProblem == nil ? .ssh : .network
-                }
+                commitTextFields(closing: true)
             }
             .keyboardShortcut(.defaultAction)
         }
@@ -271,12 +259,12 @@ struct MachineSettingsView: View {
 
     private var generalSection: some View {
         Section {
-            TextField("Name", text: $name)
+            TextField("Name", text: text($name, configuration.name))
                 .onSubmit { commitTextFields() }
             LabeledContent("System", value: configuration.os.summary)
             LabeledContent("Location") {
                 HStack {
-                    Button(machine.bundle.url.abbreviatedPath) {
+                    Button(URL(filePath: machine.bundlePath).abbreviatedPath) {
                         model.revealInFinder(machine)
                     }
                     .buttonStyle(.link)
@@ -289,7 +277,7 @@ struct MachineSettingsView: View {
                             .controlSize(.small)
                             .frame(width: 64)
                             .accessibilityLabel("Moving the virtual machine")
-                        Button("Cancel") { model.cancelMove(of: machine) }
+                        Button("Cancel") { client.perform(.cancelMove, on: machine) }
                     } else {
                         Button("Move…", action: chooseLocation)
                             .disabled(machine.state != .stopped || machine.activity != nil)
@@ -304,24 +292,25 @@ struct MachineSettingsView: View {
 
     /// Asks for the folder to move the machine into, and moves it there.
     private func chooseLocation() {
-        let current = machine.bundle.url.deletingLastPathComponent()
+        let current = URL(filePath: machine.bundlePath).deletingLastPathComponent()
         guard let folder = FolderPanel.choose(
             message: "Choose the folder to move “\(machine.name)” into. On another disk this copies the virtual machine, which can take a while.",
             prompt: "Move", startingAt: current
         ) else { return }
-        model.moveReportingErrors(machine, to: folder)
+        client.perform(.init(command: .move, machine: machine.id.uuidString, location: folder.path),
+                       failure: "Couldn't move “\(machine.name)”")
     }
 
     // MARK: Hardware
 
     private var resourcesSection: some View {
         Section("Processor and Memory") {
-            Stepper(value: binding(\.cpuCount), in: 1...HostResources.cpuCount) {
+            Stepper(value: binding(configuration.cpuCount, \.cpuCount), in: 1...(client.host?.cpuCount ?? configuration.cpuCount)) {
                 LabeledContent("Processors", value: "\(configuration.cpuCount)")
             }
             LabeledContent("Memory") {
                 HStack {
-                    Slider(value: memoryBinding, in: 1...Double(HostResources.maximumGuestMemorySize / HostResources.gibibyte), step: 1)
+                    Slider(value: memoryBinding, in: 1...Double((client.host?.maximumGuestMemorySize ?? configuration.memorySize) >> 30), step: 1)
                         .accessibilityLabel("Memory")
                         .accessibilityValue(Formatting.bytes(configuration.memorySize))
                     Text(Formatting.bytes(configuration.memorySize))
@@ -335,7 +324,7 @@ struct MachineSettingsView: View {
 
     private var displaySection: some View {
         Section("Display") {
-            Toggle("Resize Display with Window", isOn: binding(\.display.automaticallyResizes))
+            Toggle("Resize Display with Window", isOn: binding(configuration.display.automaticallyResizes, \.automaticallyResizes))
             if !configuration.display.automaticallyResizes {
                 // A display that doesn't follow the window has a size of its own.
                 Picker("Resolution", selection: resolutionBinding) {
@@ -350,10 +339,10 @@ struct MachineSettingsView: View {
 
     private var soundSection: some View {
         Section("Sound") {
-            Toggle("Sound Output", isOn: binding(\.audio.outputEnabled))
+            Toggle("Sound Output", isOn: binding(configuration.audio.outputEnabled, \.outputEnabled))
             // QEMU's sound card only plays.
             if configuration.engine != .qemu {
-                Toggle("Microphone", isOn: binding(\.audio.inputEnabled))
+                Toggle("Microphone", isOn: binding(configuration.audio.inputEnabled, \.inputEnabled))
             }
         }
         .disabled(isActive)
@@ -384,7 +373,7 @@ struct MachineSettingsView: View {
                                 .controlSize(.small)
                                 .frame(width: 64)
                                 .accessibilityLabel("Converting the disk")
-                            Button("Cancel") { model.cancelConversion(of: machine) }
+                            Button("Cancel") { client.perform(.cancelConversion, on: machine) }
                                 .accessibilityLabel("Cancel converting the disk")
                         } else {
                             Button(isDiskCompressed ? "Turn Off…" : "Turn On…") { isChangingCompression = true }
@@ -439,7 +428,7 @@ struct MachineSettingsView: View {
 
     private var clipboardSection: some View {
         Section {
-            Toggle("Share Clipboard", isOn: binding(\.clipboard.isShared))
+            Toggle("Share Clipboard", isOn: binding(configuration.clipboard.isShared, \.sharesClipboard))
                 // Linux on Apple's backend shares through a device; the other guests use their agent.
                 .disabled(configuration.os.family == .linux && configuration.engine == .virtualization && isActive)
         } header: {
@@ -456,7 +445,8 @@ struct MachineSettingsView: View {
     // MARK: Network
 
     private var networkSection: some View {
-        let canBridge = BridgedNetworking.isEntitled
+        let canBridge = client.host?.isBridgingEntitled == true
+        let bridgeInterfaces = refreshedInterfaces ?? client.host?.bridgedInterfaces ?? []
         return Section {
             if let interface = configuration.networkInterfaces.first {
                 switch MachineNetworkOptions(for: interface, canBridge: canBridge) {
@@ -469,26 +459,29 @@ struct MachineSettingsView: View {
                 case .sharedAndBridged:
                     Picker("Network", selection: networkBinding) {
                         Text("Shared (NAT)").tag("")
-                        ForEach(bridgeInterfaces) { host in
-                            Text("Bridged: \(host.name) (\(host.id))").tag(host.id)
+                        ForEach(bridgeInterfaces, id: \.identifier) { host in
+                            Text("Bridged: \(host.name) (\(host.identifier))").tag(host.identifier)
                         }
                         if let selected = interface.bridgedInterfaceIdentifier,
-                           !bridgeInterfaces.contains(where: { $0.id == selected }) {
+                           !bridgeInterfaces.contains(where: { $0.identifier == selected }) {
                             Text("Bridged: \(selected) (unavailable)").tag(selected)
                         }
                     }
                     .disabled(isActive || machine.activity != nil)
-                    Button("Refresh Interfaces") { bridgeInterfaces = BridgedNetworking.interfaces }
-                        .onAppear { bridgeInterfaces = BridgedNetworking.interfaces }
+                    Button("Refresh Interfaces", action: refreshInterfaces)
+                        .onAppear(perform: refreshInterfaces)
                 }
-                Toggle("Connected", isOn: binding(\.networkInterfaces[0].isConnected))
-                LabeledContent("IP Address", value: model.address(for: machine)
+                Toggle("Connected", isOn: Binding(get: { interface.isConnected }, set: { connected in
+                    client.perform(.init(command: connected ? .plug : .unplug, machine: machine.id.uuidString),
+                                   failure: "Couldn't change the network connection")
+                }))
+                LabeledContent("IP Address", value: machine.address
                     ?? (interface.usesSharedNetwork ? "Assigned when the machine starts" : "Assigned by your LAN"))
                 if isActive || machine.activity != nil {
                     LabeledContent("MAC Address", value: interface.macAddress)
                         .textSelection(.enabled)
                 } else {
-                    TextField("MAC Address", text: $macAddress, prompt: Text("02:1a:2b:3c:4d:5e"))
+                    TextField("MAC Address", text: text($macAddress, interface.macAddress), prompt: Text("02:1a:2b:3c:4d:5e"))
                         .onSubmit { commitTextFields() }
                 }
             } else {
@@ -510,15 +503,21 @@ struct MachineSettingsView: View {
         }
     }
 
+    private func refreshInterfaces() {
+        Task {
+            do {
+                refreshedInterfaces = try await client.connection.send(.init(command: .networkInterfaces)).networkInterfaces
+            } catch {
+                client.report(.init(title: "Couldn't refresh network interfaces", message: error.localizedDescription), for: machine.id)
+            }
+        }
+    }
+
     private var networkBinding: Binding<String> {
         Binding(
             get: { configuration.networkInterfaces.first?.bridgedInterfaceIdentifier ?? "" },
             set: { identifier in
-                do {
-                    try model.setNetwork(of: machine, bridgedTo: identifier.isEmpty ? nil : identifier)
-                } catch {
-                    machine.lastError = VMErrorInfo(title: "Couldn't change the network", message: error.localizedDescription)
-                }
+                update("Couldn't change the network") { $0.bridgedInterfaceIdentifier = identifier }
             }
         )
     }
@@ -537,14 +536,14 @@ struct MachineSettingsView: View {
 
     private var sshSection: some View {
         Section {
-            TextField("Name", text: $sshAlias)
+            TextField("Name", text: text($sshAlias, configuration.ssh.alias))
                 .onSubmit { commitTextFields() }
                 .help("The name that ssh and swiftvm reach this virtual machine by")
-            TextField("User", text: $sshUser, prompt: Text(NSUserName()))
+            TextField("User", text: text($sshUser, configuration.ssh.user), prompt: Text(NSUserName()))
                 .onSubmit { commitTextFields() }
-            TextField("Port", text: $sshPort, prompt: Text("22"))
+            TextField("Port", text: text($sshPort, String(configuration.ssh.port)), prompt: Text("22"))
                 .onSubmit { commitTextFields() }
-            if let command = model.sshCommand(for: machine) {
+            if let command = machine.sshCommand {
                 LabeledContent("Connect") {
                     Text(command)
                         .font(.body.monospaced())
@@ -554,7 +553,7 @@ struct MachineSettingsView: View {
         } footer: {
             if let sshProblem {
                 Text(sshProblem).foregroundStyle(.red)
-            } else if !model.isSSHIncludeInstalled {
+            } else if client.host?.isSSHIncludeInstalled != true {
                 Text("Turn on “Add machines to ~/.ssh/config” in the Network pane of \(AppIdentity.current.name) Settings to connect with just “ssh \(configuration.ssh.alias)”.")
             }
         }
@@ -572,7 +571,7 @@ struct MachineSettingsView: View {
 
     private var keyboardSection: some View {
         Section {
-            Toggle("Send System Shortcuts to the Guest", isOn: binding(\.keyboard.capturesSystemKeys))
+            Toggle("Send System Shortcuts to the Guest", isOn: binding(configuration.keyboard.capturesSystemKeys, \.capturesSystemKeys))
         } footer: {
             Text("Shortcuts such as Command-Tab and Command-Space go to the guest while its window has focus. Turn this off to keep them for your Mac.")
         }
@@ -580,7 +579,7 @@ struct MachineSettingsView: View {
 
     private var automationSection: some View {
         Section {
-            Toggle("Allow Automation", isOn: binding(\.automation.isAllowed))
+            Toggle("Allow Automation", isOn: binding(configuration.automation.isAllowed, \.allowsAutomation))
         } footer: {
             Text("AI agents and scripts see and work the virtual machine's desktop with swiftvm control <machine>, at a login screen too, and run commands in it with swiftvm exec. For agents: swiftvm skill and swiftvm mcp.")
         }
@@ -590,15 +589,15 @@ struct MachineSettingsView: View {
     @ViewBuilder
     private var lockSection: some View {
         if configuration.os.family == .macOS {
-            let canLock = machine.agent.offers(GuestFeature.lock)
+            let canLock = machine.offersLock
             Section {
                 LabeledContent("Locked Against This Mac") {
                     HStack {
                         if canLock {
-                            Text(machine.agent.isLocked ? "Locked" : "Not locked")
+                            Text(machine.isLocked ? "Locked" : "Not locked")
                                 .foregroundStyle(.secondary)
                         }
-                        Button(machine.agent.isLocked ? "Unlock…" : "Lock…") { isChangingLock = true }
+                        Button(machine.isLocked ? "Unlock…" : "Lock…") { isChangingLock = true }
                             .disabled(!canLock)
                             .popover(isPresented: $isChangingLock, arrowEdge: .bottom) {
                                 LockMachineView(machine: machine)
@@ -624,7 +623,7 @@ struct MachineSettingsView: View {
 
     private var windowsBootSection: some View {
         Section {
-            Toggle("TPM 2.0", isOn: binding(\.boot.tpm))
+            Toggle("TPM 2.0", isOn: binding(configuration.boot.tpm, \.tpm))
         } footer: {
             Text("Windows 11 and some apps look for a TPM. What it holds stays in the virtual machine, and goes with its snapshots and copies. BitLocker can't use it yet.")
         }
@@ -633,16 +632,16 @@ struct MachineSettingsView: View {
 
     private var linuxBootSection: some View {
         Section {
-            Toggle("Secure Boot", isOn: binding(\.boot.secureBoot))
-            Toggle("Rosetta for x86-64 Programs", isOn: binding(\.boot.rosetta))
+            Toggle("Secure Boot", isOn: binding(configuration.boot.secureBoot, \.secureBoot))
+            Toggle("Rosetta for x86-64 Programs", isOn: binding(configuration.boot.rosetta, \.rosetta))
             // A machine copied from a Mac that has it can have it turned off on one that hasn't.
-            if VZGenericPlatformConfiguration.isNestedVirtualizationSupported || configuration.boot.nestedVirtualization {
-                Toggle("Nested Virtualization", isOn: binding(\.boot.nestedVirtualization))
+            if client.host?.isNestedVirtualizationSupported == true || configuration.boot.nestedVirtualization {
+                Toggle("Nested Virtualization", isOn: binding(configuration.boot.nestedVirtualization, \.nestedVirtualization))
             }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Secure Boot only starts systems signed with Microsoft's UEFI keys, which most major distributions are.")
-                if VZGenericPlatformConfiguration.isNestedVirtualizationSupported {
+                if client.host?.isNestedVirtualizationSupported == true {
                     Text("Nested Virtualization gives the guest KVM, so that it can run virtual machines of its own.")
                 } else if configuration.boot.nestedVirtualization {
                     Text("This Mac can't run virtual machines inside a virtual machine: that takes an M3 or later. Turn this off to start the machine here.")
@@ -655,18 +654,17 @@ struct MachineSettingsView: View {
 
     // MARK: Editing
 
+    private typealias Changes = ControlRequest.ConfigurationChanges
+
     private var memoryBinding: Binding<Double> {
         Binding(
-            get: { Double(configuration.memorySize / HostResources.gibibyte) },
-            set: { newValue in update { $0.memorySize = UInt64(newValue) * HostResources.gibibyte } }
+            get: { Double(configuration.memorySize >> 30) },
+            set: { newValue in update { $0.memoryGigabytes = Int(newValue) } }
         )
     }
 
-    private func binding<Value>(_ keyPath: WritableKeyPath<VMConfiguration, Value>) -> Binding<Value> {
-        Binding(
-            get: { machine.configuration[keyPath: keyPath] },
-            set: { newValue in update { $0[keyPath: keyPath] = newValue } }
-        )
+    private func binding<Value>(_ value: Value, _ field: WritableKeyPath<Changes, Value?>) -> Binding<Value> {
+        Binding(get: { value }, set: { newValue in update { $0[keyPath: field] = newValue } })
     }
 
     private var resolutionBinding: Binding<DisplayResolution> {
@@ -674,68 +672,82 @@ struct MachineSettingsView: View {
             get: { DisplayResolution(configuration.display) },
             set: { newValue in
                 update {
-                    $0.display.widthInPixels = newValue.width
-                    $0.display.heightInPixels = newValue.height
+                    $0.widthInPixels = newValue.width
+                    $0.heightInPixels = newValue.height
                 }
             }
         )
     }
 
-    /// Saves what was typed into the text fields.
-    ///
-    /// - Returns: `false` if something that was typed can't be saved, which the form then says.
-    @discardableResult
-    private func commitTextFields() -> Bool {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedUser = sshUser.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedPort = sshPort.trimmingCharacters(in: .whitespaces)
-        // An empty field is the usual port.
-        let port = trimmedPort.isEmpty ? 22 : UInt16(trimmedPort).flatMap { $0 > 0 ? $0 : nil }
-        update { configuration in
-            if !trimmedName.isEmpty {
-                configuration.name = trimmedName
-            }
-            configuration.ssh.user = trimmedUser
-            if let port {
-                configuration.ssh.port = port
-            }
-        }
-        name = machine.configuration.name
-        sshProblem = nil
-        if port == nil {
-            sshProblem = "The SSH port is a number from 1 to 65535."
-        } else {
-            sshPort = String(machine.configuration.ssh.port)
-        }
-        let typedAlias = sshAlias.trimmingCharacters(in: .whitespaces)
-        if typedAlias.isEmpty {
-            sshAlias = machine.configuration.ssh.alias
-        } else if typedAlias != machine.configuration.ssh.alias {
-            // Only a name that was changed here is made to fit: one that came with a machine from
-            // elsewhere stays as it is for as long as nobody touches it.
-            do {
-                sshAlias = try model.setSSHAlias(typedAlias, for: machine)
-            } catch {
-                sshProblem = error.localizedDescription
-            }
-        }
-        macAddressProblem = nil
-        if let current = configuration.networkInterfaces.first?.macAddress, macAddress != current {
-            do {
-                try model.setMACAddress(macAddress, for: machine)
-                macAddress = machine.configuration.networkInterfaces[0].macAddress
-            } catch {
-                macAddressProblem = error.localizedDescription
-            }
-        }
-        return sshProblem == nil && macAddressProblem == nil
+    /// Untouched fields follow the stream. Only a value typed here belongs in a settings request.
+    private func text(_ draft: Binding<String?>, _ saved: String) -> Binding<String> {
+        Binding(get: { draft.wrappedValue ?? saved }, set: { draft.wrappedValue = $0 })
     }
 
-    private func update(_ body: (inout VMConfiguration) -> Void) {
+    /// Keep a slider drag and the final save in order even when requests use separate sockets.
+    private func enqueue(_ edit: @escaping @MainActor () async -> Void) {
+        pendingEdit = Task { [previous = pendingEdit] in
+            await previous?.value
+            await edit()
+        }
+    }
+
+    private func update(_ title: String = "Couldn't save the settings", edit: (inout Changes) -> Void) {
+        var changes = Changes()
+        edit(&changes)
+        enqueue { _ = await save(changes, title: title) }
+    }
+
+    private func commitTextFields(closing: Bool = false) {
+        if closing { isClosing = true }
+        enqueue {
+            let fields = (name: name, alias: sshAlias, user: sshUser, port: sshPort, address: macAddress)
+            var changes = Changes()
+            changes.name = fields.name
+            changes.sshUser = fields.user
+            sshProblem = nil
+            if let text = fields.port?.trimmingCharacters(in: .whitespaces) {
+                changes.sshPort = text.isEmpty ? 22 : UInt16(text).flatMap { $0 > 0 ? $0 : nil }
+                if changes.sshPort == nil { sshProblem = "The SSH port is a number from 1 to 65535." }
+            }
+            // An invalid alias or MAC address mustn't prevent the other edits from being saved.
+            if await save(changes) {
+                if name == fields.name { name = nil }
+                if sshUser == fields.user { sshUser = nil }
+                if sshPort == fields.port, sshProblem == nil { sshPort = nil }
+            }
+            var alias = Changes()
+            alias.sshAlias = fields.alias
+            if await save(alias), sshAlias == fields.alias { sshAlias = nil }
+            macAddressProblem = nil
+            var address = Changes()
+            address.macAddress = fields.address
+            if await save(address), macAddress == fields.address { macAddress = nil }
+            if closing {
+                if sshProblem == nil && macAddressProblem == nil {
+                    dismiss()
+                } else {
+                    isClosing = false
+                    selection = macAddressProblem == nil ? .ssh : .network
+                }
+            }
+        }
+    }
+
+    private func save(_ changes: Changes, title: String = "Couldn't save the settings") async -> Bool {
+        guard changes != Changes() else { return true }
         do {
-            try machine.updateConfiguration(body)
+            _ = try await client.connection.send(.init(command: .configure, machine: machine.id.uuidString, changes: changes))
+            return true
         } catch {
-            machine.lastError = VMErrorInfo(title: "Couldn't save the settings", message: error.localizedDescription)
+            if isPresented, changes.macAddress != nil {
+                macAddressProblem = error.localizedDescription
+            } else if isPresented, changes.sshAlias != nil || changes.sshUser != nil || changes.sshPort != nil {
+                sshProblem = error.localizedDescription
+            } else {
+                client.report(.init(title: title, message: error.localizedDescription), for: machine.id)
+            }
+            return false
         }
     }
 }

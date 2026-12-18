@@ -43,9 +43,8 @@ if [[ -z $products ]]; then
     swift build --product SwiftVM
     products=$(swift build --show-bin-path)
 fi
-swift build --quiet --package-path Packages/SwiftVMKit --product swiftvm
-swift build --quiet --package-path Packages/SwiftVMKit --product swiftvm-agent
-helpers=$(swift build --package-path Packages/SwiftVMKit --show-bin-path)
+build_host --quiet
+helpers=$REPLY
 qemu=()
 if [[ ${SWIFTVM_QEMU:-} != - ]]; then
     qemu_folder=$("$root/scripts/build-qemu.sh")
@@ -73,9 +72,8 @@ if (( ${#reply} )); then
 fi
 replace_app "$staged" "$app"
 
-# The development copy of another checkout keeps its data in the same place, and so does any copy that
-# was given the same SWIFTVM_HOME. Two copies on one set of machines undo each other's work.
-if "$tool" list > /dev/null 2>&1; then
+# Older copies host in process and cannot serve the app's display channel.
+if "$tool" daemon status | grep -q '^App: running$'; then
     fail "Another copy of SwiftVM is already running with the machines this one would use. Quit that one first."
 fi
 
@@ -92,7 +90,7 @@ fi
 if $background; then
     "${opener[@]}" -g "$app" --args "$@"
     for attempt in {1..150}; do
-        if "$tool" list > /dev/null 2>&1; then
+        if "$tool" daemon status | grep -q '^Daemon: running$'; then
             exit 0
         fi
         sleep 0.2

@@ -1,36 +1,6 @@
-import AppKit
+import Foundation
 import GuestChannel
-
-/// Lifecycle state observed by this controller. It is not proof of package ownership or native release.
-public enum VMState: String, Sendable, Hashable {
-    case stopped
-    case starting
-    case running
-    /// Paused in memory; still holds host RAM.
-    case paused
-    /// Writing guest state to disk.
-    case suspending
-    /// State saved to disk. Native teardown is checked separately before the package can be reused.
-    case suspended
-    /// Loading saved state back into memory.
-    case restoring
-    case stopping
-
-    /// The machine currently owns a running or paused guest.
-    public var isActive: Bool {
-        switch self {
-        case .stopped, .suspended: false
-        default: true
-        }
-    }
-
-    public var isTransitioning: Bool {
-        switch self {
-        case .starting, .suspending, .restoring, .stopping: true
-        default: false
-        }
-    }
-}
+import SwiftVMProtocol
 
 /// Something a backend reports on its own, outside of a requested operation.
 public enum VMBackendEvent: Sendable {
@@ -53,20 +23,6 @@ public enum VMBackendEvent: Sendable {
     case displaySizeWanted(DisplayPixels)
     /// The guest's display is this many pixels now.
     case displayResized(width: Int, height: Int)
-}
-
-/// A size of a guest's display, in pixels, and how many of them there are to a point of the window it
-/// is shown in.
-public struct DisplayPixels: Sendable, Hashable {
-    public var width: Int
-    public var height: Int
-    public var scale: Double
-
-    public init(width: Int, height: Int, scale: Double) {
-        self.width = width
-        self.height = height
-        self.scale = scale
-    }
 }
 
 extension VMBackendEvent {
@@ -148,9 +104,6 @@ public struct GuestProvisioning: Sendable, Hashable {
 public protocol VMBackend: AnyObject {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)? { get set }
 
-    /// The view that shows the guest display and receives input. Created once and reused.
-    var displayView: NSView { get }
-
     /// Whether the guest can be asked to shut down gracefully right now.
     var canRequestStop: Bool { get }
     /// Whether the complete running machine, including its display device, can be saved to disk.
@@ -175,8 +128,6 @@ public protocol VMBackend: AnyObject {
     func attachRemovableImage(_ image: RemovableImage) async throws
     /// Unplugs a drive the guest started with or that was plugged in later.
     func detachRemovableImage(_ id: UUID) async throws
-    /// Sends shortcuts such as Command-Tab to the guest, or leaves them to the host.
-    func setCapturesSystemKeys(_ capturesSystemKeys: Bool)
     /// Hands a USB device of this Mac to the running guest. The Mac is without it until it is detached.
     func attachUSBDevice(_ device: USBDevice) async throws
     /// Gives a USB device that the guest was handed back to this Mac.
@@ -202,9 +153,6 @@ public protocol VMBackend: AnyObject {
     /// waiting for the backend object itself to be deallocated.
     func invalidate()
 
-    /// A new view of part of the guest's display, which takes input over that part as ``displayView``
-    /// does over all of it: one window of the guest on the Mac. `nil` for an engine that can't show one.
-    func makeRegionView() -> (any GuestRegionView)?
     /// Asks the guest's display to be this many pixels, at `scale` pixels to a point, as a window that
     /// shows it would.
     func requestDisplaySize(width: Int, height: Int, scale: Double)
@@ -213,24 +161,10 @@ public protocol VMBackend: AnyObject {
     /// Draws the pointer the guest hands over instead of the one it draws itself, in the guest's pixels, or
     /// none: while the guest hides it, or draws it itself. See ``GuestFeature/nativePointer``.
     func showPointer(_ cursor: GuestCursor?)
-    /// Calls `body` once the display has next been drawn anew, or soon after if nothing changes on it:
-    /// for something the guest says on another line than its display's, such as where its windows
-    /// are, to be shown together with the picture that goes with it.
-    func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void)
 
     /// The process on this Mac that runs the guest, whose use of the processor and memory is the
     /// machine's. `nil` while it can't be told, or for an engine without one.
     func hostProcessID() async -> pid_t?
-}
-
-/// A view that shows one part of a machine's display, and passes on what the mouse and the keyboard do
-/// over it. See ``VMBackend/makeRegionView()``.
-@MainActor
-public protocol GuestRegionView: NSView {
-    /// The part of the display shown, in its pixels from the top left corner. `nil` is all of it.
-    var region: CGRect? { get set }
-    /// Lets go of what the view draws with. It shows nothing after that.
-    func close()
 }
 
 extension VMBackend {
@@ -256,17 +190,11 @@ extension VMBackend {
 
     public func detachUSBDevice(_ id: USBDevice.ID) async throws {}
 
-    public func makeRegionView() -> (any GuestRegionView)? { nil }
-
     public func requestDisplaySize(width: Int, height: Int, scale: Double) {}
 
     public func setLiveDisplayResizing(_ enabled: Bool) {}
 
     public func showPointer(_ cursor: GuestCursor?) {}
-
-    public func afterDisplayUpdate(_ body: @escaping @MainActor () -> Void) {
-        body()
-    }
 
     public func hostProcessID() async -> pid_t? { nil }
 }
@@ -281,22 +209,6 @@ public protocol VMBackendProvider: AnyObject {
     /// Called when the controller drops its active backend. Retained asynchronous work may still own
     /// resources; this callback is not package-release proof.
     func backendDidStop(for machine: VirtualMachine)
-}
-
-/// Something to tell the user about a specific machine: most often an error, sometimes what is left for
-/// them to do.
-public struct VMErrorInfo: Identifiable, Sendable, Hashable {
-    public let id = UUID()
-    public var title: String
-    public var message: String
-    /// A command from the message that the user is meant to run somewhere else, to offer for copying.
-    public var copyableText: String?
-
-    public init(title: String, message: String, copyableText: String? = nil) {
-        self.title = title
-        self.message = message
-        self.copyableText = copyableText
-    }
 }
 
 public enum VMError: Error, LocalizedError {
@@ -391,33 +303,6 @@ public enum MachineDeskError: Error, LocalizedError, Equatable {
             reason
         case .notOnTheKeyboard(let character):
             "The machine's keyboard has the keys of a US keyboard, and none of them types “\(character)”. Current guest tools type any text."
-        }
-    }
-}
-
-/// Work on a machine's files during which it can't be started, stopped or changed.
-public enum VMActivity: Sendable, Hashable {
-    case takingSnapshot
-    case reverting
-    case duplicating
-    case resizingDisk
-    /// Its disk is being written out in another format, compressed or not.
-    case convertingDisk
-    /// Its bundle is on its way to another folder, which takes a while when that is on another disk.
-    case moving
-    /// Its disks and firmware are being copied into a template, which takes a while when the templates
-    /// are kept on another disk.
-    case savingTemplate
-
-    public var label: String {
-        switch self {
-        case .takingSnapshot: "Taking Snapshot"
-        case .reverting: "Reverting"
-        case .duplicating: "Duplicating"
-        case .resizingDisk: "Resizing Disk"
-        case .convertingDisk: "Converting Disk"
-        case .moving: "Moving"
-        case .savingTemplate: "Saving Template"
         }
     }
 }

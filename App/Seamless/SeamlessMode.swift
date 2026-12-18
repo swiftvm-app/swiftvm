@@ -1,52 +1,44 @@
 import AppKit
-import VMCore
+import SwiftVMProtocol
 
 extension AppModel {
-    func isSeamless(_ machine: VirtualMachine) -> Bool {
+    func isSeamless(_ machine: MachineSnapshot) -> Bool {
         seamlessMachineIDs.contains(machine.id)
     }
 
     /// Whether Seamless Mode is something to offer for a machine at all: a Windows guest on QEMU.
-    func offersSeamlessMode(for machine: VirtualMachine) -> Bool {
+    func offersSeamlessMode(for machine: MachineSnapshot) -> Bool {
         machine.configuration.engine == .qemu && machine.configuration.os.family == .windows
     }
 
     /// The machine whose Start menu the app's Dock icon opens: the one in Seamless Mode used last.
-    var seamlessMachineForDock: VirtualMachine? {
-        seamlessMachineIDs.last.flatMap { library.machine(id: $0) }
+    var seamlessMachineForDock: MachineSnapshot? {
+        seamlessMachineIDs.last.flatMap { client.machine(id: $0) }
     }
 
     /// Shows the guest's windows one by one on the Mac, instead of its whole screen in the machine's
     /// window, which closes.
-    func enterSeamlessMode(_ machine: VirtualMachine) {
+    func enterSeamlessMode(_ machine: MachineSnapshot) {
         guard !isSeamless(machine) else { return }
         guard machine.canShowGuestWindows else {
-            machine.lastError = VMErrorInfo(
+            client.machineErrors[machine.id] = VMErrorInfo(
                 title: "“\(machine.name)” can't enter Seamless Mode",
                 message: "Seamless Mode needs a running Windows guest with the latest guest tools. Choose Install Guest Tools… to update them."
             )
             return
         }
-        // A display library from before Seamless Mode draws the whole screen only.
-        guard let probe = machine.makeRegionView() else {
-            machine.lastError = VMErrorInfo(
-                title: "“\(machine.name)” can't enter Seamless Mode",
-                message: "This copy of SwiftVM's display can't show the guest's windows one by one."
-            )
-            return
-        }
-        probe.close()
-        let session = SeamlessSession(machine: machine)
-        session.onEnd = { [weak self, weak machine] problem in
-            guard let self, let machine else { return }
-            exitSeamlessMode(machine, reopeningWindow: problem != nil)
+        let display = DisplayClient(machineID: machine.id, capturesSystemKeys: machine.configuration.keyboard.capturesSystemKeys)
+        let session = SeamlessSession(display: SeamlessClient(client: display))
+        session.onEnd = { [weak self] problem in
+            guard let self else { return }
+            exitSeamlessMode(machine.id, reopeningWindow: problem != nil)
             if let problem {
-                machine.lastError = VMErrorInfo(title: "“\(machine.name)” left Seamless Mode", message: problem)
+                client.machineErrors[machine.id] = VMErrorInfo(title: "“\(machine.name)” left Seamless Mode", message: problem)
             }
         }
         session.onUse = { [weak self] in self?.markSeamlessUse(of: machine.id) }
         // The machine's window shows the whole screen, and would ask for its own size of it.
-        machine.displayView?.window?.close()
+        WindowSpaces.window(id: WindowID.machine, machineID: machine.id)?.close()
         seamlessSessions[machine.id] = session
         markSeamlessUse(of: machine.id)
         // The Dock icon is the way to the Start menu.
@@ -56,19 +48,19 @@ extension AppModel {
     }
 
     /// Shows the guest's whole screen in the machine's window again.
-    func exitSeamlessMode(_ machine: VirtualMachine, reopeningWindow: Bool = true) {
-        guard let session = seamlessSessions.removeValue(forKey: machine.id) else { return }
-        seamlessMachineIDs.removeAll { $0 == machine.id }
+    func exitSeamlessMode(_ id: UUID, reopeningWindow: Bool = true) {
+        guard let session = seamlessSessions.removeValue(forKey: id) else { return }
+        seamlessMachineIDs.removeAll { $0 == id }
         updateDockIcon()
         session.stop()
-        if reopeningWindow, machine.state.isActive {
-            windows.showMachine(machine.id)
+        if reopeningWindow, client.machine(id: id)?.state.isActive == true {
+            windows.showMachine(id)
         }
         DockPresence.shared.refresh()
     }
 
     /// Opens the Start menu of a machine in Seamless Mode.
-    func showStartMenu(of machine: VirtualMachine) {
+    func showStartMenu(of machine: MachineSnapshot) {
         guard let session = seamlessSessions[machine.id] else { return }
         markSeamlessUse(of: machine.id)
         windows.bringAppForward()

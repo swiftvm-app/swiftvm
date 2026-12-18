@@ -1,11 +1,11 @@
 import SwiftUI
-import VMControl
-import VMCore
+import SwiftVMProtocol
 
 /// What drops down from the app's menu bar item: every virtual machine with its state and its actions,
 /// the machines that are still being created, and the way to everything else in the app.
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage("menuBar.sortOrder") private var sortOrder = MachineListing.SortOrder.created
@@ -34,7 +34,11 @@ struct MenuBarPanel: View {
                 }
                 .disabled(!UpdateService.shared.canCheckForUpdates)
             }
-            if model.library.machines.isEmpty, model.library.unavailableMachines.isEmpty, model.creations.isEmpty {
+            if client.connectionStatus != nil {
+                Text("SwiftVM will reconnect automatically.")
+                    .foregroundStyle(.secondary)
+                    .padding()
+            } else if client.machines.isEmpty, unavailableMachines.isEmpty, client.creations.isEmpty {
                 emptyState
             } else {
                 PanelScrollArea(maximumHeight: Self.maximumListHeight, scrollTarget: highlight) {
@@ -59,8 +63,10 @@ struct MenuBarPanel: View {
         }
     }
 
+    private var unavailableMachines: [UnavailableMachine] { client.host?.unavailableMachines ?? [] }
+
     private var groups: MachineListing.Groups {
-        MachineListing.groups(of: model.library.machines, sortedBy: sortOrder, showing: familyFilter)
+        MachineListing.groups(of: client.machines, sortedBy: sortOrder, showing: familyFilter)
     }
 
     // MARK: Header and footer
@@ -70,7 +76,7 @@ struct MenuBarPanel: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(AppIdentity.current.name)
                     .font(.headline)
-                Text(MachineListing.headline(running: model.activeMachines.count, total: model.library.machines.count))
+                Text(client.headline)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -106,7 +112,7 @@ struct MenuBarPanel: View {
                 }
                 Divider()
                 Button("Delete All Virtual Machines…", role: .destructive, action: confirmDeletingAll)
-                    .disabled(model.library.removableMachines.isEmpty)
+                    .disabled(client.connectionStatus != nil || client.removableMachines.isEmpty)
                 Divider()
                 if UpdateService.shared.isAvailable {
                     Button("Check for Updates…") {
@@ -157,21 +163,23 @@ struct MenuBarPanel: View {
                 sectionTitle("Running")
                 ForEach(groups.running) { row(for: $0) }
             }
-            if !groups.notRunning.isEmpty || !model.creations.isEmpty {
+            if !groups.notRunning.isEmpty || !client.creations.isEmpty {
                 sectionTitle("Not Running")
                 ForEach(groups.notRunning) { row(for: $0) }
-                ForEach(model.creations) { creation in
-                    CreationPanelRow(creation: creation) { model.dismiss(creation) }
+                ForEach(client.creations) { creation in
+                    CreationPanelRow(creation: creation) {
+                        client.perform(.init(command: .dismissCreation, creationID: creation.id), failure: "Couldn't dismiss “\(creation.name)”")
+                    }
                 }
             }
-            if !model.library.unavailableMachines.isEmpty {
+            if !unavailableMachines.isEmpty {
                 // Whatever the filter: nothing is known of their system while they can't be read.
                 sectionTitle("Not Available")
-                ForEach(model.library.unavailableMachines) { machine in
+                ForEach(unavailableMachines) { machine in
                     UnavailablePanelRow(machine: machine)
                 }
             }
-            if groups.isEmpty, model.creations.isEmpty, !model.library.machines.isEmpty {
+            if groups.isEmpty, client.creations.isEmpty, !client.machines.isEmpty {
                 noMatch
             }
         }
@@ -180,7 +188,7 @@ struct MenuBarPanel: View {
         .accessibilityLabel("Virtual Machines")
     }
 
-    private func row(for machine: VirtualMachine) -> some View {
+    private func row(for machine: MachineSnapshot) -> some View {
         MachinePanelRow(
             machine: machine,
             isHighlighted: highlight == machine.id,
@@ -252,12 +260,12 @@ struct MenuBarPanel: View {
         dismiss()
         // Once the panel is gone, which a dialog that waits for an answer would otherwise hold up.
         Task { @MainActor in
-            let machines = model.library.removableMachines
+            let machines = client.removableMachines
             guard !machines.isEmpty else { return }
-            let permanently = model.deletesMachinesPermanently
+            let permanently = client.host?.settings.deletesMachinesPermanently == true
             let alert = NSAlert()
             alert.alertStyle = .warning
-            let others = model.library.machines.count - machines.count
+            let others = client.machines.count - machines.count
             alert.messageText = machines.count == 1
                 ? "Delete “\(machines[0].name)”?"
                 : others > 0 ? "Delete \(machines.count) virtual machines?" : "Delete all \(machines.count) virtual machines?"
@@ -276,7 +284,7 @@ struct MenuBarPanel: View {
             delete.keyEquivalent = ""
             model.windows.bringAppForward()
             guard alert.runModal() == .alertFirstButtonReturn else { return }
-            model.delete(machines)
+            await client.delete(machines, permanently: permanently)
         }
     }
 
@@ -300,7 +308,7 @@ struct MenuBarPanel: View {
 
     private func openHighlighted() -> KeyPress.Result {
         // Return answers nothing while a row asks whether to delete: neither is the safe choice by default.
-        guard machinePendingDeletion == nil else { return .handled }
+        guard client.connectionStatus == nil, machinePendingDeletion == nil else { return .handled }
         guard let machine = groups.all.first(where: { $0.id == highlight }) else { return .ignored }
         model.windows.showMachine(machine.id)
         dismiss()

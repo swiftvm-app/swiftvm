@@ -1,5 +1,5 @@
 import AppKit
-import VMCore
+import SwiftVMProtocol
 
 /// The size a guest's display starts at, for a guest that takes a new size only as it starts: Windows
 /// drawing with the Mac's GPU. Its window shows that size pixel for pixel, and so sharply.
@@ -30,14 +30,6 @@ enum SharpDisplay {
             width: Int((width * backingScale).rounded()) & ~1,
             height: Int((height * backingScale).rounded()) & ~1,
             scale: backingScale
-        )
-    }
-
-    /// The configuration of a display that starts at `size`.
-    static func configuration(startingAt size: DisplayPixels) -> DisplayConfiguration {
-        DisplayConfiguration(
-            widthInPixels: size.width, heightInPixels: size.height,
-            pixelsPerInch: Int((size.scale * 72).rounded()), adapter: .framebuffer
         )
     }
 }

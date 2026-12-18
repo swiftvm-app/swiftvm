@@ -1,6 +1,7 @@
 import DiskImageKit
 import DiskTools
 import Foundation
+import SwiftVMProtocol
 import VMCore
 import Virtualization
 

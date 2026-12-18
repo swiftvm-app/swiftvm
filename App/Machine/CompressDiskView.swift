@@ -1,11 +1,11 @@
 import SwiftUI
-import VMCore
+import SwiftVMProtocol
 
 /// The popover that says what keeping a machine's disk compressed means, before the disk is converted.
 struct CompressDiskView: View {
-    let machine: VirtualMachine
+    let machine: MachineSnapshot
 
-    @Environment(AppModel.self) private var model
+    @Environment(ClientModel.self) private var client
     @Environment(\.dismiss) private var dismiss
     /// Set by the first click, so that a second one before the popover is gone starts nothing.
     @State private var hasBegun = false
@@ -71,7 +71,8 @@ struct CompressDiskView: View {
         guard !hasBegun else { return }
         hasBegun = true
         // The settings show how far it has come and can call it off, so nothing waits here.
-        model.setDiskCompressionReportingErrors(of: machine, enabled: !isCompressed)
+        let title = isCompressed ? "Couldn't turn off compression for “\(machine.name)”" : "Couldn't compress the disk of “\(machine.name)”"
+        client.perform(.init(command: .compression, machine: machine.id.uuidString, isOn: !isCompressed), failure: title)
         dismiss()
     }
 }

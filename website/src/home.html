@@ -189,7 +189,7 @@
     <section class="wrap section" id="terminal">
         <div>
             <h2>Script the same<br> machines.</h2>
-            <p class="lead">The <code>swiftvm</code> command works with the app. Manage guests, run scripts, or let an AI agent use a desktop through MCP.</p>
+            <p class="lead">The <code>swiftvm</code> command works with or without the app. Manage guests, run scripts, or let an AI agent use a desktop through MCP.</p>
             <div class="links">
                 <a class="read" href="{{doc:features/command-line.md}}">Command reference<svg aria-hidden="true"><use href="#chevron"/></svg></a>
                 <a class="read" href="{{doc:features/automation.md}}">Automation and MCP<svg aria-hidden="true"><use href="#chevron"/></svg></a>
@@ -245,17 +245,17 @@
                 <p>Yes. The app is <a href="{{site.repository}}">open source</a> under the Apache 2.0 license. You’ll need your own Windows license to activate a Windows guest.</p>
             </details>
             <details name="faq">
-                <summary><span>Can I run Linux without the Mac app?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
-                <p id="svm">Yes. The separate <a href="{{doc:svm/README.md}}"><code>svm</code> command</a> runs Linux virtual machines on macOS and Linux without the app or a background service. <a href="{{site.svmRepository}}">Source on GitHub</a></p>
+                <summary><span>Can I use SwiftVM without the app?</span><svg aria-hidden="true"><use href="#expand"/></svg></summary>
+                <p id="svm">Yes. <code>swiftvm</code> runs macOS, Linux and Windows virtual machines on your Mac, and they keep running when you close Terminal. To install just the command line, run <code>{{site.brewTap}}</code> first. <a href="{{doc:features/command-line.md#install}}">Installation options</a></p>
                 <div class="brew">
-                    <code>{{site.svmInstall}}</code>
-                    <button type="button" class="copy" data-copy aria-label="Copy the svm install command"><span>Copy</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
+                    <code>{{site.cliInstall}}</code>
+                    <button type="button" class="copy" data-copy aria-label="Copy the command that installs the SwiftVM CLI"><span>Copy</span><svg aria-hidden="true"><use href="#copy"/></svg></button>
                 </div>
-                <pre><code>svm create debian-13 --name dev --script docker
-svm start dev
-svm wait dev
-svm exec dev -- uname -sm
-svm ssh dev</code></pre>
+                <pre><code>swiftvm list
+swiftvm start dev
+swiftvm wait dev
+swiftvm exec dev -- uname -sm
+swiftvm ssh dev</code></pre>
             </details>
         </div>
     </section>

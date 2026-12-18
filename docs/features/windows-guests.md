@@ -175,7 +175,8 @@ when opened in a build without Direct3D. This is a build setting, not a per-VM
 switch.
 
 Accelerated machines cannot suspend or save running graphics state. Shut
-Windows down before taking a snapshot or quitting SwiftVM.
+Windows down before taking a snapshot. To quit the app without shutting down
+Windows, choose **Leave Running**.
 
 ## Mouse pointer
 

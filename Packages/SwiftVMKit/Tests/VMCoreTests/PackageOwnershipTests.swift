@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SwiftVMProtocol
 import Testing
 @testable import VMCore
 

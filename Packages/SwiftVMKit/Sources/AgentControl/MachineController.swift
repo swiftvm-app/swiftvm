@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 import GuestChannel
-import VMControl
+import SwiftVMProtocol
 import VMCore
 
 /// What a ``MachineController`` needs of a machine. The screen, the mouse and the keyboard are the

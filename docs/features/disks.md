@@ -117,7 +117,7 @@ still make a full copy, leaving empty parts of a sparse disk unallocated.
 
 If the copy fails or is cancelled, SwiftVM removes the partial package and
 leaves the original and any existing destination alone. Closing the terminal
-doesn't cancel the app's work. Check `swiftvm list` before trying again.
+doesn't cancel the daemon's work. Check `swiftvm list` before trying again.
 
 A machine that [moves to another disk](virtual-machines.md#where-machines-are-kept)
 takes its snapshots along. They are copied in full then, since two disks can't
