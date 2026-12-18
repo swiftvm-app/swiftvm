@@ -7,6 +7,37 @@ import { makeCopyButton } from './copy.js'
 const root = document.documentElement
 startAppearanceButtons()
 
+// The guide index is already on the page. Match every search word against a guide and its section.
+const search = document.getElementById('find-doc')
+if (search) {
+    const summary = document.getElementById('search-summary')
+    const groups = [...document.querySelectorAll('.docs-group')].map((group) => {
+        const heading = group.querySelector('h2').textContent
+        const rows = [...group.querySelectorAll('li')].map((row) => ({
+            row,
+            text: [heading, row.querySelector('strong').textContent, row.querySelector('span').textContent].join(' ').toLowerCase(),
+        }))
+        return { group, rows }
+    })
+    const filter = () => {
+        const query = search.value.trim().toLowerCase()
+        const words = query.split(/\s+/)
+        let count = 0
+        for (const { group, rows } of groups) {
+            for (const { row, text } of rows) {
+                row.hidden = !words.every((word) => text.includes(word))
+                if (!row.hidden) count++
+            }
+            group.hidden = rows.every(({ row }) => row.hidden)
+        }
+        const found = count ? `${count} ${count === 1 ? 'guide' : 'guides'}` : 'No guides found. Try a guest name or a feature.'
+        summary.textContent = query ? found : ''
+    }
+    search.closest('label').hidden = false
+    search.addEventListener('input', filter)
+    addEventListener('pageshow', filter)
+}
+
 // The list of pages, behind a button where the screen is too narrow for it next to the page. While it
 // is over the page, the page under it is out of the keyboard's reach.
 const menu = document.querySelector('[data-docs-menu]')
@@ -20,6 +51,7 @@ if (menu) {
         for (const element of covered) element.inert = isShowing
     }
     menu.addEventListener('click', () => show(!root.classList.contains('is-showing-contents')))
+    matchMedia('(max-width: 799px)').addEventListener('change', () => show(false))
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') show(false)
     })

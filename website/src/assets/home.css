@@ -1,352 +1,691 @@
-/* The landing page. Its hero is a Mac's desktop: the menu bar is the site's navigation, and the panel
-   that drops from SwiftVM's item is made after App/MenuBar, in the app's own points. It is night there
-   in the dark appearance and day in the light one. */
-
-/* The glass of the panel, as colours of their own, so that it turns from one appearance to the other
-   instead of jumping. */
-@property --pn-glass-top {
-    syntax: "<color>";
-    inherits: true;
-    initial-value: transparent;
+/* The landing page always uses a dark surface. The documentation keeps its own appearance. */
+:root.home {
+    color-scheme: dark;
+    --background: #000;
+    --text: #f3f5fc;
+    --text-secondary: #a3a6ae;
+    --separator: #27272c;
+    --accent: #92c3ff;
+    --cut: var(--background);
+    scroll-padding-top: 22px;
 }
 
-@property --pn-glass-upper {
-    syntax: "<color>";
-    inherits: true;
-    initial-value: transparent;
+body {
+    font: 16px/1.5 var(--display);
+    text-rendering: optimizeLegibility;
 }
 
-@property --pn-glass-middle {
-    syntax: "<color>";
-    inherits: true;
-    initial-value: transparent;
+h1,
+h2,
+p,
+pre,
+figure {
+    margin: 0;
 }
 
-@property --pn-glass-lower {
-    syntax: "<color>";
-    inherits: true;
-    initial-value: transparent;
+a {
+    color: inherit;
 }
 
-@property --pn-glass-bottom {
-    syntax: "<color>";
-    inherits: true;
-    initial-value: transparent;
+a:hover {
+    text-decoration: none;
+}
+
+button,
+summary {
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+button {
+    letter-spacing: inherit;
+}
+
+button:disabled {
+    cursor: default;
+}
+
+svg {
+    width: 1em;
+    height: 1em;
+    flex: none;
+}
+
+.symbols {
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+
+.site-footer a:not(.site-brand):hover {
+    text-decoration: underline;
+}
+
+.nav-toggle {
+    display: none;
 }
 
 /* MARK: Hero */
 
-.hero {
-    /* How much larger than life the menu bar and the panel are drawn. */
-    --scale: 1;
-    --menubar-height: 30px;
-    --panel-width: 360px;
-
-    --hero-text: light-dark(#0b2545, #ffffff);
-    --hero-text-secondary: light-dark(rgba(11, 37, 69, 0.8), rgba(255, 255, 255, 0.8));
-    --hero-text-tertiary: light-dark(rgba(11, 37, 69, 0.62), rgba(255, 255, 255, 0.58));
-    --hero-glass: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.13));
-    --hero-glass-hover: light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.2));
-    --hero-glass-edge: light-dark(rgba(11, 37, 69, 0.12), rgba(255, 255, 255, 0.14));
-    --hero-field: light-dark(rgba(255, 255, 255, 0.62), rgba(5, 16, 34, 0.45));
-    --hero-chip: light-dark(rgba(11, 37, 69, 0.07), rgba(255, 255, 255, 0.12));
-    --hero-chip-hover: light-dark(rgba(11, 37, 69, 0.13), rgba(255, 255, 255, 0.2));
-    --hero-copied: light-dark(#1563e8, #9ec8ff);
-
-    /* macOS writes its menu bar in black over a light wallpaper and in white over a dark one. */
-    --menubar-text: light-dark(rgba(0, 0, 0, 0.86), #ffffff);
-    --menubar-link: light-dark(rgba(0, 0, 0, 0.66), rgba(255, 255, 255, 0.84));
-    --menubar-shadow: light-dark(rgba(255, 255, 255, 0), rgba(0, 10, 30, 0.35));
-    --menubar-hover: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.14));
-    --menubar-open: light-dark(rgba(0, 0, 0, 0.1), rgba(190, 222, 255, 0.18));
-    --menubar-ring: light-dark(rgba(0, 0, 0, 0.35), rgba(255, 255, 255, 0.5));
-
+.hardware {
     position: relative;
-    /* Above the sections that follow, which the panel's menus may reach into. */
+    display: grid;
+    grid-template-columns: 52% 48%;
+    align-items: center;
+    padding: clamp(21px, 2.2vw, 48px) 0 clamp(32px, 3.8vw, 82px);
+}
+
+.caption {
+    position: relative;
     z-index: 1;
-    color: var(--hero-text);
-    transition: color 0.6s;
 }
 
-/* The ring around what the keyboard is on, in the colour of the text: the page's blue is lost on the sky. */
-.hero :focus-visible {
-    outline-color: var(--hero-text);
+h1 {
+    font-size: clamp(51px, 5.46vw, 82px);
+    font-weight: 500;
+    line-height: 1.055;
+    letter-spacing: -0.051em;
+    word-spacing: 0.012em;
+    white-space: nowrap;
+    color: #fafafa;
 }
 
-/* MARK: Sky */
-
-.sky,
-.sky-night,
-.sky-day {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
+.caption p {
+    max-width: 24em;
+    font-size: clamp(18px, 1.44vw, 23px);
+    line-height: 1.48;
+    letter-spacing: -0.015em;
+    color: #adb0b8;
+    margin-top: 27px;
 }
 
-.sky-night {
-    background:
-        radial-gradient(70% 60% at 86% 12%, rgba(13, 26, 40, 0.6), transparent 72%),
-        linear-gradient(180deg, #0c2342 0%, #0e284c 44%, #1f3b62 76%, #3a5677 100%);
-}
-
-/* Each sky ends in the colour the page has under it, so that the hero has no edge: the night's stars
-   go out in the dark page, and the day goes over into the white one. */
-.sky-night::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(180deg, rgba(17, 18, 20, 0) 66%, rgba(17, 18, 20, 0.6) 86%, #111214 100%);
-}
-
-/* The day is over the night, and there in the light appearance only: the sun rises when it comes. */
-.sky-day {
-    background:
-        radial-gradient(60% 70% at 90% -10%, rgba(255, 250, 236, 0.95), rgba(255, 250, 236, 0) 70%),
-        linear-gradient(180deg, #69aef2 0%, #8fc4f7 40%, #c2dffb 76%, #ffffff 100%);
-    opacity: calc(1 - var(--dark));
-    transition: opacity 0.9s ease;
-}
-
-.stars,
-.cloud {
-    position: absolute;
-    transform: translate3d(calc(var(--pointer-x, 0) * var(--drift)), calc(var(--pointer-y, 0) * var(--drift)), 0);
-    transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-
-.stars {
-    inset: -24px;
-    background-repeat: repeat;
-}
-
-.stars-far {
-    --drift: -4px;
-    background-image: url("/assets/stars-far.svg");
-    background-size: 420px 420px;
-}
-
-.stars-mid {
-    --drift: -9px;
-    background-image: url("/assets/stars-mid.svg");
-    background-size: 610px 610px;
-}
-
-.stars-near {
-    --drift: -16px;
-    background-image: url("/assets/stars-near.svg");
-    background-size: 890px 890px;
-}
-
-/* A cloud is a few soft puffs next to each other. */
-.cloud {
-    background:
-        radial-gradient(closest-side, #fff 25%, rgba(255, 255, 255, 0)) 2% 82% / 42% 54% no-repeat,
-        radial-gradient(closest-side, #fff 30%, rgba(255, 255, 255, 0)) 32% 34% / 46% 88% no-repeat,
-        radial-gradient(closest-side, #fff 28%, rgba(255, 255, 255, 0)) 70% 60% / 48% 72% no-repeat,
-        radial-gradient(closest-side, #fff 20%, rgba(255, 255, 255, 0)) 100% 88% / 38% 42% no-repeat;
-}
-
-.cloud-near {
-    --drift: -18px;
-    bottom: 5%;
-    left: 4%;
-    width: 520px;
-    height: 150px;
-    opacity: 0.92;
-}
-
-.cloud-mid {
-    --drift: -10px;
-    right: 6%;
-    bottom: 18%;
-    width: 420px;
-    height: 120px;
-    opacity: 0.8;
-}
-
-.cloud-far {
-    --drift: -5px;
-    bottom: 34%;
-    left: 38%;
-    width: 300px;
-    height: 84px;
-    opacity: 0.6;
-}
-
-.hero-inner {
+.stack {
+    display: flex;
+    align-items: center;
+    justify-content: center;
     position: relative;
-    display: flex;
-    flex-direction: column;
-    max-width: calc(var(--content) + 2 * var(--gutter));
-    min-height: 620px;
-    margin-inline: auto;
-    padding-inline: var(--gutter);
+    left: 4%;
+    margin: -1.6% -3%;
 }
 
-/* MARK: Menu bar */
+.stack img {
+    width: 100%;
+    height: auto;
+}
 
-/* As tall as the header of the other pages and with the same name and links in it, so that they stay
-   where they are from one page to the next. What is at its right is a Mac's menu bar. */
-.menubar {
+.actions {
     display: flex;
-    flex: none;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: 37px;
+    gap: 14px;
+}
+
+.action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    min-height: 52px;
+    padding: 0 21px;
+    border-radius: 10px;
+    font: 570 16px/1 var(--font);
+    letter-spacing: -0.025em;
+    transition:
+        background 0.16s,
+        transform 0.16s;
+}
+
+.action:active,
+.systems a:active,
+.examples button:active {
+    transform: scale(0.975);
+}
+
+.primary {
+    color: #090909;
+    background: #f9f9f9;
+    border: 1px solid #fff;
+    box-shadow: inset 0 -2px 0 #0001;
+}
+
+.primary:hover {
+    background: #d9e8ff;
+}
+
+.primary svg {
+    width: 21px;
+    height: 21px;
+    margin-top: -3px;
+}
+
+.secondary {
+    color: #e5e5e7;
+    padding: 0 13px;
+}
+
+.secondary:hover {
+    background: #19191b;
+}
+
+.secondary svg {
+    color: #aaa;
+}
+
+.secondary svg,
+.read svg {
+    width: 0.9em;
+    height: 0.9em;
+}
+
+.brew {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    width: fit-content;
+    min-height: 36px;
+    font-size: clamp(12px, 0.99vw, 14.5px);
+    color: #a7a7ac;
+}
+
+.caption .brew {
+    margin-top: 22px;
+}
+
+.brew > svg {
+    color: #84848d;
+    width: 15px;
+    height: 15px;
+}
+
+.brew code {
+    overflow-wrap: anywhere;
+    line-height: 1.6;
+    letter-spacing: -0.026em;
+    text-align: left;
+}
+
+.copy {
+    position: relative;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: var(--header-height);
-    border-bottom: 1px solid transparent;
-    color: var(--menubar-text);
-    text-shadow: 0 1px 3px var(--menubar-shadow);
-    transition: color 0.6s;
+    font: 500 13px/1.2 var(--font);
+    padding: 7px 9px;
+    border-radius: 7px;
 }
 
-.menubar .site-brand {
-    color: inherit;
+.copy svg {
+    font-size: 16px;
 }
 
-.menubar .site-nav a {
-    color: var(--menubar-link);
-    transition: color 0.6s;
+.copy:hover {
+    background: #8095ab2e;
+    color: #fff;
 }
 
-.menubar .site-nav a:hover {
-    background: var(--menubar-hover);
-    color: var(--menubar-text);
-    /* At once under the pointer. The slow change is for the turn from night to day. */
-    transition-duration: 0.12s;
-}
-
-.menubar-extras {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: space-between;
-    /* As wide as the panel under it, which starts two points to the right of SwiftVM's item. */
-    width: calc(var(--panel-width) + 2px);
-    font-size: 13px;
-    line-height: 16px;
-    /* Text as heavy as macOS draws its own, which is heavier than the rest of the page's. */
-    -webkit-font-smoothing: auto;
-    -moz-osx-font-smoothing: auto;
-    transform: scale(var(--scale));
-    transform-origin: right center;
-}
-
-.menubar-extra {
-    display: grid;
-    place-items: center;
-    min-width: 30px;
-    height: 24px;
-}
-
-.menubar-clock {
-    padding-left: 4px;
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
+.brew .copy span {
+    position: absolute;
+    bottom: 110%;
+    left: 50%;
+    transform: translateX(-50%);
+    border-radius: 6px;
+    color: white;
+    background: #15191e;
+    padding: 5px 10px;
+    visibility: hidden;
+    border: 1px solid #39393b;
     white-space: nowrap;
 }
 
-/* The two items that do something: SwiftVM's, and the one that turns day into night. */
-.menubar-swiftvm,
-.menubar-appearance {
+.brew .copy:is(:hover, .has-feedback, :focus-visible) span {
+    visibility: visible;
+}
+
+/* MARK: Guest systems */
+
+.systems {
+    padding-block: clamp(32px, 3vw, 54px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    border-block: 1px solid var(--separator);
+}
+
+[data-guest] {
+    display: flex;
+    gap: 0.45em;
+    justify-content: center;
+    align-items: center;
+}
+
+.os-icon {
     position: relative;
-    border-radius: 12px;
-    transition: background-color 0.2s;
+    display: grid;
+    place-items: center;
+    flex: none;
 }
 
-.menubar-swiftvm {
-    width: 39px;
+.os-macos svg {
+    margin-top: -5%;
 }
 
-.menubar-appearance:hover {
-    background: var(--menubar-hover);
+.systems a {
+    color: #aaabb1;
+    line-height: 1.1;
+    transition: color 0.18s;
+    font-size: clamp(17px, 1.54vw, 24px);
+    font-weight: 500;
+    letter-spacing: -0.038em;
 }
 
-.menubar-swiftvm:hover,
-[data-panel-state="open"] .menubar-swiftvm {
-    background: var(--menubar-open);
+.systems .os-icon {
+    font-size: 1.43em;
 }
 
-/* With the panel put away, the item shows where it went. */
-[data-panel-state="closed"] .menubar-swiftvm::after {
-    content: "";
+.systems .os-windows {
+    font-size: 1.16em;
+}
+
+.systems .os-arch {
+    font-size: 1.4em;
+}
+
+.systems :is(.os-ubuntu, .os-fedora) + span {
+    text-transform: lowercase;
+    font-weight: 420;
+}
+
+.systems .os-fedora + span {
+    font-family: "Avenir Next", sans-serif;
+    font-weight: 550;
+}
+
+.systems .os-debian + span {
+    font-weight: 400;
+}
+
+.systems a:hover {
+    color: #fff;
+}
+
+.systems a:hover .os-ubuntu {
+    color: #ff7633;
+}
+
+.systems a:hover .os-debian {
+    color: #ff4562;
+}
+
+.systems a:hover :is(.os-windows, .os-fedora, .os-arch) {
+    color: #5daaff;
+}
+
+html:has(dialog[open]) {
+    overflow: hidden;
+}
+
+.guest-sheet {
+    color: inherit;
+    width: min(450px, 100% - 32px);
+    border-radius: 17px;
+    padding: 0;
+    box-shadow:
+        0 22px 110px #0004,
+        0 1px 5px #0001;
+    border: 1px solid #404047;
+    background: var(--cut);
+    --cut: #121214;
+}
+
+.guest-sheet::backdrop {
+    background: #0009;
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+}
+
+.dismiss {
+    border-radius: 100%;
+    background: #202024;
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
     position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: 0 0 0 1px var(--menubar-ring);
-    animation: beckon 1.8s ease-out infinite;
+    right: 16px;
+    top: 16px;
+}
+
+.dismiss:hover {
+    background: var(--text);
+    color: var(--background);
+}
+
+.guest-info {
+    padding: 42px 32px 32px;
+    text-align: center;
+}
+
+.guest-info .os-icon {
+    width: 72px;
+    height: 72px;
+    font-size: 52px;
+    margin: 0 auto 22px;
+}
+
+.guest-info .os-linux,
+.guest-info .os-ubuntu {
+    color: #ff7f3b;
+}
+
+.guest-info .os-windows {
+    color: #70aaff;
+}
+
+.guest-info h2 {
+    font-size: 38px;
+}
+
+.guest-info p {
+    margin: 16px auto 22px;
+    line-height: 1.55;
+    color: var(--text-secondary);
+}
+
+.other-guests {
+    display: flex;
+    justify-content: space-evenly;
+    gap: 5px;
+    padding: 14px 12px;
+    border-top: 1px solid var(--separator);
+}
+
+.other-guests button {
+    font-size: 14px;
+    padding: 6px;
+    gap: 7px;
+    letter-spacing: -0.02em;
+    font-weight: 540;
+}
+
+.other-guests button[aria-pressed="true"],
+.other-guests button:hover {
+    color: var(--accent);
+}
+
+.other-guests .os-icon {
+    font-size: 18px;
+}
+
+/* MARK: Features and questions */
+
+.section {
+    display: grid;
+    grid-template-columns: 0.94fr 1.06fr;
+    gap: clamp(42px, 8vw, 130px);
+    align-items: center;
+    padding: clamp(92px, 9vw, 162px) 0;
+    border-bottom: 1px solid var(--separator);
+}
+
+.section > *,
+#install > * {
+    min-width: 0;
+}
+
+h2 {
+    font-weight: 500;
+    letter-spacing: -0.044em;
+    line-height: 1.07;
+    font-size: clamp(42px, 4vw, 66px);
+    text-wrap: balance;
+}
+
+.lead {
+    letter-spacing: -0.012em;
+    font-size: clamp(17px, 1.33vw, 22px);
+    line-height: 1.53;
+    color: var(--text-secondary);
+    margin-top: 22px;
+    max-width: 44ch;
+}
+
+.lead code,
+.folds p code {
+    font-size: 0.88em;
+}
+
+.read {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--accent);
+    font-weight: 550;
+    letter-spacing: -0.022em;
+}
+
+.read:hover,
+.folds p a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}
+
+.links {
+    display: flex;
+    align-items: center;
+    gap: 16px 26px;
+    flex-wrap: wrap;
+    margin-top: 24px;
+}
+
+#questions {
+    align-items: start;
+}
+
+#features .folds {
+    margin-top: 30px;
+}
+
+.folds details {
+    border-top: 1px solid var(--separator);
+}
+
+.folds details:last-child {
+    border-bottom: 1px solid var(--separator);
+}
+
+.folds summary {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    list-style: none;
+    padding-block: 19px;
+    font-family: var(--font);
+    font-weight: 480;
+    letter-spacing: -0.015em;
+    font-size: clamp(17px, 1.3vw, 20px);
+}
+
+.folds summary::-webkit-details-marker {
+    display: none;
+}
+
+.folds summary svg:first-child {
+    color: #b4b8c2;
+    font-size: 23px;
+}
+
+.folds summary svg:last-child {
+    margin-left: auto;
+    color: var(--text-secondary);
+    transition: transform 0.18s;
+    font-size: 20px;
+}
+
+.folds summary:hover {
+    color: white;
+}
+
+.folds summary:hover svg,
+.folds [open] summary svg:first-child {
+    color: #ff864a;
+}
+
+.folds details[open] summary svg:last-child {
+    transform: rotate(45deg);
+}
+
+.folds p {
+    color: #b5b5bc;
+    padding: 0 12px 22px 0;
+    letter-spacing: -0.01em;
+    line-height: 1.6;
+}
+
+.folds p a {
+    color: var(--accent);
+}
+
+#features .folds p {
+    padding-left: 37px;
+}
+
+.folds pre {
+    font-size: 14px;
+    line-height: 1.75;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-block: 16px 22px;
+}
+
+.demo {
+    position: relative;
+    isolation: isolate;
+    border-radius: 13px;
+    background:
+        radial-gradient(ellipse at 12% 39%, #ffb446, #ed4b0d 12%, #38190f 30%, transparent 55%),
+        radial-gradient(ellipse at 65% 82%, #4387ff, #041f6e 30%, #000 85%);
+    font-family: var(--font);
+    box-shadow:
+        0 0 0 1px #ffffff38,
+        inset 0 0 70px #0005;
+}
+
+.macbar {
+    border-radius: 13px 13px 0 0;
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    justify-content: flex-end;
+    height: 39px;
+    background: #1b19208f;
+    color: #fafafa;
+    backdrop-filter: blur(28px);
+    -webkit-backdrop-filter: blur(28px);
+    padding: 0 22px;
+    font-size: 14px;
+    font-weight: 500;
+    box-shadow: 0 1px 0 #0001;
+}
+
+.macleft {
+    margin-right: auto;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-weight: 650;
+}
+
+.macleft svg {
+    font-size: 17px;
+    margin-top: -2px;
+}
+
+.macbar > svg {
+    width: 16px;
+    height: 16px;
+}
+
+[data-panel-toggle] {
+    height: 28px;
+    width: 42px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+}
+
+[data-panel-toggle][aria-expanded="true"] {
+    background: #ffffff29;
+}
+
+[data-panel-toggle]:hover {
+    background: #ffffff47;
+}
+
+[data-panel-toggle] svg {
+    width: 19px;
+    height: 16px;
+}
+
+.demo-body {
+    min-height: 430px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-start;
+    padding: 5px 16px 50px;
+}
+
+.toast:not(:empty) {
+    position: fixed;
+    z-index: 50;
+    left: 50%;
+    bottom: 32px;
+    transform: translateX(-50%);
+    background: var(--text);
+    color: var(--background);
+    padding: 10px 20px;
+    border-radius: 12px;
+    font-size: 14px;
+    text-align: center;
 }
 
 /* MARK: Panel */
 
-.panel-slot {
-    position: absolute;
-    /* Two points under the menu bar, which is in the middle of the header's height. */
-    top: calc(var(--header-height) / 2 + (var(--menubar-height) / 2 + 2px) * var(--scale));
-    right: var(--gutter);
-    width: var(--panel-width);
-}
-
-.panel-scale {
-    transform: scale(var(--scale));
-    transform-origin: top right;
-}
-
-/* The dark colours are the ones of the screenshot the panel is made after. The light ones are the same
-   panel in the light appearance: SwiftUI's fills are the same shares of black instead of white. */
 .panel {
-    --pn-text: light-dark(rgba(0, 0, 0, 0.88), #ffffff);
-    --pn-secondary: light-dark(rgba(60, 60, 67, 0.64), rgba(127, 155, 192, 0.84));
-    --pn-symbol: light-dark(rgba(60, 60, 67, 0.62), rgba(128, 151, 180, 0.84));
-    --pn-fill-faint: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.06));
-    --pn-fill: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.08));
-    --pn-fill-strong: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
-    --pn-divider: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
-    --pn-tile: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.025));
-    --pn-tile-symbol: light-dark(rgba(60, 60, 67, 0.62), rgba(132, 165, 205, 0.9));
-    --pn-accent: light-dark(#0a7aff, #2f7df6);
-    --pn-accent-hover: light-dark(#3b94ff, #4a8ff8);
-    --pn-destructive: light-dark(#e0352b, #ff6f66);
-    --pn-push: light-dark(#ffffff, rgba(255, 255, 255, 0.14));
-    --pn-push-hover: light-dark(#f1f2f4, rgba(255, 255, 255, 0.2));
-    --pn-push-edge: light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0));
-    --pn-menu: light-dark(#f5f6f8, #232d3f);
-    --pn-menu-quiet: light-dark(rgba(0, 0, 0, 0.5), rgba(255, 255, 255, 0.45));
-    --pn-menu-off: light-dark(rgba(0, 0, 0, 0.26), rgba(255, 255, 255, 0.3));
-    --pn-edge: light-dark(rgba(0, 0, 0, 0.2), rgba(0, 3, 8, 0.95));
-    --pn-rim: light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.26));
-    --pn-rim-foot: light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.2));
-    --pn-rim-side: light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.09));
-    --pn-shadow: light-dark(rgba(20, 60, 110, 0.2), rgba(0, 6, 20, 0.45));
-    --pn-shadow-near: light-dark(rgba(20, 60, 110, 0.14), rgba(0, 6, 20, 0.3));
-    --pn-focus: light-dark(rgba(10, 100, 240, 0.75), rgba(120, 176, 255, 0.9));
-
-    /* Glass over the sky: lighter towards the foot, and at night a little bluer at the left than at the right. */
-    --pn-glass-top: light-dark(rgba(253, 254, 255, 0.82), rgba(35, 60, 91, 0.86));
-    --pn-glass-upper: light-dark(rgba(250, 252, 255, 0.8), rgba(39, 65, 95, 0.86));
-    --pn-glass-middle: light-dark(rgba(247, 250, 254, 0.78), rgba(42, 71, 101, 0.86));
-    --pn-glass-lower: light-dark(rgba(244, 248, 253, 0.76), rgba(51, 82, 115, 0.86));
-    --pn-glass-bottom: light-dark(rgba(241, 246, 252, 0.74), rgba(61, 93, 128, 0.86));
-    --pn-glass-left: light-dark(rgba(40, 90, 170, 0), rgba(40, 90, 170, 0.07));
-    --pn-glass-right: light-dark(rgba(20, 24, 30, 0), rgba(20, 24, 30, 0.1));
+    --pn-text: #ffffff;
+    --pn-secondary: #bcbec7;
+    --pn-symbol: #c0c5d0;
+    --pn-fill-faint: rgba(255, 255, 255, 0.06);
+    --pn-fill: rgba(255, 255, 255, 0.08);
+    --pn-fill-strong: rgba(255, 255, 255, 0.1);
+    --pn-divider: rgba(255, 255, 255, 0.1);
+    --pn-tile: rgba(255, 255, 255, 0.025);
+    --pn-tile-symbol: rgba(132, 165, 205, 0.9);
+    --pn-accent: #2f7df6;
+    --pn-accent-hover: #4a8ff8;
+    --pn-destructive: #ff6f66;
+    --pn-push: rgba(255, 255, 255, 0.14);
+    --pn-push-hover: rgba(255, 255, 255, 0.2);
+    --pn-menu: #24252c;
+    --pn-menu-quiet: rgba(255, 255, 255, 0.45);
+    --pn-menu-off: rgba(255, 255, 255, 0.3);
+    --pn-edge: rgba(0, 3, 8, 0.95);
+    --pn-rim: rgba(255, 255, 255, 0.26);
+    --pn-rim-foot: rgba(255, 255, 255, 0.2);
+    --pn-rim-side: rgba(255, 255, 255, 0.09);
+    --pn-shadow: rgba(0, 6, 20, 0.45);
+    --pn-shadow-near: rgba(0, 6, 20, 0.3);
+    --pn-focus: rgba(120, 176, 255, 0.9);
 
     position: relative;
+    width: min(100%, 360px);
     border-radius: 14px;
-    background:
-        linear-gradient(90deg, var(--pn-glass-left), transparent 45%, transparent 60%, var(--pn-glass-right)),
-        linear-gradient(
-            180deg,
-            var(--pn-glass-top) 0%,
-            var(--pn-glass-upper) 36%,
-            var(--pn-glass-middle) 55%,
-            var(--pn-glass-lower) 80%,
-            var(--pn-glass-bottom) 100%
-        );
+    background: linear-gradient(112deg, #24232bbe, #1e1e29dc);
     -webkit-backdrop-filter: blur(30px) saturate(1.5);
     backdrop-filter: blur(30px) saturate(1.5);
-    box-shadow:
-        0 0 0 0.5px var(--pn-edge),
-        0 24px 60px var(--pn-shadow),
-        0 6px 18px var(--pn-shadow-near);
+    box-shadow: 0 12px 40px #0004;
     color: var(--pn-text);
     font-size: 13px;
     line-height: 17px;
@@ -360,14 +699,7 @@
     transition:
         opacity 0.16s ease-out,
         transform 0.16s ease-out,
-        visibility 0s,
-        color 0.6s,
-        box-shadow 0.6s,
-        --pn-glass-top 0.6s,
-        --pn-glass-upper 0.6s,
-        --pn-glass-middle 0.6s,
-        --pn-glass-lower 0.6s,
-        --pn-glass-bottom 0.6s;
+        visibility 0s;
 }
 
 /* The rim of the glass: bright where the light catches it at the top and the bottom. */
@@ -492,20 +824,19 @@
     color: #fff;
 }
 
-/* The tints of OSGlyph.swift, as SwiftUI draws their gradients in each appearance. */
+/* The tints of OSGlyph.swift in the dark appearance. */
 .pn-badge-macos.is-lit {
-    background: linear-gradient(180deg, light-dark(#4ba6ff, #63b3ff), light-dark(#0a7aff, #4697f9));
+    background: linear-gradient(180deg, #63b3ff, #4697f9);
 }
 
 .pn-badge-ubuntu.is-lit {
-    background: linear-gradient(180deg, light-dark(#ffb340, #ffb955), light-dark(#ff9500, #fb9c1c));
+    background: linear-gradient(180deg, #ffb955, #fb9c1c);
 }
 
 .pn-badge-debian.is-lit {
-    background: linear-gradient(180deg, light-dark(#ff6961, #ff7a70), light-dark(#ff3b30, #f9493e));
+    background: linear-gradient(180deg, #ff7a70, #f9493e);
 }
 
-/* Fixed colours, not system ones, so the same in both appearances. */
 .pn-badge-arch.is-lit {
     background: linear-gradient(180deg, #3f8bc4, #126bad);
 }
@@ -559,7 +890,6 @@
     height: 26px;
     border-radius: 50%;
     color: var(--pn-symbol);
-    cursor: default;
     transition:
         background-color 0.12s,
         color 0.12s,
@@ -644,9 +974,6 @@
     padding: 0 9px;
     border-radius: 10px;
     background: var(--pn-push);
-    box-shadow:
-        0 0 0 0.5px var(--pn-push-edge),
-        0 0.5px 1.5px var(--pn-push-edge);
     font-size: 11px;
     line-height: 20px;
     cursor: default;
@@ -666,7 +993,6 @@
     padding: 0 12px;
     border-radius: 12px;
     background: var(--pn-accent);
-    box-shadow: none;
     color: #fff;
     font-size: 13px;
     line-height: 24px;
@@ -810,459 +1136,6 @@
     background: var(--pn-divider);
 }
 
-/* MARK: Hero text */
-
-.hero-copy {
-    width: calc(100% - var(--panel-width) * var(--scale) - 56px);
-    max-width: 600px;
-    margin-block: auto;
-    padding-block: 64px 80px;
-}
-
-.hero-copy h1 {
-    margin: 0;
-    font-size: clamp(38px, 5vw, 60px);
-    font-weight: 700;
-    line-height: 1.05;
-    letter-spacing: -0.025em;
-    text-wrap: balance;
-}
-
-.hero-lead {
-    max-width: 31em;
-    margin: 20px 0 0;
-    color: var(--hero-text-secondary);
-    font-size: clamp(17px, 1.6vw, 20px);
-    line-height: 1.45;
-    text-wrap: pretty;
-    transition: color 0.6s;
-}
-
-.hero-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    margin-top: 30px;
-}
-
-.button-glass {
-    background: var(--hero-glass);
-    color: var(--hero-text);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    box-shadow: inset 0 0 0 1px var(--hero-glass-edge);
-}
-
-.button-glass:hover {
-    background: var(--hero-glass-hover);
-}
-
-.command-glass {
-    width: fit-content;
-    margin-top: 18px;
-    border-color: var(--hero-glass-edge);
-    background: var(--hero-field);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    color: var(--hero-text);
-}
-
-.command-glass .command-copy {
-    background: var(--hero-chip);
-}
-
-.command-glass .command-copy:hover {
-    background: var(--hero-chip-hover);
-}
-
-.command-glass .command-copy.is-copied {
-    color: var(--hero-copied);
-}
-
-.hero-note {
-    margin: 16px 0 0;
-    color: var(--hero-text-tertiary);
-    font-size: 13px;
-    transition: color 0.6s;
-}
-
-/* MARK: Sections */
-
-.section {
-    padding-block: 88px;
-}
-
-.section-tinted {
-    background: var(--background-tinted);
-}
-
-.section h2 {
-    margin: 0;
-    font-size: clamp(28px, 3.4vw, 38px);
-    font-weight: 700;
-    line-height: 1.12;
-    letter-spacing: -0.022em;
-    text-wrap: balance;
-}
-
-.section-lead {
-    max-width: 34em;
-    margin: 12px 0 0;
-    color: var(--text-secondary);
-    font-size: 19px;
-    line-height: 1.45;
-    text-wrap: pretty;
-}
-
-.section code {
-    padding: 0.1em 0.36em;
-    border-radius: 5px;
-    background: var(--fill);
-    font-size: 0.88em;
-    white-space: nowrap;
-}
-
-.features {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 16px;
-    margin-top: 44px;
-}
-
-.feature {
-    display: block;
-    padding: 22px 22px 24px;
-    border-radius: 18px;
-    background: var(--background-tinted);
-    color: inherit;
-    transition:
-        background-color 0.2s,
-        transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-
-.feature:hover {
-    background: var(--fill-strong);
-    text-decoration: none;
-    transform: translateY(-2px);
-}
-
-.feature h3 {
-    margin: 16px 0 0;
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-}
-
-.feature p {
-    margin: 6px 0 0;
-    color: var(--text-secondary);
-    font-size: 15px;
-    line-height: 1.45;
-}
-
-/* A tile like the ones of System Settings: a rounded square in one colour, its symbol in white. */
-.feature-tile {
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
-    border-radius: 9.5px;
-    color: #fff;
-    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
-}
-
-.feature-tile svg {
-    width: 24px;
-    height: 24px;
-}
-
-.feature-tile.tile-blue svg {
-    width: 34px;
-    height: 34px;
-}
-
-.tile-blue { background: linear-gradient(180deg, #5cadff, #2f86f6); }
-.tile-orange { background: linear-gradient(180deg, #ffb144, #f98f0b); }
-.tile-green { background: linear-gradient(180deg, #57d977, #27b24c); }
-.tile-indigo { background: linear-gradient(180deg, #8583f5, #5a57e0); }
-.tile-graphite { background: linear-gradient(180deg, #9a9aa2, #6c6c74); }
-.tile-teal { background: linear-gradient(180deg, #4fd0c6, #1ea69c); }
-.tile-cyan { background: linear-gradient(180deg, #57c1f5, #1f98dc); }
-.tile-red { background: linear-gradient(180deg, #ff7a70, #f0443a); }
-.tile-black { background: linear-gradient(180deg, #4b4b52, #1f1f23); }
-
-.split {
-    display: grid;
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-    align-items: center;
-    gap: 56px;
-}
-
-/* A second split under the first, in the same section. */
-.split + .split {
-    margin-top: 88px;
-}
-
-.split-copy .command {
-    width: fit-content;
-    margin-top: 24px;
-}
-
-.split-links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 24px;
-}
-
-.more {
-    font-size: 17px;
-    font-weight: 500;
-}
-
-.more::after {
-    content: " ›";
-}
-
-/* A Terminal window. It is dark in both appearances, as most people keep theirs. */
-.terminal {
-    overflow: hidden;
-    border-radius: 12px;
-    background: #17181c;
-    box-shadow:
-        0 0 0 1px rgba(0, 0, 0, 0.25),
-        inset 0 0 0 1px rgba(255, 255, 255, 0.08),
-        0 30px 60px -20px rgba(0, 10, 30, 0.35);
-    color: #e6e6ea;
-}
-
-.terminal-bar {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 13px;
-    background: rgba(255, 255, 255, 0.05);
-}
-
-.terminal-bar i {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: #ff5f57;
-}
-
-.terminal-bar i:nth-child(2) {
-    background: #febc2e;
-}
-
-.terminal-bar i:nth-child(3) {
-    background: #28c840;
-}
-
-.terminal-bar span {
-    flex: 1;
-    /* Centred in the window, not in what the three buttons leave. */
-    margin-right: 60px;
-    color: rgba(255, 255, 255, 0.5);
-    font-size: 13px;
-    font-weight: 600;
-    text-align: center;
-}
-
-.terminal pre {
-    margin: 0;
-    padding: 16px 18px 22px;
-    overflow-x: auto;
-    font-size: 13.5px;
-    line-height: 1.75;
-}
-
-.terminal code {
-    padding: 0;
-    background: none;
-    font-size: inherit;
-    /* Lines as the pre has them, unlike the inline code of .section. */
-    white-space: inherit;
-}
-
-.terminal .prompt {
-    color: #6f7078;
-}
-
-.terminal .string {
-    color: #9fd08a;
-}
-
-.terminal .caret {
-    display: inline-block;
-    width: 0.6em;
-    height: 1.15em;
-    margin-left: 0.5em;
-    background: #c8c8cf;
-    vertical-align: text-bottom;
-    animation: blink 1.1s steps(1) infinite;
-}
-
-.principles {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 40px;
-    margin-top: 36px;
-}
-
-.principle {
-    padding-top: 20px;
-    border-top: 1px solid var(--separator);
-}
-
-.principle h3 {
-    margin: 0;
-    font-size: 19px;
-    font-weight: 600;
-    letter-spacing: -0.012em;
-}
-
-.principle p {
-    margin: 8px 0 0;
-    color: var(--text-secondary);
-}
-
-.install {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-}
-
-.install img {
-    margin-bottom: 22px;
-    filter: drop-shadow(0 10px 18px rgba(20, 80, 200, 0.28));
-}
-
-.install .command {
-    width: fit-content;
-    margin-top: 28px;
-    text-align: left;
-}
-
-.install-or {
-    margin: 18px 0 0;
-    color: var(--text-secondary);
-    font-size: 15px;
-}
-
-.install .hero-actions {
-    justify-content: center;
-    margin-top: 16px;
-}
-
-/* MARK: Sizes */
-
-/* With room to spare, the desktop is drawn larger than life. */
-@media (min-width: 1160px) {
-    .hero {
-        --scale: 1.2;
-    }
-
-    .hero-inner {
-        min-height: 680px;
-    }
-}
-
-/* Too narrow for the text next to the panel: the panel hangs from the menu bar and the text follows. */
-@media (max-width: 859px) {
-    .hero-inner {
-        min-height: 0;
-    }
-
-    .panel-slot {
-        position: static;
-        width: min(var(--panel-width), 100%);
-        /* What the panel's two machines need, so that the text under it stays where it is. */
-        min-height: 250px;
-        /* Up into the header, to two points under the menu bar's items. */
-        margin: -9px 0 0 auto;
-    }
-
-    .hero-copy {
-        width: auto;
-        max-width: none;
-        margin-block: 0;
-        padding-block: 44px 64px;
-    }
-
-    .cloud-far {
-        display: none;
-    }
-
-    .section {
-        padding-block: 64px;
-    }
-
-    .features,
-    .principles {
-        grid-template-columns: repeat(2, 1fr);
-    }
-
-    .principles {
-        gap: 28px;
-    }
-
-    .split {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 32px;
-    }
-
-    .split + .split {
-        margin-top: 64px;
-    }
-}
-
-/* Too narrow for the whole menu bar: what a Mac would hide first goes first. */
-@media (max-width: 719px) {
-    .menubar-extras {
-        gap: 2px;
-        width: auto;
-    }
-
-    .menubar-optional,
-    .menubar-clock {
-        display: none;
-    }
-}
-
-@media (max-width: 560px) {
-    .features,
-    .principles {
-        grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hero-actions .button {
-        flex: 1;
-    }
-
-    .command-glass,
-    .install .command {
-        width: 100%;
-    }
-}
-
-/* On a phone, only what does something stays in the menu bar. */
-@media (max-width: 520px) {
-    .menubar-extra:not(.menubar-swiftvm, .menubar-appearance),
-    .menubar .site-nav a[href="#features"] {
-        display: none;
-    }
-}
-
-@media (max-width: 359px) {
-    .menubar .site-nav a[href^="http"] {
-        display: none;
-    }
-}
-
-/* MARK: Motion */
-
 @keyframes pulse {
     to {
         opacity: 0.45;
@@ -1275,24 +1148,6 @@
     }
 }
 
-@keyframes blink {
-    50% {
-        opacity: 0;
-    }
-}
-
-@keyframes beckon {
-    to {
-        box-shadow: 0 0 0 9px transparent;
-    }
-}
-
-@keyframes float {
-    to {
-        translate: 36px 0;
-    }
-}
-
 @keyframes menu-in {
     from {
         opacity: 0;
@@ -1300,81 +1155,528 @@
     }
 }
 
-@keyframes twinkle {
-    from {
-        opacity: 0.45;
+/* MARK: Command line */
+
+#terminal {
+    grid-template-columns: 1.09fr 0.91fr;
+}
+
+.console {
+    grid-area: 1/1;
+}
+
+.terminal {
+    color: #f4f6fb;
+    overflow: hidden;
+    border-radius: 13px;
+    border: 1px solid #303135;
+    background: linear-gradient(167deg, #161618, #0c0c0d);
+}
+
+.terminal-title {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 50px;
+    padding: 0 18px;
+    font: 500 13px/1.2 var(--font);
+    border-bottom: 1px solid #303135;
+    color: #c0c6d1;
+}
+
+.terminal-title i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #48484a;
+}
+
+.terminal-title i:nth-child(3) {
+    background: #646469;
+}
+
+.terminal-title > span {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+}
+
+.terminal-title button {
+    margin-left: auto;
+}
+
+.session pre {
+    padding: 32px 25px;
+    min-height: 176px;
+    font-size: clamp(12.5px, 1.07vw, 16px);
+    letter-spacing: -0.02em;
+    line-height: 2;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.session code span:before {
+    content: "$";
+    margin-right: 11px;
+    color: #ff8243;
+}
+
+.session b {
+    font-weight: 400;
+    color: #80bfff;
+}
+
+.session p {
+    color: #b4bdce;
+    border-top: 1px solid #ffffff1a;
+    padding: 20px 25px;
+    min-height: 92px;
+    font-size: 15px;
+}
+
+.examples {
+    display: flex;
+    flex-wrap: wrap;
+    font: 530 14px/1.5 var(--font);
+    letter-spacing: -0.012em;
+    margin-bottom: 24px;
+    gap: 25px;
+}
+
+.examples button {
+    color: var(--text-secondary);
+    padding: 9px 0;
+    border-bottom: 2px solid transparent;
+}
+
+.examples button[aria-pressed="true"] {
+    color: white;
+    border-color: #ff7e42;
+}
+
+.examples button:hover {
+    color: white;
+}
+
+#install {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 90px 0;
+    gap: 30px;
+}
+
+#install .mark {
+    width: 58px;
+    height: auto;
+    margin-bottom: 24px;
+}
+
+#install p {
+    color: var(--text-secondary);
+    margin-top: 20px;
+    font-size: 18px;
+}
+
+#install .brew {
+    margin-top: 20px;
+}
+
+/* MARK: Sizes */
+
+@media (min-width: 1200px) {
+    .panel {
+        zoom: 1.1;
+    }
+
+    .demo-body {
+        min-height: 456px;
     }
 }
 
-@keyframes drop {
-    from {
-        opacity: 0;
-        transform: translateY(-10px) scale(0.94);
+@media (min-width: 1650px) {
+    .hardware {
+        padding-block: 70px 115px;
     }
 }
 
-@keyframes light {
-    from {
-        background-color: transparent;
+@media (max-height: 790px) and (min-width: 1100px) {
+    .hardware {
+        padding-block: 15px 32px;
+    }
+
+    .stack {
+        margin: 0;
+    }
+
+    .stack img {
+        width: min(100%, 74svh);
+    }
+
+    .systems {
+        padding-block: 30px;
     }
 }
 
-@keyframes rise {
-    from {
-        opacity: 0;
-        transform: translateY(12px);
+@media (max-width: 1100px) {
+    .hardware {
+        padding-block: 62px 76px;
+    }
+
+    .caption p {
+        max-width: 92%;
+    }
+
+    .brew {
+        gap: 5px;
+        font-size: 11.5px;
+    }
+
+    .examples {
+        gap: 16px;
+        font-size: 13px;
+    }
+
+    .section {
+        gap: 42px;
+    }
+
+    .systems a {
+        font-size: 17px;
+    }
+
+    .macbar {
+        gap: 15px;
+    }
+}
+
+@media (max-width: 940px) {
+    .systems a {
+        font-size: 15px;
+    }
+
+    .actions {
+        gap: 7px;
+    }
+
+    .action {
+        font-size: 15px;
+        padding-inline: 16px;
+    }
+
+    .brew {
+        font-size: 11px;
+    }
+
+    .examples {
+        gap: 12px;
+    }
+}
+
+@media (max-width: 820px) {
+    html:not(.js) .site-header .wrap {
+        flex-wrap: wrap;
+        height: auto;
+        padding-top: 20px;
+    }
+
+    html:not(.js) .site-nav {
+        order: 1;
+        width: 100%;
+        padding-left: 0;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 13px;
+    }
+
+    .js .site-nav:not(.is-open) {
+        display: none;
+    }
+
+    .site-nav.is-open {
+        display: grid;
+        position: absolute;
+        inset: calc(100% - 5px) 0 auto;
+        padding: 10px;
+        border-radius: 14px;
+        box-shadow: 0 10px 38px #0002;
+        gap: 2px;
+        background: #101012;
+        border: 1px solid var(--separator);
+    }
+
+    .site-nav.is-open a {
+        padding: 8px 14px;
+    }
+
+    .nav-toggle {
+        display: grid;
+        place-items: center;
+        order: 1;
+        width: 40px;
+        height: 40px;
+        font-size: 23px;
+    }
+
+    .hardware {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        padding: 54px 0 20px;
+        gap: 22px;
+    }
+
+    .caption {
+        width: 100%;
+    }
+    h1 {
+        font-size: clamp(40px, 9vw, 70px);
+    }
+
+    .caption p {
+        max-width: min(100%, 420px);
+        margin: 23px auto 0;
+    }
+
+    .actions {
+        justify-content: center;
+        margin-top: 26px;
+    }
+
+    .caption .brew {
+        margin: 14px auto 0;
+    }
+
+    .brew {
+        font-size: 13px;
+    }
+
+    .stack {
+        left: 0;
+        margin: 0 auto;
+        width: min(90%, 420px);
+    }
+
+    .systems {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 26px 8px;
+        padding-block: 34px;
+    }
+
+    .systems a {
+        font-size: clamp(13px, 3vw, 19px);
+    }
+
+    .section,
+    #terminal {
+        grid-template-columns: 1fr;
+        padding-block: 75px;
+    }
+
+    .section h2 br {
+        display: none;
+    }
+
+    .console {
+        grid-area: 2/1;
+    }
+
+    .lead {
+        max-width: 550px;
+    }
+
+    .demo-body {
+        min-height: 390px;
+    }
+
+    .examples {
+        gap: 22px;
+    }
+
+    #install {
+        display: grid;
+        justify-items: start;
+        padding-block: 64px;
+    }
+}
+
+@media (max-width: 540px) {
+    .hardware {
+        padding-top: 41px;
+        gap: 15px;
+    }
+    h1 {
+        font-size: 10.75vw;
+        line-height: 1.065;
+    }
+
+    .caption p {
+        font-size: 16px;
+        max-width: 331px;
+        line-height: 1.5;
+        text-wrap: pretty;
+        margin-top: 20px;
+    }
+
+    .action {
+        min-height: 46px;
+        font-size: 14px;
+        gap: 6px;
+    }
+
+    .primary svg {
+        width: 18px;
+        height: 18px;
+    }
+
+    .brew {
+        font-size: clamp(10px, 2.75vw, 13px);
+    }
+
+    .brew .copy {
+        padding-inline: 3px;
+    }
+
+    .brew .copy span {
+        left: auto;
+        right: 0;
+        transform: none;
+    }
+
+    .stack {
+        width: min(100%, 350px);
+    }
+
+    .systems {
+        gap: 23px 4px;
+    }
+
+    .systems a {
+        font-size: clamp(11.5px, 3.25vw, 17px);
+    }
+
+    .section {
+        gap: 35px;
+    }
+    h2 {
+        font-size: clamp(34px, 9vw, 44px);
+    }
+
+    .macbar {
+        padding: 0 12px;
+        gap: 13px;
+        font-size: 13px;
+    }
+
+    .macbar > svg:nth-of-type(2) {
+        display: none;
+    }
+
+    .demo-body {
+        min-height: 370px;
+        padding: 6px 6px 38px;
+    }
+
+    .pn-row {
+        padding-inline: 6px;
+    }
+
+    .examples {
+        gap: 18px;
+        font-size: clamp(11px, 3.25vw, 14px);
+    }
+
+    .session pre {
+        padding: 24px 16px;
+        line-height: 1.75;
+        min-height: 166px;
+    }
+
+    .session p {
+        padding: 18px 16px;
+        font-size: 14px;
+    }
+
+    .terminal-title {
+        padding: 0 10px;
+        gap: 5px;
+    }
+
+    .terminal-title i {
+        width: 9px;
+        height: 9px;
+    }
+
+    .terminal-title > span,
+    .terminal-title .copy {
+        font-size: 12px;
+    }
+
+    .links {
+        font-size: 15px;
+        gap: 12px 18px;
+    }
+
+    .other-guests button {
+        font-size: 12px;
+        padding: 6px 3px;
+    }
+
+    .other-guests .os-icon {
+        display: none;
+    }
+
+    .guest-info {
+        padding-inline: 22px;
+    }
+
+    #install p {
+        font-size: 16px;
+    }
+}
+
+@media (max-width: 370px) {
+    .action {
+        padding: 0 11px;
+        font-size: 13px;
+    }
+
+    .brew > svg {
+        display: none;
+    }
+
+    .examples {
+        gap: 12px;
+    }
+
+    .macleft {
+        font-size: 0;
+        gap: 0;
+    }
+
+    .panel {
+        zoom: 0.9;
     }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-    .stars-far {
-        animation: twinkle 5.5s ease-in-out infinite alternate;
+    html {
+        scroll-behavior: smooth;
     }
-
-    .stars-mid {
-        animation: twinkle 7s ease-in-out -3s infinite alternate;
+    dialog[open] {
+        animation: present 0.18s ease-out;
     }
-
-    .stars-near {
-        animation: twinkle 4s ease-in-out -1.5s infinite alternate;
+    @keyframes present {
+        from {
+            opacity: 0;
+            transform: translateY(7px) scale(0.99);
+        }
     }
+}
 
-    .cloud-near {
-        animation: float 38s ease-in-out infinite alternate;
-    }
-
-    .cloud-mid {
-        animation: float 52s ease-in-out -20s infinite alternate-reverse;
-    }
-
-    .cloud-far {
-        animation: float 70s ease-in-out -35s infinite alternate;
-    }
-
-    /* Only the sky that shows moves. */
-    .stars {
-        animation-play-state: var(--by-night);
-    }
-
-    .cloud {
-        animation-play-state: var(--by-day);
-    }
-
-    /* When the page opens, SwiftVM's item is clicked and the panel drops from it. */
-    .panel {
-        animation: drop 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.5s backwards;
-    }
-
-    .menubar-swiftvm {
-        animation: light 0.2s ease-out 0.45s backwards;
-    }
-
-    .hero-copy > * {
-        animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
-    }
-
-    .hero-copy > :nth-child(2) { animation-delay: 0.07s; }
-    .hero-copy > :nth-child(3) { animation-delay: 0.14s; }
-    .hero-copy > :nth-child(4) { animation-delay: 0.21s; }
-    .hero-copy > :nth-child(5) { animation-delay: 0.28s; }
+html:not(.js) :is(.copy, .examples, .nav-toggle) {
+    display: none;
 }

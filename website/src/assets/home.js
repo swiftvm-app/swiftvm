@@ -1,20 +1,67 @@
-// What makes the landing page's hero work: its panel behaves like the app's, with machines that start,
-// suspend and shut down, and the sky follows the pointer. Without this script the hero is a still.
+// The controls on the landing page and the demonstration of the menu bar panel.
 
-import { startAppearanceButtons } from './appearance.js'
 import { makeCopyButton } from './copy.js'
 import { appMenu, appName, headline, initialMachines, isActive, machineMenu, renderList, renderMenu } from './panel.js'
 
-for (const button of document.querySelectorAll('[data-copy]')) {
-    makeCopyButton(button, button.dataset.copy)
-}
-startAppearanceButtons()
+const menuButton = document.querySelector('.nav-toggle')
+const navigation = document.getElementById('primary')
 
-const hero = document.querySelector('[data-hero]')
-if (hero) {
-    startPanel(hero)
-    startSky(hero)
-    startClock(hero.querySelector('[data-clock]'))
+function setMenu(open) {
+    menuButton.setAttribute('aria-expanded', String(open))
+    navigation.classList.toggle('is-open', open)
+}
+
+menuButton.addEventListener('click', () => setMenu(!navigation.classList.contains('is-open')))
+matchMedia('(max-width: 820px)').addEventListener('change', () => setMenu(false))
+document.addEventListener('click', (event) => {
+    if (!menuButton.contains(event.target) && navigation.classList.contains('is-open')) setMenu(false)
+})
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && navigation.classList.contains('is-open')) {
+        setMenu(false)
+        menuButton.focus()
+    }
+})
+
+const sheet = document.getElementById('guests')
+
+function showGuest(name) {
+    for (const section of sheet.querySelectorAll('[data-os]')) section.hidden = section.dataset.os !== name
+    for (const button of sheet.querySelectorAll('[data-guest]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.guest === name))
+    }
+    sheet.setAttribute('aria-label', sheet.querySelector('section:not([hidden]) h2').textContent)
+    if (!sheet.open) sheet.showModal()
+}
+
+for (const guest of document.querySelectorAll('[data-guest]')) {
+    guest.addEventListener('click', (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+        event.preventDefault()
+        showGuest(guest.dataset.guest)
+    })
+}
+sheet.addEventListener('click', (event) => {
+    if (event.target !== sheet) return
+    const bounds = sheet.getBoundingClientRect()
+    if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) {
+        sheet.close()
+    }
+})
+
+const examples = document.querySelectorAll('.examples button')
+function selectExample(selected) {
+    for (const button of examples) {
+        button.setAttribute('aria-pressed', String(button === selected))
+        document.getElementById(button.getAttribute('aria-controls')).hidden = button !== selected
+    }
+}
+for (const button of examples) button.addEventListener('click', () => selectExample(button))
+selectExample(examples[0])
+
+for (const button of document.querySelectorAll('[data-copy]')) {
+    const source = button.closest('.brew, .terminal')
+    makeCopyButton(button, () => source.querySelector('.brew code, .session:not([hidden]) code').textContent)
 }
 
 /** How long a machine is on its way from one state to the next. Far shorter than a real one takes. */
@@ -28,14 +75,16 @@ const catalogue = [
     ...initialMachines(),
 ]
 
-/** More machines than this don't fit the hero. */
+/** More machines than this don't fit the demo. */
 const maximumMachines = 4
 
-function startPanel(hero) {
-    const panel = hero.querySelector('[data-panel]')
+startPanel(document.querySelector('.demo'))
+
+function startPanel(demo) {
+    const panel = demo.querySelector('[data-panel]')
     const list = panel.querySelector('[data-panel-list]')
     const headlineLabel = panel.querySelector('[data-panel-headline]')
-    const toggle = hero.querySelector('[data-panel-toggle]')
+    const toggle = demo.querySelector('[data-panel-toggle]')
     const newButton = panel.querySelector('.pn-header [data-action="new"]')
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -44,6 +93,7 @@ function startPanel(hero) {
     const timers = new Map()
     let nextAddress = 12
     let openMenu = null
+    let messageTimer
     /** Something changed while a menu was open, and the list waits for the menu to close to show it. */
     let isStale = false
 
@@ -60,7 +110,7 @@ function startPanel(hero) {
             return
         }
         isStale = false
-        const scale = Number(getComputedStyle(hero).getPropertyValue('--scale')) || 1
+        const scale = Number(getComputedStyle(panel).zoom) || 1
         const before = new Map([...list.querySelectorAll('[data-id]')].map((element) => [element.dataset.id, element.getBoundingClientRect()]))
         const heightBefore = list.getBoundingClientRect().height
         const focused = list.contains(document.activeElement) ? document.activeElement : null
@@ -213,7 +263,7 @@ function startPanel(hero) {
         closeMenu()
         // Focus doesn't stay behind in a panel that is put away.
         if (!isOpen && panel.contains(document.activeElement)) toggle.focus()
-        hero.dataset.panelState = isOpen ? 'open' : 'closed'
+        demo.dataset.panelState = isOpen ? 'open' : 'closed'
         toggle.setAttribute('aria-expanded', String(isOpen))
         panel.inert = !isOpen
     }
@@ -222,9 +272,15 @@ function startPanel(hero) {
         ...power,
         new: () => create(),
         close: () => setOpen(false),
-        dismiss: () => {},
-        // The app shows the machine's window, which the page doesn't have.
-        open: () => {},
+        dismiss: () => {
+            const toast = document.querySelector('.toast')
+            toast.textContent = 'This action is available in the Mac app.'
+            clearTimeout(messageTimer)
+            messageTimer = setTimeout(() => {
+                toast.textContent = ''
+            }, 2100)
+        },
+        open: (id) => showGuest(machine(id).family.toLowerCase()),
         sort: (id, value) => {
             model.sortOrder = value
             render()
@@ -271,7 +327,7 @@ function startPanel(hero) {
         actions[action]?.(id, value)
     })
 
-    toggle.addEventListener('click', () => setOpen(hero.dataset.panelState !== 'open'))
+    toggle.addEventListener('click', () => setOpen(demo.dataset.panelState !== 'open'))
 
     document.addEventListener('pointerdown', (event) => {
         if (openMenu && !openMenu.menu.contains(event.target) && !openMenu.button.contains(event.target)) closeMenu()
@@ -289,35 +345,4 @@ function startPanel(hero) {
             closeMenu()
         }
     })
-}
-
-/** The stars drift a little against the pointer, the near ones more than the far ones. */
-function startSky(hero) {
-    const sky = hero.querySelector('.sky')
-    if (!matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) return
-
-    let frame = null
-    hero.addEventListener('pointermove', (event) => {
-        if (frame) return
-        frame = requestAnimationFrame(() => {
-            frame = null
-            const bounds = hero.getBoundingClientRect()
-            sky.style.setProperty('--pointer-x', ((event.clientX - bounds.left) / bounds.width - 0.5).toFixed(3))
-            sky.style.setProperty('--pointer-y', ((event.clientY - bounds.top) / bounds.height - 0.5).toFixed(3))
-        })
-    })
-}
-
-/** The menu bar's clock: the visitor's own time, written the way macOS writes it. */
-function startClock(clock) {
-    if (!clock) return
-    const date = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-    const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' })
-    const show = () => {
-        const now = new Date()
-        clock.textContent = `${date.format(now).replace(',', '')} ${time.format(now)}`
-        // Again when the minute is over.
-        setTimeout(show, (60 - now.getSeconds()) * 1000 + 50)
-    }
-    show()
 }
