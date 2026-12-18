@@ -137,6 +137,11 @@ jobs:
               "~/Library/Preferences/com.swiftvm.app.plist",
               "~/Library/Saved Application State/com.swiftvm.app.savedState",
             ]
+
+            caveats <<~EOS
+              Upgrading or reinstalling suspends running machines (or shuts down those that can't suspend)
+              and cancels unfinished creations. Start the machines and retry the creations afterwards.
+            EOS
           end
           EOF
           done

@@ -19,6 +19,10 @@ brew tap swiftvm-app/tap
 brew install --cask swiftvm-cli
 ```
 
+Upgrading or reinstalling either cask suspends running machines (or shuts
+down those that can't suspend) and cancels unfinished creations, so start
+the machines and retry the creations afterwards.
+
 Or download `swiftvm-cli-<version>-macos-arm64.tar.gz` and its `.sha256` file
 from the [release](https://github.com/swiftvm-app/swiftvm/releases/latest).
 Put both files where you want to keep **SwiftVM Host.app** and run these
