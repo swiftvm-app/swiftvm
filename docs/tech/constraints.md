@@ -60,9 +60,11 @@ See [Networking](../features/networking.md) for addresses and port forwarding.
   and [Windows graphics](../features/windows-guests.md#graphics-acceleration).
 - macOS needs the guest tools for unattended shutdown. Without them, confirm
   shutdown in the guest's window.
-- Linux clipboard sharing without graphics acceleration requires `spice-vdagent`.
-  With acceleration it needs guest tools 1.4 or newer, `wl-clipboard`, and a Wayland
-  desktop with data-control support, such as Omarchy. Clipboard sharing supports text only.
+- Linux clipboard sharing needs guest tools 1.9 or newer, Python 3.9 or newer, and a
+  desktop: `wl-clipboard` in a Wayland desktop whose compositor offers data-control,
+  and X11 or XWayland otherwise. An X11 desktop on Apple's backend shares through
+  `spice-vdagent` instead, which shares only text without formatting. Clipboard
+  sharing supports text only.
 - The accessibility tree requires a logged-in desktop session. Linux needs
   `python3-gi` and `gir1.2-atspi-2.0`; macOS requires permission in the guest.
   Windows does not support this feature.

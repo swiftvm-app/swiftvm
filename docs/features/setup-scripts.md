@@ -110,10 +110,8 @@ In Hyprland and Omarchy:
 - The standalone Hyprland setup starts through `/usr/local/bin/Hyprland`.
   Without graphics acceleration, this makes it finish drawing each frame before
   showing it; otherwise closed windows and half-drawn areas stay on screen.
-- Accelerated Omarchy supports opt-in [text clipboard sharing](sharing.md#clipboard)
-  through the guest tools. Other Wayland desktops need `wl-clipboard` and
-  data-control support. Without acceleration, sharing depends on `spice-vdagent`
-  and the desktop. If the display goes dark, click in the window or press a key.
+- [Text clipboard sharing](sharing.md#clipboard) works through the guest tools.
+  If the display goes dark, click in the window or press a key.
 
 ### Omarchy
 

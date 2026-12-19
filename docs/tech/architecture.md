@@ -163,9 +163,7 @@ request and reply fields. The following names are socket operations.
 `create-from-form` takes `create` parameters and returns the resulting
 machine after creation and the requested start. Progress appears on the
 subscription while the request runs. A failed creation keeps its row until
-dismissed. The machine keeps its initial clipboard policy. Command-line
-creation still turns sharing off before starting and reports failures to
-the caller.
+dismissed. Command-line creation reports failures to the caller.
 
 | Request | Use in a form |
 | --- | --- |

@@ -408,16 +408,6 @@ extension MachineHost {
         }
         switch result {
         case .success(let machine):
-            // Machines made from the command line are often worked by scripts and AI agents, which
-            // shouldn't be handed whatever was copied on this Mac. `swiftvm share-clipboard` turns it on.
-            var note: String?
-            if source == .commandLine, machine.configuration.clipboard.isShared {
-                do {
-                    try machine.updateConfiguration { $0.clipboard.isShared = false }
-                } catch {
-                    note = "“\(machine.name)” shares this Mac's clipboard, because turning that off failed: \(error.localizedDescription) `swiftvm share-clipboard \(machine.configuration.ssh.alias) off` tries again."
-                }
-            }
             if startsMachine {
                 guard !isQuittingUnattended else {
                     return .failure("“\(machine.name)” was created but not started, because \(AppIdentity.current.name) is quitting.")
@@ -425,12 +415,10 @@ extension MachineHost {
                 await machine.start()
                 if let error = machine.lastError, source == .commandLine {
                     machine.lastError = nil
-                    return .failure("\(error.title): \(error.message)" + (note.map { " " + $0 } ?? ""))
+                    return .failure("\(error.title): \(error.message)")
                 }
             }
-            var response = success(machine)
-            response.note = note
-            return response
+            return success(machine)
         case .failure(let error):
             // An interactive client follows the failed row or its removal on cancellation.
             if source == .interactiveForm { return ControlResponse(ok: true) }
