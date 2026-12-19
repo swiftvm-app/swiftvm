@@ -1,13 +1,16 @@
 import AppKit
 import GuestChannel
 
-/// A clipboard, as far as the agent has to do with one: what was copied last, as text.
+/// A clipboard, as far as the agent has to do with one: what was copied last, as text or as files.
 protocol AgentPasteboard: AnyObject {
     /// Goes up whenever something is copied, by anyone.
     var changeCount: Int { get }
     /// What was copied, if it can be had as text.
     var text: String? { get }
+    /// What was copied, if it is files.
+    var files: [URL]? { get }
     func setText(_ text: String)
+    func setFiles(_ files: [URL])
 }
 
 /// The clipboard of the session the agent runs in.
@@ -19,16 +22,26 @@ final class SystemPasteboard: AgentPasteboard {
     var changeCount: Int { pasteboard.changeCount }
     var text: String? { pasteboard.string(forType: .string) }
 
+    var files: [URL]? {
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        return files?.isEmpty == false ? files : nil
+    }
+
     func setText(_ text: String) {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+    }
+
+    func setFiles(_ files: [URL]) {
+        pasteboard.clearContents()
+        pasteboard.writeObjects(files.map { $0 as NSURL })
     }
 }
 
 /// The half of the agent that runs in the session of whoever is logged in, where the clipboard is.
 ///
-/// It tells the half that runs as root (``AgentDaemon``) when text is copied here, for the app on the
-/// Mac, and puts on the clipboard what was copied there. It has no line to the Mac of its own.
+/// It tells the half that runs as root (``AgentDaemon``) when text or files are copied here, for the app
+/// on the Mac, and puts on the clipboard what was copied there. It has no line to the Mac of its own.
 ///
 /// It also does the jobs that take this session's screen, mouse or keyboard (``SessionJob``), when
 /// the other half says there is one.
@@ -43,6 +56,8 @@ final class SessionAgent: @unchecked Sendable {
     private let desktop: (any AgentDesktop)?
     /// What begins drags of files from the Mac, on the main queue. Without one, this half takes none.
     private let drops: DropSource?
+    /// Where the files copied on the Mac arrive, a folder for each copy.
+    private let clipboardFolders: URL
     private let connectForJob: @Sendable () -> Int32?
     private let lookInterval: TimeInterval
     private let retryInterval: TimeInterval
@@ -57,6 +72,7 @@ final class SessionAgent: @unchecked Sendable {
     ///   - connectForJob: Opens another one, for a job that half has announced.
     init(
         pasteboard: any AgentPasteboard, queue: DispatchQueue, desktop: (any AgentDesktop)? = nil, drops: DropSource? = nil,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
         lookInterval: TimeInterval = 0.5,
         retryInterval: TimeInterval = 2,
         connect: @escaping () -> Int32? = { AgentSockets.connectToUnixSocket(path: AgentSockets.sessionSocketPath) },
@@ -66,6 +82,7 @@ final class SessionAgent: @unchecked Sendable {
         self.queue = queue
         self.desktop = desktop
         self.drops = drops
+        clipboardFolders = home.appending(path: GuestClipboardFolder.macOS, directoryHint: .isDirectory)
         self.connect = connect
         self.connectForJob = connectForJob
         self.lookInterval = lookInterval
@@ -125,6 +142,8 @@ final class SessionAgent: @unchecked Sendable {
             }
             // Putting it there moved the counter. That was this agent's doing, and is no news for the Mac.
             seenChangeCount = pasteboard.changeCount
+        case .clipboardFiles(let copy, let items):
+            takeFiles(of: copy, items: items)
         case .dropFiles(let id, let drop, let items):
             guard let drops else {
                 answer(id, error: "Files can't be dropped in this session.")
@@ -158,12 +177,42 @@ final class SessionAgent: @unchecked Sendable {
         daemon?.send(GuestMessageCoding.line(for: AgentMessage.result(GuestRequestResult(id: id, ok: error == nil, error: error))))
     }
 
+    /// Puts on the clipboard the files copied on the Mac, which have arrived in the copy's folder, and
+    /// deletes the folders of the copies before.
+    private func takeFiles(of copy: String, items: [DroppedItem]) {
+        // Nothing but what is in a copy's folder.
+        guard GuestDropFolder.isDrop(copy), !items.isEmpty, items.allSatisfy(\.hasPlainName) else { return }
+        let folder = clipboardFolders.appending(path: copy, directoryHint: .isDirectory)
+        let files = items.map { folder.appending(path: $0.name, directoryHint: $0.isFolder ? .isDirectory : .notDirectory) }
+        var information = stat()
+        guard files.allSatisfy({ lstat($0.path, &information) == 0 }) else { return }
+        pasteboard.setFiles(files)
+        seenChangeCount = pasteboard.changeCount
+        // Pasting files copies them, and what was pasted before has been. Those copied since would be
+        // deleted as they arrive: they come after their message. A large copy takes a while to delete.
+        let older = (try? FileManager.default.contentsOfDirectory(at: clipboardFolders, includingPropertiesForKeys: nil)) ?? []
+        let others = older.filter { $0.lastPathComponent != copy }
+        Thread.detachNewThread {
+            for other in others {
+                try? FileManager.default.removeItem(at: other)
+            }
+        }
+    }
+
     private func lookAtClipboard() {
         let changeCount = pasteboard.changeCount
         guard changeCount != seenChangeCount else { return }
         seenChangeCount = changeCount
-        // Text that is too long for a message, and what isn't text at all, stays here.
-        guard let daemon, let text = pasteboard.text, !text.isEmpty,
+        guard let daemon else { return }
+        // Files go as where they are: the Mac copies them from there. Text that is too long for a message,
+        // and what isn't text or files at all, stays here.
+        if let files = pasteboard.files {
+            if let line = GuestMessageCoding.boundedLine(for: AgentMessage.clipboardFiles(paths: files.map(\.path))) {
+                daemon.send(line)
+            }
+            return
+        }
+        guard let text = pasteboard.text, !text.isEmpty,
               let line = GuestMessageCoding.clipboardLine(text, as: AgentMessage.clipboard(text:))
         else { return }
         daemon.send(line)

@@ -46,6 +46,8 @@ public final class VirtualMachine: Identifiable {
     @ObservationIgnored public var onGuestAgentChange: (@MainActor (VirtualMachine) -> Void)?
     /// Called with text that was copied in the guest, where its agent shares the clipboard.
     @ObservationIgnored public var onGuestClipboard: (@MainActor (VirtualMachine, String) -> Void)?
+    /// Called with the paths of files that were copied in the guest, where its agent shares them.
+    @ObservationIgnored public var onGuestClipboardFiles: (@MainActor (VirtualMachine, [String]) -> Void)?
     /// Called when the guest asks for what is on this Mac's clipboard.
     @ObservationIgnored public var onGuestClipboardRequest: (@MainActor (VirtualMachine) -> Void)?
     /// Where the guest's agent finds the shared folders, for a guest that can't have them through a
@@ -145,6 +147,10 @@ public final class VirtualMachine: Identifiable {
         agent.onClipboard = { [weak self] text in
             guard let self else { return }
             onGuestClipboard?(self, text)
+        }
+        agent.onClipboardFiles = { [weak self] paths in
+            guard let self else { return }
+            onGuestClipboardFiles?(self, paths)
         }
         agent.onClipboardRequest = { [weak self] in
             guard let self else { return }

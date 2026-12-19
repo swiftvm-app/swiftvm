@@ -109,8 +109,9 @@ Install the [guest tools](../features/guest-tools.md), or
   `spice-vdagent` on X11 without graphics acceleration.
 - Linux without graphics acceleration: shut down the guest before changing
   **Share Clipboard**.
-- Only text is shared. The macOS and Windows guest tools limit it to about
-  250 kB.
+- Text and files are shared, not formatting or images. Text goes up to about
+  250 kB. Files need **Allow Automation** and newer guest tools: see
+  [Files](../features/sharing.md#files).
 
 ## `swiftvm exec` or `swiftvm control` doesn't work
 

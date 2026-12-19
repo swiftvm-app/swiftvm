@@ -27,7 +27,7 @@ public final class MachineHost {
     public let keyManager = SSHKeyManager()
     /// Relays the ports that machines forward from this Mac.
     public let portForwarder = PortForwarder()
-    /// Passes copied text between this Mac and the guests that share their clipboard.
+    /// Passes copied text and files between this Mac and the guests that share their clipboard.
     let clipboardSharing = ClipboardSharing()
     /// Keeps guest tools installation from overlapping between the menus and command line.
     public let guestToolsInstallation = GuestToolsInstallation()

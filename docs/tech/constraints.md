@@ -64,7 +64,12 @@ See [Networking](../features/networking.md) for addresses and port forwarding.
   desktop: `wl-clipboard` in a Wayland desktop whose compositor offers data-control,
   and X11 or XWayland otherwise. An X11 desktop on Apple's backend shares through
   `spice-vdagent` instead, which shares only text without formatting. Clipboard
-  sharing supports text only.
+  sharing supports text and files, not formatting or images.
+- Copying files through the clipboard needs **Allow Automation** and guest tools
+  1.10 on macOS, 1.11 on Linux and 1.12 on Windows. A copy of more than 1 GB goes
+  as text. Files copied in a Linux guest without graphics acceleration reach the
+  Mac as their paths in text: `spice-vdagent` shares the guest's text there as
+  well, and would race them to the Mac's clipboard.
 - Dropping files from the Mac needs **Allow Automation**, a logged-in desktop and
   guest tools 1.9 on macOS, 1.10 on Linux and 1.11 on Windows. Linux drags with
   X11's drag and drop, in X11 or XWayland: a Wayland app gets the drag only where

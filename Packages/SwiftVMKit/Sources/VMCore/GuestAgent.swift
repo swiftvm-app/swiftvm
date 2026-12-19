@@ -29,6 +29,8 @@ public final class GuestAgent {
     public var kernel: String? { hello?.system.kernel }
     /// Whether the connected agent passes copied text on in both directions.
     public var sharesClipboard: Bool { hello?.offers(GuestFeature.clipboard) == true }
+    /// Whether it passes copied files on as well.
+    public var sharesClipboardFiles: Bool { sharesClipboard && hello?.offers(GuestFeature.clipboardFiles) == true }
     /// Whether the connected agent can give its system a time zone.
     public var setsTimeZone: Bool { hello?.offers(GuestFeature.timeZone) == true }
     /// What the connected agent offers beyond what every agent does, by the names in ``GuestFeature``.
@@ -50,6 +52,8 @@ public final class GuestAgent {
     @ObservationIgnored public var onDisconnect: (@MainActor () -> Void)?
     /// Called with text that was copied in the guest, by an agent that shares the clipboard.
     @ObservationIgnored public var onClipboard: (@MainActor (String) -> Void)?
+    /// Called with the paths of files that were copied in the guest, by an agent that shares them.
+    @ObservationIgnored public var onClipboardFiles: (@MainActor ([String]) -> Void)?
     /// Called when such an agent asks for what is on this Mac's clipboard: someone has logged in there.
     @ObservationIgnored public var onClipboardRequest: (@MainActor () -> Void)?
     /// Called when the agent reports where the guest's setup script has got to: once when it connects
@@ -212,6 +216,16 @@ public final class GuestAgent {
         return sendClipboard(line: line)
     }
 
+    /// Tells the guest that files were copied on this Mac, which are in its folder for the copy named
+    /// `copy`. Returns `false` when there is no agent that shares copied files, or the message is longer
+    /// than one may be.
+    func sendClipboardFiles(copy: String, items: [DroppedItem]) -> Bool {
+        guard sharesClipboardFiles, let line = GuestMessageCoding.boundedLine(for: HostMessage.clipboardFiles(copy: copy, items: items)) else {
+            return false
+        }
+        return sendClipboard(line: line)
+    }
+
     /// Sends an already encoded clipboard message, which can be shared with several guests.
     func sendClipboard(line: Data) -> Bool {
         guard sharesClipboard, let connection else { return false }
@@ -371,6 +385,10 @@ public final class GuestAgent {
             case .clipboard(let text):
                 if hasSaidHello, sharesClipboard {
                     onClipboard?(text)
+                }
+            case .clipboardFiles(let paths):
+                if hasSaidHello, sharesClipboardFiles {
+                    onClipboardFiles?(paths)
                 }
             case .clipboardRequest:
                 if hasSaidHello, sharesClipboard {

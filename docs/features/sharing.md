@@ -57,10 +57,11 @@ echo 'swiftvm /mnt/shared virtiofs rw,nofail 0 0' | sudo tee -a /etc/fstab
 ## Clipboard
 
 Text you copy on your Mac can be pasted in the guest, and the other way round.
-New machines share the clipboard from the start, whether they are created in the
-app or with `swiftvm create`. Machines created by an older version keep the
-setting they had: turn it on with `swiftvm share-clipboard <machine> on` or
-**Share Clipboard** in the machine's settings.
+So can [files and folders](#files). New machines share the clipboard from the
+start, whether they are created in the app or with `swiftvm create`. Machines
+created by an older version keep the setting they had: turn it on with
+`swiftvm share-clipboard <machine> on` or **Share Clipboard** in the machine's
+settings.
 
 | Guest | Needs |
 | --- | --- |
@@ -82,6 +83,34 @@ setting they had: turn it on with `swiftvm share-clipboard <machine> on` or
 - Shut down a Linux machine without graphics acceleration before changing
   **Share Clipboard**. With acceleration, and on macOS and Windows, it can be
   changed while the machine runs.
+
+### Files
+
+Files and folders you copy in the Finder can be pasted in the guest, and
+files copied in the guest's file manager can be pasted in the Finder.
+
+| Guest | Needs |
+| --- | --- |
+| macOS | Guest tools 1.10 or newer |
+| Linux | Guest tools 1.11 or newer, and a desktop that shares text |
+| Windows | Guest tools 1.12 or newer |
+
+- The files are copied over as soon as you copy them, to every running guest
+  that shares the clipboard. They can be pasted once they have all arrived:
+  pasting sooner pastes what was copied before.
+- A copy of more than 1 GB isn't copied over. Files copied on your Mac then
+  come as the text the Finder copies with them, their names, and files copied
+  in a guest as their paths.
+- Copying files needs **Allow Automation**, as commands do. Without it, files
+  come as text, as above.
+- A Linux guest without graphics acceleration takes files from your Mac, but
+  files copied there come to your Mac as their paths, as text: `spice-vdagent`
+  shares the guest's text too, and its text would take their place.
+- In the guest, the files wait in a folder of the guest user's own until the
+  next files from your Mac arrive: `~/Library/Caches/SwiftVM/Clipboard` on
+  macOS, `~/.cache/swiftvm/clipboard` on Linux and
+  `%LOCALAPPDATA%\SwiftVM\Clipboard` on Windows. On your Mac, files from a
+  guest wait in a temporary folder until the next ones come.
 
 ## Dropping files
 
@@ -114,4 +143,5 @@ as if the drag had begun in the guest.
   the guest's Desktop folder.
 - Dropping files needs **Allow Automation**, as commands do. Turn it off for a
   guest that shouldn't take files from your Mac.
-- Only dragging from your Mac into a guest is supported, not out of it.
+- Only dragging from your Mac into a guest is supported, not out of it. To
+  bring files out, [copy them](#files) in the guest and paste them on your Mac.
