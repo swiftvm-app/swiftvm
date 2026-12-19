@@ -93,7 +93,9 @@ public final class ClipboardSharing {
     private var seenChangeCounts: [UUID: Int] = [:]
     /// The copies of files from this Mac on their way into each guest, and the Mac's clipboard change each
     /// is of. A guest has dealt with the change once its copy has arrived. Anything newer calls one off.
-    private var deliveries: [UUID: (task: Task<Void, Never>, changeCount: Int)] = [:]
+    private var deliveries: [UUID: (task: Task<Void, Never>, changeCount: Int, copy: String)] = [:]
+    /// The time in the name of the last copy into a guest, in microseconds since 1970.
+    private var lastCopyTime: UInt64 = 0
     /// The copy of files from a guest on its way to this Mac's clipboard, the guest, and the Mac's clipboard
     /// change it is to follow. Anything newer calls it off.
     private var fetch: (task: Task<Void, Never>, source: UUID, changeCount: Int)?
@@ -264,8 +266,8 @@ public final class ClipboardSharing {
     /// ``largestFileCopy``, or that can't be copied, go as the text the clipboard has instead, if any.
     private func deliver(_ files: [URL], orText line: Data?, at changeCount: Int, to machine: VirtualMachine) {
         deliveries.removeValue(forKey: machine.id)?.task.cancel()
+        let copy = copyName()
         let task = Task { [weak self, copier, largestCopy] in
-            let copy = Self.copyName()
             var isDelivered = false
             do {
                 // The guest's folder for the copy holds each item under its own name.
@@ -277,18 +279,23 @@ public final class ClipboardSharing {
                 try await copier.copy(files, into: machine, as: copy)
                 try Task.checkCancellation()
                 // A copy made on the Mac meanwhile goes after this one, and takes its place.
-                guard self?.clipboard.changeCount == changeCount else { return }
-                isDelivered = machine.agent.sendClipboardFiles(copy: copy, items: items)
+                if self?.clipboard.changeCount == changeCount {
+                    isDelivered = machine.agent.sendClipboardFiles(copy: copy, items: items)
+                }
             } catch {
                 // Something newer called it off, or it is shared as text after all.
             }
-            guard !Task.isCancelled, let self, clipboard.changeCount == changeCount else { return }
-            if !isDelivered, let line {
-                _ = machine.agent.sendClipboard(line: line)
+            guard !Task.isCancelled, let self else { return }
+            if deliveries[machine.id]?.copy == copy {
+                deliveries[machine.id] = nil
             }
-            seenChangeCounts[machine.id] = changeCount
+            guard clipboard.changeCount == changeCount else { return }
+            // What couldn't be written is sent again at the next look.
+            if isDelivered || line.map({ machine.agent.sendClipboard(line: $0) }) ?? true {
+                seenChangeCounts[machine.id] = changeCount
+            }
         }
-        deliveries[machine.id] = (task, changeCount)
+        deliveries[machine.id] = (task, changeCount, copy)
     }
 
     /// Whether a guest has dealt with the Mac's clipboard change, or has a copy of it on its way.
@@ -297,9 +304,12 @@ public final class ClipboardSharing {
     }
 
     /// A name for a copy of files into a guest that sorts after those of the copies before it: the guest
-    /// deletes older copies, but not one that is still arriving. Microseconds, then a UUID.
-    private nonisolated static func copyName() -> String {
-        String(format: "%016llX-", UInt64(max(0, Date().timeIntervalSince1970 * 1_000_000))) + UUID().uuidString
+    /// deletes older copies, but not one that is still arriving. Microseconds, then a UUID. The time goes
+    /// on from the last copy's when the clock is set back.
+    private func copyName() -> String {
+        let now = UInt64(max(0, Date().timeIntervalSince1970 * 1_000_000))
+        lastCopyTime = max(now, lastCopyTime + 1)
+        return String(format: "%016llX-", lastCopyTime) + UUID().uuidString
     }
 
     /// How many bytes `files` come to, counted no further than past `limit`. The files are counted off

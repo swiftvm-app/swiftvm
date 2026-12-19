@@ -229,6 +229,34 @@ import Testing
         #expect(message == .clipboardFiles(copy: copy, items: [DroppedItem(name: "report.txt", isFolder: false)]))
     }
 
+    @Test func someoneWhoLogsInToAGuestGetsTheFilesItHadAlready() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await startMachine()
+        let clipboard = TestClipboard()
+        let copier = TestCopier()
+        let sharing = ClipboardSharing(
+            clipboard: clipboard, staging: directory.appending(path: "Staging"), lookInterval: .milliseconds(10), copier: copier
+        )
+        let peer = try await connectAgent(to: machine, features: [GuestFeature.clipboard, GuestFeature.clipboardFiles])
+        defer {
+            machine.agent.stop()
+            sharing.update(machine)
+        }
+        sharing.update(machine)
+        try #require(try await clipboardText(from: peer) == clipboard.contents)
+        clipboard.copy([try makeReport()], names: "report.txt")
+        guard case .clipboardFiles = try await clipboardMessage(from: peer) else {
+            Issue.record("The files didn't arrive")
+            return
+        }
+
+        sharing.guestWantsClipboard(machine)
+        let message = try await clipboardMessage(from: peer)
+        #expect(copier.copiesIn.count == 2)
+        let copy = try #require(copier.copiesIn.last?.copy)
+        #expect(message == .clipboardFiles(copy: copy, items: [DroppedItem(name: "report.txt", isFolder: false)]))
+    }
+
     @Test func aGuestThatReportsWhatItCopiedBeforeGetsTheFilesCopiedOnTheMacSince() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let machine = try await startMachine()

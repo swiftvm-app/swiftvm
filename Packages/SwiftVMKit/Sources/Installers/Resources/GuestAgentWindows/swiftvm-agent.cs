@@ -863,7 +863,7 @@ namespace SwiftVM
     /// The conversation on port 717: a hello each way, then requests from the Mac and news from here.
     class AgentLine
     {
-        const int LineLimit = 256 * 1024;
+        public const int LineLimit = 256 * 1024;
         readonly Connection connection;
         readonly Agent agent;
         readonly object writeGate = new object();
@@ -2493,14 +2493,17 @@ namespace SwiftVM
             Send(message);
         }
 
-        /// Files were copied: they go as where they are, and the Mac copies them from there.
-        public static void CopiedFiles(string[] paths)
+        /// Files were copied: they go as where they are, and the Mac copies them from there. Says whether a
+        /// message can name them all.
+        public static bool CopiedFiles(string[] paths)
         {
-            if (string.Join("\n", paths) == lastFilesFromMac) return;
             var message = new Dictionary<string, object>();
             message["type"] = "clipboard-files";
             message["paths"] = paths;
-            Send(message);
+            // The Mac counts a line's bytes, not its characters.
+            if (Encoding.UTF8.GetByteCount(Json.Write(message)) >= AgentLine.LineLimit) return false;
+            if (string.Join("\n", paths) != lastFilesFromMac) Send(message);
+            return true;
         }
 
         /// Puts on the clipboard the files copied on the Mac, which have arrived in the copy's folder, and
@@ -2606,15 +2609,17 @@ namespace SwiftVM
                 {
                     try
                     {
-                        // Explorer puts the files' names on as text as well, which the files go before.
+                        // Explorer puts the files' names on as text as well, which the files go before. Too many
+                        // to name in a message, they go as that text.
+                        bool named = false;
                         if (Clipboard.ContainsFileDropList())
                         {
                             var files = Clipboard.GetFileDropList();
                             var paths = new string[files.Count];
                             files.CopyTo(paths, 0);
-                            if (paths.Length > 0) CopiedFiles(paths);
+                            named = paths.Length > 0 && CopiedFiles(paths);
                         }
-                        else if (Clipboard.ContainsText()) Copied(Clipboard.GetText());
+                        if (!named && Clipboard.ContainsText()) Copied(Clipboard.GetText());
                     }
                     catch (Exception)
                     {

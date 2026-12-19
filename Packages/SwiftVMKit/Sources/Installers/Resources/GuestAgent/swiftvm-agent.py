@@ -1416,19 +1416,21 @@ def clipboard_event(text_only):
 
 
 def wayland_paste(*arguments):
-    """What wl-paste says when run with `arguments` within two seconds, as far as a byte past MAX_LINE,
-    which is too much to share: memory stays bounded whatever another application offers. Empty when it
-    says nothing."""
+    """What wl-paste says when run with `arguments`, as far as a byte past MAX_LINE, which is too much to
+    share: memory stays bounded whatever another application offers. Empty when it says nothing, fails,
+    or takes longer than two seconds: what came before may be only part of it."""
     try:
         with subprocess.Popen(
             ["/usr/bin/wl-paste"] + list(arguments), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         ) as paste:
-            # Ending wl-paste ends the read, with what came so far.
             timer = threading.Timer(2, paste.kill)
             timer.start()
             try:
-                return paste.stdout.read(MAX_LINE + 1)
+                data = paste.stdout.read(MAX_LINE + 1)
+                if len(data) > MAX_LINE:
+                    return data
+                return data if paste.wait() == 0 else b""
             finally:
                 timer.cancel()
                 paste.kill()
