@@ -82,3 +82,36 @@ setting they had: turn it on with `swiftvm share-clipboard <machine> on` or
 - Shut down a Linux machine without graphics acceleration before changing
   **Share Clipboard**. With acceleration, and on macOS and Windows, it can be
   changed while the machine runs.
+
+## Dropping files
+
+Drag files or folders from the Finder onto a guest's window, and drop them
+wherever you would in the guest: on its desktop, in a folder, or in an app.
+As the files come onto the window, the guest takes over the drag. It shows
+them under the pointer, and the place you let go of decides where they go,
+as if the drag had begun in the guest.
+
+| Guest | Needs |
+| --- | --- |
+| macOS | Guest tools 1.9 or newer, and someone logged in at the guest's screen |
+| Linux | Guest tools 1.10 or newer, Python 3.9 or newer, and a desktop with X11 or XWayland |
+| Windows | Guest tools 1.11 or newer, and someone logged in at the guest's screen |
+
+- The files are copied in while you drag. Letting go of the mouse drops them
+  once they have all arrived, so a large drop can take a moment to land.
+- Dragging back out of the window, or pressing Escape on your Mac, calls the
+  drag off. Nothing is dropped.
+- The files are copied first into a folder of the guest user's own:
+  `~/Library/Caches/SwiftVM/Drops` on macOS, `~/.cache/swiftvm/drops` on Linux
+  and `%LOCALAPPDATA%\SwiftVM\Drops` on Windows. Dropped in a folder, they are
+  moved from there on macOS and Windows, and copied on Linux. Dropped on an
+  app, they are opened from there. What is left there is deleted by a later
+  drop, once it is a day old.
+- As with a drag made in the guest, a place that takes no files, such as a
+  document's icon or GNOME's bare desktop, drops nothing.
+- Linux guests drag with X11's drag and drop, which GNOME passes on to its
+  Wayland apps too. Files let go of where no window takes drags at all land in
+  the guest's Desktop folder.
+- Dropping files needs **Allow Automation**, as commands do. Turn it off for a
+  guest that shouldn't take files from your Mac.
+- Only dragging from your Mac into a guest is supported, not out of it.

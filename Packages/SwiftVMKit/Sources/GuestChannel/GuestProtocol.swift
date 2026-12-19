@@ -20,7 +20,7 @@ public enum GuestProtocol {
     public static let maximumLineLength = 256 * 1024
     /// The version of the agent for macOS guests that is built from these sources, as it reports it
     /// when it connects. The agent for Linux keeps its own, in its script.
-    public static let macAgentVersion = "1.8"
+    public static let macAgentVersion = "1.9"
 
     /// The time on this Mac, in nanoseconds since 1970, as the agent takes it for setting the guest's clock.
     public static func currentTimeInNanoseconds() -> Int64 {
@@ -54,6 +54,10 @@ public enum GuestFeature {
     /// no ``GuestJob``s and lets nobody sign in over SSH without a password. The agent says whether it
     /// is locked in its `hello`.
     public static let lock = "lock"
+    /// Takes files dragged in from the Mac: readies a drag of them in the guest on
+    /// ``HostMessage/dropFiles(id:drop:items:)``, and calls it off on ``HostMessage/cancelDrop(id:drop:)``.
+    /// The files arrive by a ``GuestJob/exec(_:)``, in the drop's folder under ``GuestDropFolder``.
+    public static let fileDrop = "file-drop"
 
     /// The guest has a driver for a display whose size can change with the window. Said by agents in
     /// guests whose engine gives them a choice of display: Windows guests on QEMU.
@@ -516,15 +520,62 @@ public enum HostMessage: Sendable, Hashable {
     /// whoever is logged in at the screen, and that account administers the system. Only to an agent
     /// that offers ``GuestFeature/lock``.
     case unlock(id: Int, user: String?, password: String)
+    /// Files are being dragged onto the guest's screen from the Mac. Ready a drag of them in the guest:
+    /// make the drop's folder, named `drop` under ``GuestDropFolder`` in the home folder of whoever is
+    /// logged in at the screen, with an empty file or folder in it for each item, which the files that
+    /// arrive there take the place of. Then put up something over the screen that begins the drag of
+    /// those items when the mouse button is next pressed on it, and answer once it is up. Only to an
+    /// agent that offers ``GuestFeature/fileDrop``.
+    case dropFiles(id: Int, drop: String, items: [DroppedItem])
+    /// The drag of this drop's files is called off before they are dropped: see that letting go of the
+    /// mouse button drops them nowhere, once the pointer has moved, and answer. Before the drag has begun,
+    /// take down what was put up for it. Delete the drop's folder. Only to an agent that offers
+    /// ``GuestFeature/fileDrop``.
+    case cancelDrop(id: Int, drop: String)
     /// A kind of message this build doesn't know.
     case unknown(type: String)
+}
+
+/// A file or folder dragged in from the Mac, by the name it has there.
+public struct DroppedItem: Codable, Sendable, Hashable {
+    /// A name, not a path: it has no slash, and isn't `.` or `..`.
+    public var name: String
+    public var isFolder: Bool
+
+    public init(name: String, isFolder: Bool) {
+        self.name = name
+        self.isFolder = isFolder
+    }
+
+    /// Whether ``name`` names something in the drop's folder, and nothing outside it.
+    public var hasPlainName: Bool {
+        !name.isEmpty && name != "." && name != ".." && name.utf8.count <= 255 && !name.contains("/") && !name.contains("\0")
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case isFolder = "folder"
+    }
+}
+
+/// Where the files dragged in from the Mac wait to be dropped, by system: a folder per drop in this folder
+/// of the home folder of whoever is logged in at the screen. The agent and the app both go by these.
+public enum GuestDropFolder {
+    public static let macOS = "Library/Caches/SwiftVM/Drops"
+    public static let linux = ".cache/swiftvm/drops"
+    public static let windows = #"AppData\Local\SwiftVM\Drops"#
+
+    /// Whether `drop` is the name of a drop, which a folder has: letters, digits and dashes, as in a UUID.
+    public static func isDrop(_ drop: String) -> Bool {
+        (1...64).contains(drop.utf8.count) && drop.utf8.allSatisfy { $0 == UInt8(ascii: "-") || ($0 < 128 && isalnum(Int32($0)) != 0) }
+    }
 }
 
 // MARK: - Coding
 
 private enum MessageKey: String, CodingKey {
     case type, id, `protocol`, interfaces, nanoseconds, tag, mountPoint, identifier, text, folders, width, height, scale
-    case enabled, window, x, y, user, password
+    case enabled, window, x, y, user, password, drop, items
 }
 
 /// A shared folder with a device of its own, as a Linux guest on QEMU has: a 9p device per folder.
@@ -671,6 +722,14 @@ extension HostMessage: Codable {
                 user: try container.decodeIfPresent(String.self, forKey: .user),
                 password: try container.decode(String.self, forKey: .password)
             )
+        case "drop-files":
+            self = .dropFiles(
+                id: try container.decode(Int.self, forKey: .id),
+                drop: try container.decode(String.self, forKey: .drop),
+                items: try container.decode([DroppedItem].self, forKey: .items)
+            )
+        case "cancel-drop":
+            self = .cancelDrop(id: try container.decode(Int.self, forKey: .id), drop: try container.decode(String.self, forKey: .drop))
         default:
             self = .unknown(type: type)
         }
@@ -743,6 +802,15 @@ extension HostMessage: Codable {
             try container.encode(id, forKey: .id)
             try container.encodeIfPresent(user, forKey: .user)
             try container.encode(password, forKey: .password)
+        case .dropFiles(let id, let drop, let items):
+            try container.encode("drop-files", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(drop, forKey: .drop)
+            try container.encode(items, forKey: .items)
+        case .cancelDrop(let id, let drop):
+            try container.encode("cancel-drop", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(drop, forKey: .drop)
         case .unknown(let type):
             try container.encode(type, forKey: .type)
         }
@@ -754,7 +822,7 @@ extension HostMessage {
     public var requestID: Int? {
         switch self {
         case .setClock(let id, _), .mountSharedFolders(let id, _, _, _), .shutDown(let id), .setTimeZone(let id, _),
-             .lock(let id), .unlock(let id, _, _):
+             .lock(let id), .unlock(let id, _, _), .dropFiles(let id, _, _), .cancelDrop(let id, _):
             id
         case .hello, .clipboard, .displaySize, .seamless, .activateWindow, .hitTest, .pointerHandoff,
              .moveWindow, .resizeWindow, .unknown:

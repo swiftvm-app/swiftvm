@@ -479,6 +479,47 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         #expect(system.calls == ["clock 5"])
     }
 
+    @Test func passesADropOfFilesToTheSessionAndOnlyItsAnswersBack() async {
+        let daemon = makeDaemon()
+        let (agent, app) = FarEnd.makeLine()
+        defer { app.hangUp() }
+        queue.sync { daemon.serveApp(on: agent) }
+        guard case .hello(let hello) = await app.receive(AgentMessage.self), case .addresses = await app.receive(AgentMessage.self) else {
+            Issue.record("no greeting")
+            return
+        }
+        #expect(hello.offers(GuestFeature.fileDrop))
+        // Nobody is logged in to drop the files to.
+        let items = [DroppedItem(name: "notes.txt", isFolder: false)]
+        app.send(HostMessage.dropFiles(id: 1, drop: "d1", items: items))
+        guard case .result(let nobody) = await app.receive(AgentMessage.self) else {
+            Issue.record("no answer")
+            return
+        }
+        #expect(nobody.id == 1 && !nobody.ok)
+
+        // The drag is the session's, and so is the answer.
+        let session = connectSession(to: daemon)
+        #expect(await app.receive(AgentMessage.self) == .clipboardRequest)
+        app.send(HostMessage.dropFiles(id: 2, drop: "d1", items: items))
+        #expect(await session.receive(HostMessage.self) == .dropFiles(id: 2, drop: "d1", items: items))
+        // What it wasn't asked, and what it was asked once, it can't answer for the agent.
+        session.send(AgentMessage.result(GuestRequestResult(id: 3, ok: true)))
+        session.send(AgentMessage.result(GuestRequestResult(id: 2, ok: true)))
+        session.send(AgentMessage.result(GuestRequestResult(id: 2, ok: false)))
+        #expect(await app.receive(AgentMessage.self) == .result(GuestRequestResult(id: 2, ok: true)))
+        app.send(HostMessage.cancelDrop(id: 4, drop: "d1"))
+        #expect(await session.receive(HostMessage.self) == .cancelDrop(id: 4, drop: "d1"))
+
+        // A session that ends leaves nothing waiting for its answer.
+        session.hangUp()
+        guard case .result(let ended) = await app.receive(AgentMessage.self) else {
+            Issue.record("no answer")
+            return
+        }
+        #expect(ended.id == 4 && !ended.ok)
+    }
+
     @Test func aSessionThatBeginsTakesThePlaceOfTheOneBefore() async {
         let daemon = makeDaemon()
         let (agent, app) = FarEnd.makeLine()

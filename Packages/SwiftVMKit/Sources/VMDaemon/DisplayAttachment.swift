@@ -21,6 +21,8 @@ final class DisplayAttachment {
     private var releaseTimer: Task<Void, Never>?
     private let cursor = DisplayCursor()
     private var observation: Task<Void, Never>?
+    /// Files being dragged over the display, or the last that were.
+    private var drop: FileDrop?
 
     init(peer: xpc_connection_t, host: MachineHost) {
         self.peer = peer
@@ -81,8 +83,18 @@ final class DisplayAttachment {
             guard !surfaces.timedOut else { detachForTimeout(); return }
             surfaces.release(xpc_dictionary_get_int64(message, Key.sequence), to: peer)
         case Key.focusLost:
-            display?.focusLost()
-            qemu?.controls.focusLost()
+            guard let drop, drop.holdsPointer else {
+                display?.focusLost()
+                qemu?.controls.focusLost()
+                return
+            }
+            // A drag of files holds the guest's button down until they are there. What else is held is
+            // let go of once it is over.
+            Task { [weak self] in
+                await drop.over()
+                self?.display?.focusLost()
+                self?.qemu?.controls.focusLost()
+            }
         case Key.resize:
             let width = xpc_dictionary_get_int64(message, Key.width)
             let height = xpc_dictionary_get_int64(message, Key.height)
@@ -108,6 +120,8 @@ final class DisplayAttachment {
             }
         case Key.activateWindow, Key.moveWindow, Key.resizeWindow, Key.hitTest:
             windows?.receive(what, message)
+        case Key.drop:
+            receiveDrop(message, for: machine)
         default:
             do { try input(what, message) }
             catch { detach() }
@@ -152,9 +166,22 @@ final class DisplayAttachment {
         cursor.stop()
         windows?.stop()
         windows = nil
-        qemu?.detach()
+        if let drop, drop.holdsPointer {
+            // Files that were let go of are dropped once they are there, and the guest's button is let
+            // go of then, not before: the drop goes on pressing it through the display.
+            drop.cancel()
+            let (qemu, display) = (qemu, display)
+            Task {
+                await drop.over()
+                qemu?.detach()
+                display?.detach()
+            }
+        } else {
+            qemu?.detach()
+            display?.detach()
+        }
+        drop = nil
         qemu = nil
-        display?.detach()
         display = nil
         machine = nil
         surfaces = DisplaySurfaces()
@@ -203,6 +230,8 @@ final class DisplayAttachment {
             return
         }
         guard let x = number(Key.x), let y = number(Key.y) else { return }
+        // A drag of files holds the guest's button down until they are there.
+        if drop?.holdsPointer == true { return }
         let point = CGPoint(x: x, y: y)
         let phase = NSEvent.Phase(rawValue: UInt(bitPattern: integer(Key.phase)))
         switch what {
@@ -231,6 +260,74 @@ final class DisplayAttachment {
             guard let amount = number(Key.magnification) else { return }
             display?.magnify(at: point, by: amount, phase: phase, flags: flags)
         default: break
+        }
+    }
+
+    // MARK: Files dragged in
+
+    private func receiveDrop(_ message: xpc_object_t, for machine: VirtualMachine) {
+        let action = string(message, Key.action)
+        // A drag that left has no place on the display.
+        if action == "exit" {
+            drop?.cancel()
+            return
+        }
+        let x = xpc_dictionary_get_double(message, Key.x)
+        let y = xpc_dictionary_get_double(message, Key.y)
+        guard x.isFinite, y.isFinite else { return }
+        let point = CGPoint(x: x, y: y)
+        switch action {
+        case "enter":
+            let previous = drop
+            previous?.cancel()
+            var files: [URL] = []
+            if let paths = xpc_dictionary_get_array(message, Key.paths) {
+                for index in 0..<xpc_array_get_count(paths) {
+                    guard let path = xpc_array_get_string(paths, index).map({ String(cString: $0) }), path.hasPrefix("/") else { continue }
+                    files.append(URL(fileURLWithPath: path))
+                }
+            }
+            let (qemu, display) = (qemu, display)
+            let drop = FileDrop(files: files, at: point, machine: machine) { [weak self] input in
+                if !Self.press(input, qemu: qemu, display: display) { self?.detach() }
+            }
+            drop.onRefusal = { [weak self, weak drop] _ in
+                guard let self, let peer, drop != nil, self.drop === drop else { return }
+                xpc_connection_send_message(peer, displayMessage(Key.dropRefused))
+            }
+            drop.onFailure = { [weak machine] reason in
+                guard let machine else { return }
+                machine.lastError = VMErrorInfo(title: "Couldn't drop the files in “\(machine.name)”", message: reason)
+            }
+            self.drop = drop
+            drop.start(after: previous)
+        case "move":
+            drop?.move(to: point)
+        case "perform":
+            drop?.drop(at: point)
+        default:
+            break
+        }
+    }
+
+    /// Has the guest's pointer and left button do what a drag of files has them do, through the display
+    /// the drag came over, which may have detached since. Returns `false` if the display failed.
+    private static func press(_ input: FileDrop.Input, qemu: QEMUDisplay?, display: VZDisplay?) -> Bool {
+        let (action, point, buttons): (String, CGPoint, Int) = switch input {
+        case .move(let point): ("move", point, 0)
+        case .press(let point): ("down", point, 1)
+        case .drag(let point): ("drag", point, 1)
+        case .release(let point): ("up", point, 0)
+        }
+        if let qemu {
+            qemu.controls.pointer(action, at: point, buttons: buttons, flags: [])
+            return true
+        }
+        do {
+            try display?.pointer(action, at: point, buttons: buttons, button: action == "drag" || action == "move" ? 0 : 1, count: 1, flags: [])
+            return true
+        } catch {
+            return false
         }
     }
 }

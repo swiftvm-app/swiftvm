@@ -530,6 +530,10 @@ flags including side bits. Gesture phases use raw AppKit phase values.
 | `magnify` | `x double`, `y double`, `magnification double` (change), `phase int`, `modifiers int`. Applies to Apple virtualization. |
 | `focusLost` | No other keys. Release held keys, modifiers and buttons. |
 | `resize` | `width int`, `height int` in pixels (1–16384), `scale double` positive and at most 16 for QEMU. QEMU waits 300 ms after the last request and rounds dimensions down to even numbers. |
+| `drop` | `action string` (`enter`, `move`, `perform`, `exit`), `x double`, `y double`. `enter` adds `paths [string]`: absolute paths of the files dragged in. The daemon copies them into the guest and drags them there with the guest's pointer, which takes no other input until the drop is over. |
+
+The daemon answers a drop that the guest can't take with `drop-refused`,
+which has no other keys: show that the files can't be dropped there.
 
 Send `enter` and `exit` to bound cursor tracking. The daemon sends absolute
 cursor mode. `dx double` and `dy double` describe relative motion and do

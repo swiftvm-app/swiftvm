@@ -65,6 +65,11 @@ See [Networking](../features/networking.md) for addresses and port forwarding.
   and X11 or XWayland otherwise. An X11 desktop on Apple's backend shares through
   `spice-vdagent` instead, which shares only text without formatting. Clipboard
   sharing supports text only.
+- Dropping files from the Mac needs **Allow Automation**, a logged-in desktop and
+  guest tools 1.9 on macOS, 1.10 on Linux and 1.11 on Windows. Linux drags with
+  X11's drag and drop, in X11 or XWayland: a Wayland app gets the drag only where
+  the desktop passes it on, as GNOME does. Files dragged out of a guest are not
+  supported.
 - The accessibility tree requires a logged-in desktop session. Linux needs
   `python3-gi` and `gir1.2-atspi-2.0`; macOS requires permission in the guest.
   Windows does not support this feature.

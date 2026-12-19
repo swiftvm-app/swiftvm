@@ -28,6 +28,7 @@ import re
 import select
 import selectors
 import shlex
+import shutil
 import signal
 import socket
 import struct
@@ -36,7 +37,7 @@ import sys
 import threading
 import time
 
-AGENT_VERSION = "1.9"
+AGENT_VERSION = "1.10"
 PROTOCOL_VERSION = 1
 # Below 1024, where only root may listen: the app has to know who answers.
 PORT = 717
@@ -109,6 +110,15 @@ MAX_TREE_NODES = 3000
 MAX_TREE_CHILDREN = 500
 DEFAULT_TREE_DEPTH = 40
 MAX_TREE_TEXT = 200
+
+# Where files dragged in from the Mac wait to be dropped, in the home folder of whoever is logged in at
+# the screen: a folder per drop, named after it. The app unpacks the files there.
+DROP_FOLDER = ".cache/swiftvm/drops"
+# What a drop is named: letters, digits and dashes, as in a UUID.
+DROP_NAME = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
+# Folders of drops that were dropped are left for whatever copies the files out of them, which can
+# take a while. They are deleted when they are this old, as the next drop begins.
+DROP_KEPT_FOR = 24 * 60 * 60
 
 RTMGRP_LINK = 0x1
 RTMGRP_IPV4_IFADDR = 0x10
@@ -1181,6 +1191,117 @@ class SessionClipboard:
             pass
 
 
+class FileDrops:
+    """Readies drags of files that the Mac is putting in the desktop's session, for them to be dropped
+    wherever the drag ends, and calls them off. A helper does each drag, as the desktop's user
+    (drop_x11). Its answers come as lines, which the requests that wait for them are answered with."""
+
+    def __init__(self, agent):
+        self.agent = agent
+        self.helper = None
+        self.drop = None
+        # Requests the helper has yet to answer: their id, what answers them, and the connection.
+        self.waiting = []
+        self.received = b""
+
+    def ready(self, message):
+        drop, items = message.get("drop"), message.get("items")
+        if not is_drop(drop, items):
+            raise AgentError("That isn't a drop of files.")
+        self.end()
+        user = self.agent.system.session_user(active_only=True)
+        try:
+            account = pwd.getpwuid(user) if user is not None else None
+        except KeyError:
+            account = None
+        environment = self.agent.system.environment(account) if account else {}
+        if not environment.get("DISPLAY"):
+            raise AgentError("Nobody is logged in at the screen with a desktop that has X11 or XWayland for a drag to begin in.")
+        helper = subprocess.Popen(
+            [sys.executable, "-I", os.path.abspath(__file__), "--drop-x11", drop],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=environment, **self.agent.system.identity(account),
+        )
+        os.set_blocking(helper.stdout.fileno(), False)
+        self.agent.selector.register(helper.stdout, selectors.EVENT_READ, self.said)
+        self.helper, self.drop = helper, drop
+        self.tell(json.dumps([{"name": item["name"], "folder": item.get("folder", False)} for item in items]))
+        return self.wait(message, "ready")
+
+    def cancel(self, message):
+        drop = message.get("drop")
+        if self.helper is None or drop != self.drop:
+            # Its helper has ended, and taken its folder along, or dropped the files.
+            return None
+        self.tell("cancel")
+        return self.wait(message, "cancelled")
+
+    def wait(self, message, answer):
+        identifier = message.get("id")
+        if isinstance(identifier, int) and not isinstance(identifier, bool):
+            self.waiting.append((identifier, answer, self.agent.connection))
+        return LATER
+
+    def tell(self, line):
+        try:
+            self.helper.stdin.write(line.encode("utf-8") + b"\n")
+            self.helper.stdin.flush()
+        except OSError:
+            pass
+
+    def said(self, source):
+        if self.helper is None or source is not self.helper.stdout:
+            return
+        try:
+            data = os.read(source.fileno(), 4096)
+        except BlockingIOError:
+            return
+        except OSError:
+            data = b""
+        if not data:
+            self.end()
+            return
+        self.received += data
+        while b"\n" in self.received:
+            line, _, self.received = self.received.partition(b"\n")
+            word, _, why = line.decode("utf-8", "replace").partition(" ")
+            for entry in self.waiting:
+                if entry[1] == "ready" and word in ("ready", "error") or entry[1] == "cancelled" and word == "cancelled":
+                    self.waiting.remove(entry)
+                    self.answer(entry, None if word != "error" else why or "The drag couldn't begin.")
+                    break
+
+    def answer(self, entry, error):
+        identifier, _, connection = entry
+        # An app that connected anew asked nothing of this.
+        if connection is not self.agent.connection:
+            return
+        result = {"type": "result", "id": identifier, "ok": error is None}
+        if error is not None:
+            result["error"] = error
+        self.agent.send(result)
+
+    def end(self):
+        """Lets the helper go. A drag that was let go of ends by itself, once the app has the files, and one
+        that wasn't is called off. What the helper hasn't answered is answered."""
+        if self.helper is not None:
+            try:
+                self.agent.selector.unregister(self.helper.stdout)
+            except (KeyError, ValueError):
+                pass
+            self.helper.stdout.close()
+            try:
+                self.helper.stdin.close()
+            except OSError:
+                pass
+            # Reaped once it has ended, by a thread that only waits.
+            threading.Thread(target=self.helper.wait, daemon=True).start()
+        for entry in self.waiting:
+            # A drag that was called off has nothing left to call off.
+            self.answer(entry, None if entry[1] == "cancelled" else "The drag ended before it began.")
+        self.helper, self.drop, self.waiting, self.received = None, None, [], b""
+
+
 def clipboard_watch():
     if not end_with_parent():
         return 1
@@ -1476,10 +1597,373 @@ def clipboard_x11_copy():
     return 0
 
 
+def is_plain_name(name):
+    """Whether `name` names something in a drop's folder, and nothing outside it."""
+    return (isinstance(name, str) and name not in ("", ".", "..") and "/" not in name and "\0" not in name
+            and len(name.encode("utf-8", "surrogatepass")) <= 255)
+
+
+def is_drop(drop, items):
+    return (isinstance(drop, str) and DROP_NAME.match(drop) is not None and isinstance(items, list) and items
+            and all(isinstance(item, dict) and is_plain_name(item.get("name")) and isinstance(item.get("folder", False), bool)
+                    for item in items))
+
+
+class X11Drag(X11Clipboard):
+    """Drags files with X11's drag and drop (XDND), which XWayland passes on to Wayland's own apps.
+
+    The drag begins with the press the Mac makes as the files come onto the screen. What takes that
+    press is a window over the whole screen that shows nothing, put up for it here. It then steps aside
+    for whatever the files are dropped on. Runs as the desktop's user, in a process of its own."""
+
+    BUTTON_PRESS, BUTTON_RELEASE, MOTION_NOTIFY, CLIENT_MESSAGE = 4, 5, 6, 33
+    BUTTON_PRESS_MASK, BUTTON_RELEASE_MASK, POINTER_MOTION_MASK = 1 << 2, 1 << 3, 1 << 6
+    XDND_VERSION = 5
+    # How long the window waits for the press. The Mac presses as soon as it is told that the window is
+    # up: one that waits longer has gone, and would leave the screen covered.
+    PRESS_TIMEOUT = 5.0
+    # How long an app that the files were dropped on gets to say whether it took them, and to take them.
+    STATUS_TIMEOUT = 1.0
+    FINISH_TIMEOUT = 10.0
+
+    def __init__(self, paths):
+        super().__init__()
+        ctypes = self.ctypes
+        c_ulong, c_int, c_uint, c_void_p = ctypes.c_ulong, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p
+        x = self.xlib
+        for name, result, arguments in (
+            ("XDefaultScreen", c_int, [c_void_p]),
+            ("XDisplayWidth", c_int, [c_void_p, c_int]),
+            ("XDisplayHeight", c_int, [c_void_p, c_int]),
+            ("XMatchVisualInfo", c_int, [c_void_p, c_int, c_int, c_int, c_void_p]),
+            ("XCreateColormap", c_ulong, [c_void_p, c_ulong, c_void_p, c_int]),
+            ("XCreateWindow", c_ulong, [c_void_p, c_ulong, c_int, c_int, c_uint, c_uint, c_uint, c_int, c_uint, c_void_p, c_ulong, c_void_p]),
+            ("XMapRaised", c_int, [c_void_p, c_ulong]),
+            ("XMoveResizeWindow", c_int, [c_void_p, c_ulong, c_int, c_int, c_uint, c_uint]),
+            ("XGrabPointer", c_int, [c_void_p, c_ulong, c_int, c_uint, c_int, c_int, c_ulong, c_ulong, c_ulong]),
+            ("XUngrabPointer", c_int, [c_void_p, c_ulong]),
+            ("XTranslateCoordinates", c_int, [
+                c_void_p, c_ulong, c_ulong, c_int, c_int, ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_ulong),
+            ]),
+            ("XSync", c_int, [c_void_p, c_int]),
+        ):
+            function = getattr(x, name)
+            function.restype, function.argtypes = result, arguments
+        atom = lambda name: x.XInternAtom(self.display, name.encode(), 0)
+        self.aware, self.proxy, self.selection = atom("XdndAware"), atom("XdndProxy"), atom("XdndSelection")
+        self.enter, self.position, self.status = atom("XdndEnter"), atom("XdndPosition"), atom("XdndStatus")
+        self.leave, self.drop, self.finished = atom("XdndLeave"), atom("XdndDrop"), atom("XdndFinished")
+        self.copy, self.uri_list = atom("XdndActionCopy"), atom("text/uri-list")
+        import urllib.parse
+        self.data = "".join("file://%s\r\n" % urllib.parse.quote(path) for path in paths).encode("utf-8")
+        self.root = x.XDefaultRootWindow(self.display)
+        self.catcher = self.cover()
+        self.target = self.target_proxy = None
+        self.cancelled = False
+        # Once the button is let go of, the drop is the app's to finish, and nothing calls it off.
+        self.released = False
+        self.received = b""
+
+    def cover(self):
+        """Puts up the window over the whole screen, which shows nothing and takes the press."""
+        ctypes, x, display = self.ctypes, self.xlib, self.display
+        screen = x.XDefaultScreen(display)
+        width, height = x.XDisplayWidth(display, screen), x.XDisplayHeight(display, screen)
+        # XSetWindowAttributes, of which only these are set: the event mask and override_redirect.
+        attributes = ctypes.create_string_buffer(112)
+        struct.pack_into("=q", attributes, 72, self.BUTTON_PRESS_MASK | self.BUTTON_RELEASE_MASK | self.POINTER_MOTION_MASK)
+        struct.pack_into("=i", attributes, 88, 1)
+        mask = (1 << 9) | (1 << 11)
+        visual = ctypes.create_string_buffer(64)
+        composited = os.environ.get("WAYLAND_DISPLAY") or x.XGetSelectionOwner(display, x.XInternAtom(display, b"_NET_WM_CM_S%d" % screen, 0))
+        if composited and x.XMatchVisualInfo(display, screen, 32, 4, visual):
+            # A compositor shows a window with an alpha channel as clear as its pixels are.
+            chosen = struct.unpack_from("=Q", visual, 0)[0]
+            struct.pack_into("=Q", attributes, 96, x.XCreateColormap(display, self.root, chosen, 0))
+            mask |= (1 << 1) | (1 << 3) | (1 << 13)
+            window = x.XCreateWindow(display, self.root, 0, 0, width, height, 0, 32, 1, chosen, mask, attributes)
+        else:
+            # Without one, a window without a background goes on showing what was on the screen.
+            mask |= 1 << 0
+            window = x.XCreateWindow(display, self.root, 0, 0, width, height, 0, 0, 1, None, mask, attributes)
+        x.XMapRaised(display, window)
+        x.XSync(display, 0)
+        return window
+
+    def next(self, timeout=None):
+        """The next event, or "cancel" when the agent calls the drag off, or None if neither comes within
+        `timeout` seconds."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        connection = self.xlib.XConnectionNumber(self.display)
+        while not self.cancelled:
+            if self.xlib.XPending(self.display):
+                self.xlib.XNextEvent(self.display, self.event)
+                return self.event.raw
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return None
+            readable, _, _ = select.select([connection] if self.released else [connection, 0], [], [], remaining)
+            if 0 in readable:
+                data = os.read(0, 4096)
+                self.received += data
+                # An agent that went away calls it off as well.
+                self.cancelled = not data or b"cancel\n" in self.received
+        return "cancel"
+
+    def run(self):
+        """Waits for the press and drags. Says how it ended: dropped, refused, nowhere (where nothing
+        takes drops), cancelled, or late."""
+        while True:
+            event = self.next(self.PRESS_TIMEOUT)
+            if event is None:
+                return "late"
+            if event == "cancel":
+                return "cancelled"
+            if self.field(event, 0, "i") == self.BUTTON_PRESS and self.field(event, 84, "I") == 1:
+                break
+        when = self.field(event, 56)
+        x = self.xlib
+        x.XSetSelectionOwner(self.display, self.selection, self.window, when)
+        x.XGrabPointer(self.display, self.catcher, 0, self.BUTTON_RELEASE_MASK | self.POINTER_MOTION_MASK, 1, 1, 0, 0, when)
+        # What is under the pointer takes the drop, not this window. It stays, aside: XWayland keeps the
+        # pointer for the window that was pressed only while that window is there.
+        x.XMoveResizeWindow(self.display, self.catcher, -1, -1, 1, 1)
+        x.XFlush(self.display)
+        accepted, waiting, pending = False, False, None
+        place = (self.field(event, 72, "i"), self.field(event, 76, "i"), when)
+        while True:
+            if place is not None:
+                found = self.target_at(place[0], place[1])
+                if (found and found[0]) != self.target:
+                    if self.target:
+                        self.send(self.leave, [self.window, 0, 0, 0, 0])
+                    self.target, self.target_proxy = found if found else (None, None)
+                    accepted, waiting, pending = False, False, None
+                    if self.target:
+                        self.send(self.enter, [self.window, self.XDND_VERSION << 24, self.uri_list, 0, 0])
+                if self.target:
+                    if waiting:
+                        pending = place
+                    else:
+                        self.send(self.position, [self.window, 0, (place[0] << 16) | (place[1] & 0xFFFF), place[2], self.copy])
+                        waiting = True
+                place = None
+            event = self.next()
+            if event == "cancel":
+                break
+            kind = self.field(event, 0, "i")
+            if kind == self.MOTION_NOTIFY:
+                place = (self.field(event, 72, "i"), self.field(event, 76, "i"), self.field(event, 56))
+            elif kind == self.CLIENT_MESSAGE and self.field(event, 40) == self.status and self.field(event, 56) == self.target:
+                accepted, waiting = bool(self.field(event, 64) & 1), False
+                place, pending = pending, None
+            elif kind == self.SELECTION_REQUEST:
+                self.answer(event)
+            elif kind == self.BUTTON_RELEASE and self.field(event, 84, "I") == 1:
+                when = self.field(event, 56)
+                # Xfce's desktop says no to where a drag comes in, before it has looked at the files, and
+                # yes only when asked again: an app that said no is asked once more where it is let go.
+                if self.target and not accepted and not waiting:
+                    left, top = self.field(event, 72, "i"), self.field(event, 76, "i")
+                    self.send(self.position, [self.window, 0, (left << 16) | (top & 0xFFFF), when, self.copy])
+                    waiting = True
+                break
+        x.XUngrabPointer(self.display, when)
+        x.XFlush(self.display)
+        if self.cancelled:
+            if self.target:
+                self.send(self.leave, [self.window, 0, 0, 0, 0])
+            return "cancelled"
+        # The agent lets go of this helper as the Mac readies its next drop, which it does as soon as it has
+        # let go of the button.
+        self.released = True
+        if not self.target:
+            return "nowhere"
+        # An app that hasn't said yet whether it takes them gets a moment to.
+        deadline = time.monotonic() + self.STATUS_TIMEOUT
+        while waiting and time.monotonic() < deadline:
+            event = self.next(deadline - time.monotonic())
+            if event is None or event == "cancel":
+                break
+            kind = self.field(event, 0, "i")
+            if kind == self.CLIENT_MESSAGE and self.field(event, 40) == self.status and self.field(event, 56) == self.target:
+                accepted, waiting = bool(self.field(event, 64) & 1), False
+            elif kind == self.SELECTION_REQUEST:
+                self.answer(event)
+        if not accepted:
+            self.send(self.leave, [self.window, 0, 0, 0, 0])
+            return "refused"
+        self.send(self.drop, [self.window, 0, when, 0, 0])
+        # The app asks for the files' names, and says when it has them.
+        deadline = time.monotonic() + self.FINISH_TIMEOUT
+        while time.monotonic() < deadline:
+            event = self.next(deadline - time.monotonic())
+            if event is None or event == "cancel":
+                break
+            kind = self.field(event, 0, "i")
+            if kind == self.SELECTION_REQUEST:
+                self.answer(event)
+            elif kind == self.CLIENT_MESSAGE and self.field(event, 40) == self.finished and self.field(event, 56) == self.target:
+                break
+        return "dropped"
+
+    def target_at(self, x, y):
+        """The window under the point that takes drops, and the one its messages go to, or None."""
+        ctypes = self.ctypes
+        window = self.root
+        for _ in range(32):
+            child, left, top = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
+            if not self.xlib.XTranslateCoordinates(self.display, self.root, window, x, y, ctypes.byref(left), ctypes.byref(top), ctypes.byref(child)):
+                return None
+            if not child.value or child.value == self.catcher:
+                return None
+            window = child.value
+            if self.window_property(window, self.aware, self.atom):
+                proxy = self.window_property(window, self.proxy, 33)
+                return window, proxy[0] if proxy else None
+        return None
+
+    def window_property(self, window, name, kind):
+        """A property of 32-bit values, as a list, empty when the window has none of that kind."""
+        ctypes = self.ctypes
+        found, format, count, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        if self.xlib.XGetWindowProperty(
+            self.display, window, name, 0, 8, 0, kind,
+            ctypes.byref(found), ctypes.byref(format), ctypes.byref(count), ctypes.byref(after), ctypes.byref(data),
+        ) != 0:
+            return []
+        try:
+            if found.value != kind or format.value != 32 or not data.value:
+                return []
+            return list(struct.unpack("=%dQ" % count.value, ctypes.string_at(data.value, 8 * count.value)))
+        finally:
+            if data.value:
+                self.xlib.XFree(data)
+
+    def send(self, kind, values):
+        """Sends an XDND message to the target, by way of its proxy if it has one."""
+        message = self.ctypes.create_string_buffer(self.EVENT_SIZE)
+        struct.pack_into("=i", message, 0, self.CLIENT_MESSAGE)
+        struct.pack_into("=QQ", message, 32, self.target, kind)
+        struct.pack_into("=i", message, 48, 32)
+        struct.pack_into("=5Q", message, 56, *values)
+        self.xlib.XSendEvent(self.display, self.target_proxy or self.target, 0, 0, message)
+        self.xlib.XFlush(self.display)
+
+    def answer(self, event):
+        """Gives the files' names to the app they are dropped on."""
+        ctypes = self.ctypes
+        requestor, selection, target, property = (self.field(event, offset) for offset in (40, 48, 56, 64))
+        property = property or target
+        if selection != self.selection:
+            property = 0
+        elif target == self.targets:
+            atoms = (ctypes.c_ulong * 2)(self.targets, self.uri_list)
+            self.xlib.XChangeProperty(self.display, requestor, property, self.atom, 32, 0, atoms, 2)
+        elif target == self.uri_list:
+            self.xlib.XChangeProperty(self.display, requestor, property, self.uri_list, 8, 0, self.data, len(self.data))
+        else:
+            property = 0
+        reply = ctypes.create_string_buffer(self.EVENT_SIZE)
+        struct.pack_into("=i", reply, 0, self.SELECTION_NOTIFY)
+        struct.pack_into("=i", reply, 16, 1)
+        struct.pack_into("=QQQQQQ", reply, 24, self.display, requestor, selection, target, property, self.field(event, 72))
+        self.xlib.XSendEvent(self.display, requestor, 0, 0, reply)
+        self.xlib.XFlush(self.display)
+
+
+def desktop_folder():
+    """The desktop's own folder, as the user's desktop names it."""
+    home = os.path.expanduser("~")
+    try:
+        named = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2,
+        ).stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        named = ""
+    # Without a desktop folder of its own, it names the home folder.
+    return named if named and os.path.normpath(named) != os.path.normpath(home) else os.path.join(home, "Desktop")
+
+
+def put_on_desktop(paths):
+    """Moves dropped files onto the desktop, under names nothing there has yet."""
+    desktop = desktop_folder()
+    os.makedirs(desktop, exist_ok=True)
+    for path in paths:
+        name = os.path.basename(path)
+        stem, extension = (name, "") if os.path.isdir(path) else os.path.splitext(name)
+        place, number = os.path.join(desktop, name), 2
+        while os.path.lexists(place):
+            place, number = os.path.join(desktop, "%s (%d)%s" % (stem, number, extension)), number + 1
+        os.rename(path, place)
+
+
+def drop_x11(drop):
+    """Readies a drag of files from the Mac, and drags them, as the desktop's user. The items come as a
+    line of JSON on standard input, and "cancel" calls the drag off. Says "ready" once the window is up,
+    "error" and why when it can't be, and "cancelled" once a drag that was called off is."""
+    if not end_with_parent():
+        return 1
+    line = b""
+    while not line.endswith(b"\n"):
+        data = os.read(0, 64 * 1024)
+        if not data or len(line) > MAX_LINE:
+            return 1
+        line += data
+    first, _, rest = line.partition(b"\n")
+    folders = os.path.join(os.path.expanduser("~"), DROP_FOLDER)
+    folder = os.path.join(folders, drop)
+    try:
+        items = json.loads(first.decode("utf-8"))
+        if not is_drop(drop, items):
+            raise ValueError("That isn't a drop of files.")
+        os.makedirs(folders, exist_ok=True)
+        for name in os.listdir(folders):
+            old = os.path.join(folders, name)
+            if time.time() - os.lstat(old).st_mtime > DROP_KEPT_FOR:
+                shutil.rmtree(old, ignore_errors=True)
+        os.mkdir(folder)
+        paths = []
+        for item in items:
+            # Stand-ins, which the files that arrive take the place of.
+            path = os.path.join(folder, item["name"])
+            if item.get("folder"):
+                os.mkdir(path)
+            else:
+                open(path, "x").close()
+            paths.append(path)
+        drag = X11Drag(paths)
+        drag.received = rest
+        drag.cancelled = b"cancel\n" in rest
+    except (ValueError, OSError) as problem:
+        shutil.rmtree(folder, ignore_errors=True)
+        print("error " + (str(problem) or type(problem).__name__).replace("\n", " ")[:500], flush=True)
+        return 1
+    print("ready", flush=True)
+    ending = drag.run()
+    if ending == "nowhere":
+        # Native Wayland apps that XWayland doesn't pass the drag on to, for one: nothing there took
+        # them, and they are kept where they can be found.
+        try:
+            put_on_desktop(paths)
+        except OSError:
+            pass
+    if ending != "dropped":
+        shutil.rmtree(folder, ignore_errors=True)
+    if ending == "cancelled":
+        print("cancelled", flush=True)
+    return 0
+
+
+# What a request returns that is answered later, by what it waits for.
+LATER = object()
+
+
 class Agent:
     """Serves the app, one connection at a time."""
 
-    def __init__(self, listener, system, is_the_app, jobs=None, shares_clipboard=(False, False), beside_spice=False):
+    def __init__(self, listener, system, is_the_app, jobs=None, shares_clipboard=(False, False), beside_spice=False, drags=False):
         self.listener = listener
         # Where jobs are taken, if this agent takes any.
         self.jobs = jobs
@@ -1498,6 +1982,8 @@ class Agent:
         self.setup_reported = None
         self.next_setup_look = time.monotonic()
         self.clipboard = SessionClipboard(self, *shares_clipboard, beside_spice) if any(shares_clipboard) else None
+        # The files arrive by a job.
+        self.drops = FileDrops(self) if drags and jobs else None
         self.requests = {
             "set-clock": self.set_clock,
             "mount-shared-folders": self.mount_shared_folders,
@@ -1505,6 +1991,8 @@ class Agent:
             "display-size": self.display_size,
             "clipboard": self.copy_text,
         }
+        if self.drops:
+            self.requests.update({"drop-files": self.drops.ready, "cancel-drop": self.drops.cancel})
 
     def run(self):
         self.selector.register(self.listener, selectors.EVENT_READ, self.accept)
@@ -1550,7 +2038,7 @@ class Agent:
             "agent": AGENT_VERSION,
             "system": self.system.describe(),
             "hostName": self.system.host_name(),
-            "features": (FEATURES if self.jobs else []) + (["clipboard"] if self.clipboard else []),
+            "features": (FEATURES if self.jobs else []) + (["clipboard"] if self.clipboard else []) + (["file-drop"] if self.drops else []),
         })
         self.report_addresses(always=True)
         self.report_setup(always=True)
@@ -1633,7 +2121,8 @@ class Agent:
             error = "This agent (%s) doesn't know what “%s” is." % (AGENT_VERSION, str(kind)[:64])
         else:
             try:
-                request(message)
+                if request(message) is LATER:
+                    return
             except AgentError as problem:
                 error = str(problem)
             except KeyError as missing:
@@ -2390,8 +2879,9 @@ def main(arguments):
     if not arguments and not has_socket_device():
         # Only the app is at the other end of the line.
         line = SerialLine(open_serial_line(SERIAL_LINE))
+        tools = clipboard_tools()
         agent = Agent(
-            line.listen(PORT), System(), lambda peer: True, line.listen(JOB_PORT), shares_clipboard=clipboard_tools(),
+            line.listen(PORT), System(), lambda peer: True, line.listen(JOB_PORT), shares_clipboard=tools, drags=tools[1],
         )
         threading.Thread(target=relay_to_local_port, args=(line.listen(SSH_PORT), SSH_PORT), daemon=True).start()
         line.start()
@@ -2400,9 +2890,10 @@ def main(arguments):
         listener = listen_on_socket_device(PORT)
         jobs = listen_on_socket_device(JOB_PORT)
         # Only the Mac may give orders, not a program in this system that connects to the same port.
+        tools = clipboard_tools()
         agent = Agent(
             listener, System(), lambda peer: peer[0] == socket.VMADDR_CID_HOST, jobs,
-            shares_clipboard=clipboard_tools(), beside_spice=True,
+            shares_clipboard=tools, beside_spice=True, drags=tools[1],
         )
         log("SwiftVM guest agent %s, listening on ports %d and %d of the socket device." % (AGENT_VERSION, PORT, JOB_PORT))
     elif len(arguments) == 2 and arguments[0] == "--pretend-on-line":
@@ -2426,6 +2917,8 @@ def main(arguments):
         return clipboard_x11_watch()
     elif arguments == ["--clipboard-x11-copy"]:
         return clipboard_x11_copy()
+    elif len(arguments) == 2 and arguments[0] == "--drop-x11":
+        return drop_x11(arguments[1])
     elif arguments == ["--version"]:
         print(AGENT_VERSION)
         return 0

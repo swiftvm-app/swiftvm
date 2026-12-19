@@ -1,12 +1,13 @@
-import Foundation
+import AppKit
 import GuestChannel
 
 /// The `swiftvm-agent` program: what it does for each way of calling it.
 public enum AgentCommand {
     static let usage = """
         Usage: swiftvm-agent daemon      serve the SwiftVM app (as root, in a virtual machine; started by launchd)
-               swiftvm-agent session     share the clipboard of the user who is logged in, and tell the SwiftVM
-                                         app what is on their screen (started by launchd)
+               swiftvm-agent session     share the clipboard of the user who is logged in, tell the SwiftVM
+                                         app what is on their screen, and drag in files from the Mac
+                                         (started by launchd)
                swiftvm-agent run-as <account> [--in-session] -- <command> [arguments]
                                          run a command as an account of this system (started by the daemon)
                swiftvm-agent dismiss-setup-notifications
@@ -30,9 +31,16 @@ public enum AgentCommand {
             withExtendedLifetime(daemon) { dispatchMain() }
         case ["session"]:
             signal(SIGPIPE, SIG_IGN)
-            let session = SessionAgent(pasteboard: SystemPasteboard(), queue: .main, desktop: MacDesktop())
-            session.start()
-            withExtendedLifetime(session) { dispatchMain() }
+            // A drag of files from the Mac takes AppKit's events, which only its run loop delivers. The
+            // agent has no window but while one begins, and no Dock icon or menu.
+            MainActor.assumeIsolated {
+                let application = NSApplication.shared
+                application.setActivationPolicy(.accessory)
+                let session = SessionAgent(pasteboard: SystemPasteboard(), queue: .main, desktop: MacDesktop(), drops: DropSource())
+                session.start()
+                withExtendedLifetime(session) { application.run() }
+            }
+            return 0
         case _ where arguments.first == RunAs.mode:
             return RunAs.run(Array(arguments.dropFirst()))
         default:

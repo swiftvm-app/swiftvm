@@ -37,6 +37,9 @@ final class AgentDaemon: @unchecked Sendable {
     private var reported: [GuestInterface]?
     /// A session has begun and has been given nothing from the Mac's clipboard yet.
     private var sessionWantsClipboard = false
+    /// The requests about drops of files that the session has been given and hasn't answered, by their
+    /// `id`. The session answers them, and nothing else, for the app.
+    private var dropRequests: Set<Int> = []
     /// Where the system is asked for what it takes its time over, one thing after the other.
     private let slowWork = DispatchQueue(label: "SwiftVM guest agent, slow work")
     /// Where passwords to unlock with are tried, one after the other.
@@ -186,6 +189,8 @@ final class AgentDaemon: @unchecked Sendable {
         let line = AgentLine(descriptor: descriptor, queue: queue)
         app = line
         reported = nil
+        // What the session says to those is for the app that asked.
+        dropRequests = []
         line.onLine = { [weak self, weak line] bytes in
             guard let self, let line, app === line else { return }
             handleFromApp(bytes)
@@ -199,7 +204,7 @@ final class AgentDaemon: @unchecked Sendable {
             agent: version, system: system.describe(), hostName: system.hostName(),
             features: [
                 GuestFeature.clipboard, GuestFeature.timeZone, GuestFeature.exec, GuestFeature.input,
-                GuestFeature.accessibility, GuestFeature.permission, GuestFeature.lock,
+                GuestFeature.accessibility, GuestFeature.permission, GuestFeature.lock, GuestFeature.fileDrop,
             ],
             locked: system.isLocked()
         )))
@@ -214,6 +219,7 @@ final class AgentDaemon: @unchecked Sendable {
     /// place of the one before.
     func serveSession(on descriptor: Int32) {
         session?.close()
+        failDropRequests()
         let line = AgentLine(descriptor: descriptor, queue: queue)
         session = line
         line.onLine = { [weak self, weak line] bytes in
@@ -224,6 +230,7 @@ final class AgentDaemon: @unchecked Sendable {
             guard let self, let line, session === line else { return }
             session = nil
             sessionWantsClipboard = false
+            failDropRequests()
         }
         line.start()
         // Whoever logs in finds on their clipboard what is on the Mac's. The app is asked for it now,
@@ -309,6 +316,13 @@ final class AgentDaemon: @unchecked Sendable {
             if let session, let line = GuestMessageCoding.clipboardLine(text, as: HostMessage.clipboard(text:)), session.send(line) {
                 sessionWantsClipboard = false
             }
+        case .dropFiles(let id, _, _), .cancelDrop(let id, _):
+            // The drag is the session's, as the screen and the mouse are.
+            guard let session, session.send(GuestMessageCoding.line(for: message)) else {
+                send(.result(GuestRequestResult(id: id, ok: false, error: "Nobody is logged in at the screen to drop the files to.")))
+                return
+            }
+            dropRequests.insert(id)
         case .displaySize, .seamless, .activateWindow, .hitTest, .moveWindow, .resizeWindow, .pointerHandoff:
             // macOS fits its display to the window by itself, its windows aren't shown one by one, and
             // its pointer is the Mac's own. The app sends these only to an agent that offers them, which
@@ -338,11 +352,25 @@ final class AgentDaemon: @unchecked Sendable {
     }
 
     private func handleFromSession(_ bytes: Data) {
-        // The session has one thing to say: that text was copied.
-        guard case .clipboard(let text) = GuestMessageCoding.message(AgentMessage.self, from: bytes),
-              let line = GuestMessageCoding.clipboardLine(text, as: AgentMessage.clipboard(text:))
-        else { return }
-        app?.send(line)
+        // The session says that text was copied, and answers what it was asked for the app.
+        switch GuestMessageCoding.message(AgentMessage.self, from: bytes) {
+        case .clipboard(let text):
+            guard let line = GuestMessageCoding.clipboardLine(text, as: AgentMessage.clipboard(text:)) else { return }
+            app?.send(line)
+        case .result(let result):
+            guard dropRequests.remove(result.id) != nil else { return }
+            send(.result(result))
+        default:
+            break
+        }
+    }
+
+    /// The session that was asked about a drop is gone.
+    private func failDropRequests() {
+        for id in dropRequests {
+            send(.result(GuestRequestResult(id: id, ok: false, error: "The session that was to take the files has ended.")))
+        }
+        dropRequests = []
     }
 
     // MARK: Addresses

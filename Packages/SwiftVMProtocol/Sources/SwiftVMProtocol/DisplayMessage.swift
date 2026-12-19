@@ -111,6 +111,13 @@ public enum DisplayMessage {
     public static let request = "request"
     public static let titleBar = "titleBar"
 
+    /// Files dragged over the display from the Mac, with an action of enter, move, perform or exit, and
+    /// x and y. Enter adds paths, an array of the files' paths on the Mac.
+    public static let drop = "drop"
+    public static let paths = "paths"
+    /// From the daemon: the guest won't take the files being dragged over it.
+    public static let dropRefused = "drop-refused"
+
     public static func attach(machineID: UUID, hello: ProtocolHello) -> xpc_object_t? {
         guard hello.offers("display") else { return nil }
         let message = xpc_dictionary_create_empty()
