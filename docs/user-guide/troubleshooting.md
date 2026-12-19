@@ -104,9 +104,11 @@ Install the [guest tools](../features/guest-tools.md), or
 ## The clipboard isn't shared
 
 - Check **Share Clipboard** in the machine's settings.
-- macOS and Windows guests need the [guest tools](../features/guest-tools.md).
-- A Linux guest needs a desktop with `spice-vdagent` running. Shut down the
-  guest before changing **Share Clipboard**.
+- Guests need the [guest tools](../features/guest-tools.md), 1.9 or newer on Linux.
+- A Linux desktop needs `wl-clipboard` or XWayland on Wayland, and
+  `spice-vdagent` on X11 without graphics acceleration.
+- Linux without graphics acceleration: shut down the guest before changing
+  **Share Clipboard**.
 - Only text is shared. The macOS and Windows guest tools limit it to about
   250 kB.
 

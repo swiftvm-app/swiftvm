@@ -434,11 +434,7 @@ struct MachineSettingsView: View {
         } header: {
             Text("Clipboard")
         } footer: {
-            Text(configuration.os.family == .linux && configuration.engine == .virtualization
-                ? "Text you copy on this Mac can be pasted in the virtual machine, and the other way round. This needs spice-vdagent in the guest, which most desktop systems bring along."
-                : configuration.os.family == .linux
-                    ? "Text you copy on this Mac can be pasted in the virtual machine, and the other way round. This needs the guest tools and wl-clipboard in a Wayland desktop with data-control support, such as Omarchy."
-                    : "Text you copy on this Mac can be pasted in the virtual machine, and the other way round. This needs the guest tools in the virtual machine.")
+            Text("Text you copy on this Mac can be pasted in the virtual machine, and the other way round. This needs the guest tools in the virtual machine.")
         }
     }
 

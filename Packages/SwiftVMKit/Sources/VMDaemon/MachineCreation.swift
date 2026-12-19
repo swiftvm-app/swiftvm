@@ -153,7 +153,6 @@ extension MachineHost {
             disks: [disk],
             display: DisplayConfiguration(acceleratesGraphics: request.acceleratesGraphics),
             networkInterfaces: [interface],
-            clipboard: ClipboardConfiguration(isShared: !request.acceleratesGraphics),
             // Both are Apple's virtualization's, which a machine on QEMU doesn't run on.
             boot: BootConfiguration(rosetta: rosetta, nestedVirtualization: request.nestedVirtualization && !request.acceleratesGraphics),
             ssh: SSHConfiguration(alias: alias, user: request.userName, identityFile: keyPair?.privateKeyPath),
@@ -239,7 +238,6 @@ extension MachineHost {
             removableImages: [RemovableImage(url: mediaURL, readOnly: true)],
             display: DisplayConfiguration(acceleratesGraphics: request.acceleratesGraphics),
             networkInterfaces: [NetworkInterfaceConfiguration()],
-            clipboard: ClipboardConfiguration(isShared: !request.acceleratesGraphics),
             boot: BootConfiguration(nestedVirtualization: request.nestedVirtualization && !request.acceleratesGraphics),
             ssh: SSHConfiguration(alias: uniqueAlias(for: request.name))
         )

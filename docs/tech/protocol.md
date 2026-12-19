@@ -199,9 +199,9 @@ needs the disc. A macOS password also requests accessibility access.
 
 | Command | Request fields | Result |
 | --- | --- | --- |
-| `create` | `create Create` | Summary after creation and the requested start. Disables clipboard sharing before starting. Check `note` if disabling fails. |
+| `create` | `create Create` | Summary after creation and the requested start. |
 | `create-with-ssh-identity` | `create Create` | Same as `create` with an explicit SSH identity. Requires one identity selection. |
-| `create-from-form` | `create Create` | Summary. Requires a name, keeps the initial clipboard policy and reports start errors on the machine. Failed creations remain until dismissed. |
+| `create-from-form` | `create Create` | Summary. Requires a name and reports start errors on the machine. Failed creations remain until dismissed. |
 | `distributions` | — | `distributions [Distribution]` with Linux cloud image availability and installers. |
 | `scripts` | `system string?` | `setupScripts [SetupScriptSummary]` and `note string` with folder and skipped files. An optional Linux cloud image ID filters the list. An unknown ID fails. |
 | `script-catalog` | — | `setupScripts [SetupScriptSummary]` with chooser metadata, `scriptsDirectory path` and `scriptCatalog ScriptCatalog`. |

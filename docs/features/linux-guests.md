@@ -121,10 +121,8 @@ through virglrenderer to your Mac's GPU. That changes a few things:
   while the machine runs appear after it restarts. On a Quick Create machine
   the account has your Mac user's ID, so that what it writes there is yours on
   the Mac.
-- Text clipboard sharing is available through the guest tools in Wayland desktops
-  with data-control support, including Omarchy. It needs `wl-clipboard` in the guest.
-  It starts off for new accelerated Linux machines; enable **Share Clipboard** in
-  the machine's settings, or run `swiftvm share-clipboard <machine> on`.
+- The [clipboard is shared](sharing.md#clipboard) through the guest tools, as it
+  is without acceleration.
 - The display follows the window at your Mac's full resolution: on a Retina
   display, twice its size in points at a scale of 2. GNOME and KDE Plasma
   follow it through `spice-vdagent`, and Hyprland through the guest tools.
@@ -193,9 +191,9 @@ there.
   on the machine's processors. Xfce is a lighter option than GNOME or KDE
   Plasma. Hyprland and Omarchy draw with OpenGL there too: give them four or
   more processors, or graphics acceleration.
-- The shared clipboard works in desktop guests that run `spice-vdagent`, without
-  [graphics acceleration](#graphics-acceleration), which
-  the [desktops](#desktops-and-setup-scripts) SwiftVM installs bring.
+- The [shared clipboard](sharing.md#clipboard) works in the
+  [desktops](#desktops-and-setup-scripts) SwiftVM installs: through the guest
+  tools in Wayland desktops, and through `spice-vdagent` in X11 desktops.
 - SSH [without a network](ssh.md#without-a-network) works out of the box on
   Ubuntu 26.04, Debian 13, Fedora 45, and Arch Linux ARM. Ubuntu 24.04 needs the guest
   tools for it.

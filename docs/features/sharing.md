@@ -57,24 +57,22 @@ echo 'swiftvm /mnt/shared virtiofs rw,nofail 0 0' | sudo tee -a /etc/fstab
 ## Clipboard
 
 Text you copy on your Mac can be pasted in the guest, and the other way round.
-Machines created in the app share the clipboard from the start. Machines created
-with `swiftvm create`, often worked by scripts and AI agents, don't: turn it on with
-`swiftvm share-clipboard <machine> on` or **Share Clipboard** in the machine's settings.
+New machines share the clipboard from the start, whether they are created in the
+app or with `swiftvm create`. Machines created by an older version keep the
+setting they had: turn it on with `swiftvm share-clipboard <machine> on` or
+**Share Clipboard** in the machine's settings.
 
 | Guest | Needs |
 | --- | --- |
 | macOS | The [guest tools](guest-tools.md) |
-| Linux, without graphics acceleration | A desktop that runs `spice-vdagent` |
-| Linux, with graphics acceleration | Guest tools 1.4 or newer, `wl-clipboard`, and a Wayland desktop with data-control support, such as Omarchy |
+| Linux | Guest tools 1.9 or newer and a desktop. Wayland desktops share through `wl-clipboard` where the compositor offers data-control, such as KDE Plasma and Omarchy, and through XWayland otherwise, as GNOME does. X11 desktops share through X11, or through `spice-vdagent` without graphics acceleration |
 | Windows | The [guest tools](guest-tools.md) |
 
 - The guest tools share text up to about 250 kB; formatting and images aren't shared.
-  Linux without graphics acceleration uses `spice-vdagent` instead.
+- An X11 desktop without graphics acceleration shares through `spice-vdagent`,
+  with or without the guest tools. It shares text that has no formatting.
 - With the guest tools, the clipboard follows the account logged in at the guest's
   screen. Linux sharing pauses while the session is locked or inactive.
-- Accelerated Linux machines start with sharing off, including machines created
-  before this support was added. Enable **Share Clipboard** in settings or run
-  `swiftvm share-clipboard <machine> on` to opt in.
 - Turn it off for a guest that shouldn't see what you copy: **Share
   Clipboard** in the machine's settings, or
   `swiftvm share-clipboard <machine> off`.

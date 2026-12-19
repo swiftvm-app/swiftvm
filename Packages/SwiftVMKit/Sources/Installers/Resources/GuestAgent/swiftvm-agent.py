@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 
-AGENT_VERSION = "1.8"
+AGENT_VERSION = "1.9"
 PROTOCOL_VERSION = 1
 # Below 1024, where only root may listen: the app has to know who answers.
 PORT = 717
@@ -59,6 +59,9 @@ POLL_INTERVAL_WITHOUT_NOTICE = 5.0
 MOUNT_ROOTS = ("/mnt/", "/media/")
 # The serial line of a machine on QEMU, which has no socket device. Its name is the app's.
 SERIAL_LINE = "/dev/virtio-ports/org.swiftvm.agent"
+# The SPICE agent's port. On Apple's backend it is there when the Mac shares the clipboard through it,
+# which spice-vdagent does in X11 desktops.
+SPICE_PORT = "/dev/virtio-ports/com.redhat.spice.0"
 # The SSH server, which the app reaches without a network: over the socket device by itself, over
 # the serial line through the agent.
 SSH_PORT = 22
@@ -1008,12 +1011,22 @@ def open_address_notices():
         return None
 
 
-class WaylandClipboard:
-    """Text sharing on QEMU, where there is no SPICE clipboard. Wayland watches for changes;
-    only session changes are polled. The watcher and selection owner run as the desktop's user."""
+class SessionClipboard:
+    """Shares text with the desktop at the screen. Where the Wayland compositor lets a program watch
+    its clipboard (data-control), wl-paste does. Elsewhere a helper watches the X11 clipboard, which
+    XWayland keeps the same as Wayland's in desktops that don't, such as GNOME. Both wait for changes;
+    only session changes are polled. Watchers and selection owners run as the desktop's user."""
 
-    def __init__(self, agent):
+    def __init__(self, agent, wayland, x11, beside_spice):
         self.agent = agent
+        # What this system has to share with: wl-clipboard, and Xlib with its XFixes extension.
+        self.wayland = wayland
+        self.x11 = x11
+        # Whether the Mac may share the clipboard through spice-vdagent as well, on Apple's backend. Two
+        # programs that both take over X11's clipboard each take what the other put there for a copy.
+        self.beside_spice = beside_spice
+        # The Wayland displays, by user, whose compositor doesn't let wl-paste watch.
+        self.without_data_control = set()
         self.watcher = None
         self.session = None
         self.received = b""
@@ -1028,8 +1041,13 @@ class WaylandClipboard:
         except KeyError:
             return None
         environment = self.agent.system.environment(account) if account else {}
-        display = environment.get("WAYLAND_DISPLAY")
-        if not display:
+        wayland, x11 = environment.get("WAYLAND_DISPLAY"), environment.get("DISPLAY")
+        if self.wayland and wayland and (user, wayland) not in self.without_data_control:
+            kind, display = "wayland", wayland
+        elif self.x11 and x11 and (wayland or not (self.beside_spice and os.path.exists(SPICE_PORT))):
+            # spice-vdagent shares an X11 desktop's clipboard, and a Wayland one's not at all.
+            kind, display = "x11", x11
+        else:
             return None
         signature = None
         if "hyprland" in environment.get("XDG_CURRENT_DESKTOP", "").lower():
@@ -1053,7 +1071,7 @@ class WaylandClipboard:
                     return None
             except (OSError, subprocess.SubprocessError, ValueError):
                 return None
-        return (user, display, signature), account, environment
+        return (user, kind, display, signature), account, environment
 
     def look(self):
         self.next_look = time.monotonic() + 3
@@ -1063,10 +1081,13 @@ class WaylandClipboard:
             return
         self.close()
         if session is None:
+            # Whoever logs in next may have another compositor at the same display.
+            self.without_data_control.clear()
             return
         try:
+            watch = "--clipboard-watch" if session[1] == "wayland" else "--clipboard-x11-watch"
             self.watcher = subprocess.Popen(
-                [sys.executable, "-I", os.path.abspath(__file__), "--clipboard-watch"],
+                [sys.executable, "-I", os.path.abspath(__file__), watch],
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env=environment, **self.agent.system.identity(account),
             )
@@ -1103,6 +1124,11 @@ class WaylandClipboard:
         except BlockingIOError:
             return
         if not data:
+            if self.session and self.session[1] == "wayland" and self.first:
+                # wl-paste gives up at once, without a word, where the compositor doesn't let it
+                # watch. Its XWayland, if it has one, shares the clipboard instead.
+                self.without_data_control.add((self.session[0], self.session[2]))
+                self.next_look = 0
             self.close()
             return
         self.received += data
@@ -1138,9 +1164,14 @@ class WaylandClipboard:
         if self.session is None or hash(text) == self.seen:
             return
         account = pwd.getpwuid(self.session[0])
+        if self.session[1] == "wayland":
+            command = ["/usr/bin/wl-copy", "--type", "text/plain;charset=utf-8"]
+        else:
+            command = [sys.executable, "-I", os.path.abspath(__file__), "--clipboard-x11-copy"]
         try:
+            # Both leave a process of their own behind that holds the text until something else is copied.
             result = subprocess.run(
-                ["/usr/bin/wl-copy", "--type", "text/plain;charset=utf-8"], input=text.encode("utf-8"),
+                command, input=text.encode("utf-8"),
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
                 env=self.agent.system.environment(account), **self.agent.system.identity(account),
             )
@@ -1151,11 +1182,7 @@ class WaylandClipboard:
 
 
 def clipboard_watch():
-    # The service deliberately leaves automation jobs alive when replaced. This watcher is not a
-    # job: arrange for Linux to end it with its parent, even on an ungraceful agent restart.
-    import ctypes
-    parent = os.getppid()
-    if parent == 1 or ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0) != 0 or os.getppid() != parent:
+    if not end_with_parent():
         return 1
     os.execv("/usr/bin/wl-paste", [
         "wl-paste", "--no-newline", "--type", "text", "--watch",
@@ -1181,10 +1208,278 @@ def clipboard_event():
     return 0
 
 
+def clipboard_tools():
+    """Whether this system has what sharing the clipboard takes: wl-clipboard for Wayland, and Xlib
+    with its XFixes extension for X11 and XWayland."""
+    import ctypes.util
+    if sys.version_info < (3, 9):
+        # What starts the helpers as the desktop's user came with that version.
+        return False, False
+    wayland = all(os.access(path, os.X_OK) for path in ("/usr/bin/wl-copy", "/usr/bin/wl-paste"))
+    x11 = all(ctypes.util.find_library(name) for name in ("X11", "Xfixes"))
+    return wayland, x11
+
+
+class X11Clipboard:
+    """Just enough of Xlib, through ctypes, to read the X11 clipboard, hear when it changes, and hold
+    text on it. Runs as the desktop's user, in a process of its own. Assumes a 64-bit system."""
+
+    SELECTION_CLEAR, SELECTION_REQUEST, SELECTION_NOTIFY = 29, 30, 31
+    # The size of Xlib's XEvent, and where in it the fields that are read here are.
+    EVENT_SIZE = 192
+    # How long the program that holds the clipboard gets to hand it over.
+    READ_TIMEOUT = 2.0
+
+    def __init__(self):
+        import ctypes
+        import ctypes.util
+        self.ctypes = ctypes
+        c_ulong, c_long, c_int, c_void_p = ctypes.c_ulong, ctypes.c_long, ctypes.c_int, ctypes.c_void_p
+        x = self.xlib = ctypes.CDLL(ctypes.util.find_library("X11"))
+        fixes = ctypes.CDLL(ctypes.util.find_library("Xfixes"))
+        for name, result, arguments in (
+            ("XOpenDisplay", c_void_p, [ctypes.c_char_p]),
+            ("XDefaultRootWindow", c_ulong, [c_void_p]),
+            ("XCreateSimpleWindow", c_ulong, [c_void_p, c_ulong, c_int, c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, c_ulong, c_ulong]),
+            ("XInternAtom", c_ulong, [c_void_p, ctypes.c_char_p, c_int]),
+            ("XConvertSelection", c_int, [c_void_p, c_ulong, c_ulong, c_ulong, c_ulong, c_ulong]),
+            ("XGetWindowProperty", c_int, [
+                c_void_p, c_ulong, c_ulong, c_long, c_long, c_int, c_ulong, ctypes.POINTER(c_ulong),
+                ctypes.POINTER(c_int), ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong), ctypes.POINTER(c_void_p),
+            ]),
+            ("XChangeProperty", c_int, [c_void_p, c_ulong, c_ulong, c_ulong, c_int, c_int, c_void_p, c_int]),
+            ("XSetSelectionOwner", c_int, [c_void_p, c_ulong, c_ulong, c_ulong]),
+            ("XGetSelectionOwner", c_ulong, [c_void_p, c_ulong]),
+            ("XSendEvent", c_int, [c_void_p, c_ulong, c_int, c_long, c_void_p]),
+            ("XNextEvent", c_int, [c_void_p, c_void_p]),
+            ("XPending", c_int, [c_void_p]),
+            ("XConnectionNumber", c_int, [c_void_p]),
+            ("XFlush", c_int, [c_void_p]),
+            ("XFree", c_int, [c_void_p]),
+            ("XDeleteProperty", c_int, [c_void_p, c_ulong, c_ulong]),
+            ("XExtendedMaxRequestSize", c_long, [c_void_p]),
+            ("XMaxRequestSize", c_long, [c_void_p]),
+            ("XSetErrorHandler", c_void_p, [c_void_p]),
+        ):
+            function = getattr(x, name)
+            function.restype, function.argtypes = result, arguments
+        fixes.XFixesQueryExtension.restype = c_int
+        fixes.XFixesQueryExtension.argtypes = [c_void_p, ctypes.POINTER(c_int), ctypes.POINTER(c_int)]
+        fixes.XFixesSelectSelectionInput.argtypes = [c_void_p, c_ulong, c_ulong, c_ulong]
+        self.fixes = fixes
+        # A program that went away before it was answered is no reason to end: Xlib's own handler
+        # would end this process for it.
+        self.ignore_errors = ctypes.CFUNCTYPE(c_int, c_void_p, c_void_p)(lambda display, error: 0)
+        x.XSetErrorHandler(self.ctypes.cast(self.ignore_errors, c_void_p))
+        self.display = x.XOpenDisplay(None)
+        if not self.display:
+            raise OSError("The X server can't be reached.")
+        self.window = x.XCreateSimpleWindow(self.display, x.XDefaultRootWindow(self.display), 0, 0, 1, 1, 0, 0, 0)
+        self.event = ctypes.create_string_buffer(self.EVENT_SIZE)
+        atom = lambda name: x.XInternAtom(self.display, name.encode(), 0)
+        self.clipboard = atom("CLIPBOARD")
+        self.property = atom("SWIFTVM_CLIPBOARD")
+        self.targets = atom("TARGETS")
+        self.utf8 = atom("UTF8_STRING")
+        self.plain_utf8 = atom("text/plain;charset=utf-8")
+        self.string = atom("STRING")
+        self.text = atom("TEXT")
+        self.atom = atom("ATOM")
+        self.incr = atom("INCR")
+        # What password managers mark what they copy with, which wl-paste keeps to itself as well.
+        self.sensitive = atom("x-kde-passwordManagerHint")
+
+    def field(self, event, offset, kind="Q"):
+        return struct.unpack_from("=" + kind, event, offset)[0]
+
+    def next_event(self, timeout=None):
+        """The next event, or None if none comes within `timeout` seconds."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        connection = self.xlib.XConnectionNumber(self.display)
+        while not self.xlib.XPending(self.display):
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                return None
+            select.select([connection], [], [], remaining)
+        self.xlib.XNextEvent(self.display, self.event)
+        return self.event.raw
+
+    # Watching
+
+    def watch(self):
+        """Has the X server say whenever something else holds the clipboard. Returns the kind of event it says it with."""
+        base, error = self.ctypes.c_int(), self.ctypes.c_int()
+        if not self.fixes.XFixesQueryExtension(self.display, self.ctypes.byref(base), self.ctypes.byref(error)):
+            raise OSError("The X server can't say when the clipboard changes.")
+        # A new owner, and an owner whose window or program went away.
+        self.fixes.XFixesSelectSelectionInput(self.display, self.xlib.XDefaultRootWindow(self.display), self.clipboard, 1 | 2 | 4)
+        self.xlib.XFlush(self.display)
+        return base.value
+
+    def read(self, target, limit):
+        """What the clipboard holds as `target`, at most `limit` bytes, or None. Returns whether the
+        clipboard changed meanwhile as well."""
+        self.xlib.XConvertSelection(self.display, self.clipboard, target, self.property, self.window, 0)
+        deadline = time.monotonic() + self.READ_TIMEOUT
+        changed = False
+        while True:
+            event = self.next_event(deadline - time.monotonic())
+            if event is None:
+                return None, changed
+            kind = self.field(event, 0, "i")
+            if kind != self.SELECTION_NOTIFY:
+                changed = True
+                continue
+            # A late answer to an earlier question isn't this one's.
+            if self.field(event, 32) != self.window or self.field(event, 48) != target:
+                continue
+            if self.field(event, 56) == 0:
+                return None, changed
+            return self.take_property(limit), changed
+
+    def take_property(self, limit):
+        ctypes = self.ctypes
+        kind, format, count, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        status = self.xlib.XGetWindowProperty(
+            self.display, self.window, self.property, 0, (limit + 3) // 4 + 1, 0, 0,
+            ctypes.byref(kind), ctypes.byref(format), ctypes.byref(count), ctypes.byref(after), ctypes.byref(data),
+        )
+        if status != 0:
+            return None
+        try:
+            # Too big to share: what comes in parts, or more than fits. Deleting what says it comes
+            # in parts would ask for the parts, which nobody reads.
+            if kind.value == self.incr:
+                return None
+            self.xlib.XDeleteProperty(self.display, self.window, self.property)
+            if after.value or not data.value:
+                return None
+            size = count.value * {8: 1, 16: 2, 32: 8}.get(format.value, 0)
+            if size > limit:
+                return None
+            return ctypes.string_at(data.value, size)
+        finally:
+            if data.value:
+                self.xlib.XFree(data)
+
+    def current_text(self, limit):
+        """The clipboard's text, empty when it holds none to share. Returns whether the clipboard
+        changed while it was read as well."""
+        if not self.xlib.XGetSelectionOwner(self.display, self.clipboard):
+            return "", False
+        targets, changed = self.read(self.targets, 4096)
+        if targets:
+            if self.sensitive in struct.unpack("=%dQ" % (len(targets) // 8), targets[:len(targets) // 8 * 8]):
+                return "", changed
+        data, changed_again = self.read(self.utf8, limit)
+        try:
+            return (data or b"").decode("utf-8"), changed or changed_again
+        except UnicodeDecodeError:
+            return "", changed or changed_again
+
+    # Holding
+
+    def hold(self, data):
+        """Holds `data` on the clipboard, if the X server takes it in one piece. Returns whether it does."""
+        largest = self.xlib.XExtendedMaxRequestSize(self.display) or self.xlib.XMaxRequestSize(self.display)
+        if len(data) > largest * 4 - 1024:
+            return False
+        self.data = data
+        self.xlib.XSetSelectionOwner(self.display, self.clipboard, self.window, 0)
+        return self.xlib.XGetSelectionOwner(self.display, self.clipboard) == self.window
+
+    def serve(self):
+        """Hands the text to whoever asks for it, until something else is copied."""
+        while True:
+            event = self.next_event()
+            kind = self.field(event, 0, "i")
+            if kind == self.SELECTION_CLEAR and self.field(event, 40) == self.clipboard:
+                return
+            if kind == self.SELECTION_REQUEST:
+                self.answer(event)
+
+    def answer(self, event):
+        ctypes = self.ctypes
+        requestor, selection, target, property = (self.field(event, offset) for offset in (40, 48, 56, 64))
+        # Programs from before X11 had properties named say none, and mean the target's.
+        property = property or target
+        offered = (self.targets, self.utf8, self.plain_utf8, self.text, self.string)
+        if selection != self.clipboard:
+            property = 0
+        elif target == self.targets:
+            atoms = (ctypes.c_ulong * len(offered))(*offered)
+            self.xlib.XChangeProperty(self.display, requestor, property, self.atom, 32, 0, atoms, len(offered))
+        elif target in offered:
+            data = self.data if target != self.string else self.data.decode("utf-8").encode("latin-1", "replace")
+            kind = self.string if target == self.string else self.utf8
+            self.xlib.XChangeProperty(self.display, requestor, property, kind, 8, 0, data, len(data))
+        else:
+            property = 0
+        reply = ctypes.create_string_buffer(self.EVENT_SIZE)
+        struct.pack_into("=i", reply, 0, self.SELECTION_NOTIFY)
+        struct.pack_into("=i", reply, 16, 1)
+        struct.pack_into("=QQQQQQ", reply, 24, self.display, requestor, selection, target, property, self.field(event, 72))
+        self.xlib.XSendEvent(self.display, requestor, 0, 0, reply)
+        self.xlib.XFlush(self.display)
+
+
+def end_with_parent():
+    """Has Linux end this process with the one that started it, even when the agent itself is ended
+    without a chance to: the service leaves automation jobs alive when it is replaced, and this isn't one."""
+    import ctypes
+    parent = os.getppid()
+    return parent != 1 and ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0) == 0 and os.getppid() == parent
+
+
+def clipboard_x11_watch():
+    """Says what the X11 clipboard holds, as a line of JSON, at the start and whenever it changes."""
+    if not end_with_parent():
+        return 1
+    try:
+        clipboard = X11Clipboard()
+        changes = clipboard.watch()
+    except OSError:
+        return 1
+    # A line has to fit in a message to the Mac, with what the message adds.
+    limit = MAX_LINE - 64
+    while True:
+        text, changed = clipboard.current_text(limit)
+        if len(json.dumps({"type": "clipboard", "text": text}, separators=(",", ":")).encode("utf-8")) + 1 > MAX_LINE:
+            text = ""
+        print(json.dumps(text), flush=True)
+        while not changed:
+            event = clipboard.next_event()
+            changed = clipboard.field(event, 0, "i") == changes
+        # One look covers every change that came before it.
+        while clipboard.next_event(0) is not None:
+            pass
+
+
+def clipboard_x11_copy():
+    """Puts the text on its input on the X11 clipboard, and holds it there from a process of its own
+    until something else is copied, as wl-copy does."""
+    data = sys.stdin.buffer.read(MAX_LINE + 1)
+    try:
+        data.decode("utf-8")
+        clipboard = X11Clipboard()
+    except (UnicodeDecodeError, OSError):
+        return 1
+    if len(data) > MAX_LINE or not clipboard.hold(data):
+        return 1
+    clipboard.xlib.XFlush(clipboard.display)
+    if os.fork():
+        # The child has the connection to the X server now. Leaving by the usual way would close it.
+        os._exit(0)
+    os.setsid()
+    clipboard.serve()
+    return 0
+
+
 class Agent:
     """Serves the app, one connection at a time."""
 
-    def __init__(self, listener, system, is_the_app, jobs=None, shares_clipboard=False):
+    def __init__(self, listener, system, is_the_app, jobs=None, shares_clipboard=(False, False), beside_spice=False):
         self.listener = listener
         # Where jobs are taken, if this agent takes any.
         self.jobs = jobs
@@ -1202,7 +1497,7 @@ class Agent:
         # The setup script's state as the app was last told, and when to look at it again.
         self.setup_reported = None
         self.next_setup_look = time.monotonic()
-        self.clipboard = WaylandClipboard(self) if shares_clipboard else None
+        self.clipboard = SessionClipboard(self, *shares_clipboard, beside_spice) if any(shares_clipboard) else None
         self.requests = {
             "set-clock": self.set_clock,
             "mount-shared-folders": self.mount_shared_folders,
@@ -2096,8 +2391,7 @@ def main(arguments):
         # Only the app is at the other end of the line.
         line = SerialLine(open_serial_line(SERIAL_LINE))
         agent = Agent(
-            line.listen(PORT), System(), lambda peer: True, line.listen(JOB_PORT),
-            shares_clipboard=all(os.access(path, os.X_OK) for path in ("/usr/bin/wl-copy", "/usr/bin/wl-paste")),
+            line.listen(PORT), System(), lambda peer: True, line.listen(JOB_PORT), shares_clipboard=clipboard_tools(),
         )
         threading.Thread(target=relay_to_local_port, args=(line.listen(SSH_PORT), SSH_PORT), daemon=True).start()
         line.start()
@@ -2106,7 +2400,10 @@ def main(arguments):
         listener = listen_on_socket_device(PORT)
         jobs = listen_on_socket_device(JOB_PORT)
         # Only the Mac may give orders, not a program in this system that connects to the same port.
-        agent = Agent(listener, System(), lambda peer: peer[0] == socket.VMADDR_CID_HOST, jobs)
+        agent = Agent(
+            listener, System(), lambda peer: peer[0] == socket.VMADDR_CID_HOST, jobs,
+            shares_clipboard=clipboard_tools(), beside_spice=True,
+        )
         log("SwiftVM guest agent %s, listening on ports %d and %d of the socket device." % (AGENT_VERSION, PORT, JOB_PORT))
     elif len(arguments) == 2 and arguments[0] == "--pretend-on-line":
         # The serial line, pretended: the other end of a Unix socket, and a system that only says.
@@ -2125,6 +2422,10 @@ def main(arguments):
         return clipboard_watch()
     elif arguments == ["--clipboard-event"]:
         return clipboard_event()
+    elif arguments == ["--clipboard-x11-watch"]:
+        return clipboard_x11_watch()
+    elif arguments == ["--clipboard-x11-copy"]:
+        return clipboard_x11_copy()
     elif arguments == ["--version"]:
         print(AGENT_VERSION)
         return 0
