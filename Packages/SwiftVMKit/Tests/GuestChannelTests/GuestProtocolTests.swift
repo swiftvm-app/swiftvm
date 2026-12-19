@@ -103,6 +103,25 @@ import Testing
             == .hello(AgentHello(agent: "1.7", features: [GuestFeature.exec], locked: false)))
     }
 
+    @Test func filesAreDroppedWithRequests() {
+        // What the agent in a guest parses; changing one changes the protocol.
+        let items = [DroppedItem(name: "a b.txt", isFolder: false), DroppedItem(name: "Pictures", isFolder: true)]
+        #expect(text(.dropFiles(id: 14, drop: "d1", items: items))
+            == #"{"drop":"d1","id":14,"items":[{"folder":false,"name":"a b.txt"},{"folder":true,"name":"Pictures"}],"type":"drop-files"}"# + "\n")
+        #expect(text(.cancelDrop(id: 15, drop: "d1")) == #"{"drop":"d1","id":15,"type":"cancel-drop"}"# + "\n")
+        #expect(HostMessage.dropFiles(id: 14, drop: "d1", items: items).requestID == 14)
+        #expect(HostMessage.cancelDrop(id: 15, drop: "d1").requestID == 15)
+
+        // What arrives is put in the drop's folder by its name, and nowhere else.
+        #expect(DroppedItem(name: "notes.txt", isFolder: false).hasPlainName)
+        for name in ["", ".", "..", "a/b", "../x", "a\u{0}b"] {
+            #expect(!DroppedItem(name: name, isFolder: false).hasPlainName)
+        }
+        #expect(GuestDropFolder.isDrop(UUID().uuidString.lowercased()))
+        #expect(!GuestDropFolder.isDrop("../x"))
+        #expect(!GuestDropFolder.isDrop(""))
+    }
+
     @Test func copiedTextThatIsTooLongForAMessageIsNotOne() throws {
         let fits = String(repeating: "a", count: 200_000)
         let line = try #require(GuestMessageCoding.clipboardLine(fits, as: HostMessage.clipboard(text:)))
@@ -181,6 +200,7 @@ import Testing
             .seamless(enabled: true), .activateWindow(.max),
             .hitTest(GuestHitTest(request: 7, window: 197_402, x: -8, y: 40)), .moveWindow(197_402, x: -300, y: 12),
             .resizeWindow(197_402, x: -300, y: 12, width: 1200, height: 800), .pointerHandoff(enabled: true),
+            .dropFiles(id: 5, drop: "d", items: [DroppedItem(name: "Über “x”", isFolder: true)]), .cancelDrop(id: 6, drop: "d"),
         ]
         for message in fromTheApp {
             #expect(GuestMessageCoding.message(HostMessage.self, from: GuestMessageCoding.line(for: message).dropLast()) == message)

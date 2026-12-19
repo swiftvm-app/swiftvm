@@ -14,6 +14,7 @@ connection.
 | SwiftVM shows what a [setup script](setup-scripts.md) is doing | Yes | No | SwiftVM's own setup |
 | [Shared folders](sharing.md) are mounted | Yes | macOS mounts them by itself | As drive Z: |
 | [Shared clipboard](sharing.md#clipboard) | Yes, from version 1.9. X11 desktops without graphics acceleration share through `spice-vdagent` | Yes | Yes |
+| [Files dragged from your Mac](sharing.md#dropping-files) drop anywhere in the guest | Yes, from version 1.10, in X11 and XWayland | Yes, from version 1.9 | Yes, from version 1.11 |
 | The time zone follows your Mac's, once | No | Yes | Yes |
 | [SSH without a network](ssh.md#without-a-network) on older systems | Yes | No | No |
 | `swiftvm` [runs commands and copies files](automation.md) in the guest | Yes | Yes | Yes |

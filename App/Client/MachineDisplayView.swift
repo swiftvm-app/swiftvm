@@ -20,6 +20,8 @@ final class MachineDisplayView: NSView {
     private var buttons = 0
     private var inside = false
     private var resizesGuest = false
+    /// The guest won't take the files being dragged over it.
+    private var refusesDrop = false
 
     var region: CGRect? {
         didSet { if region != oldValue { show() } }
@@ -46,6 +48,7 @@ final class MachineDisplayView: NSView {
         output.magnificationFilter = .nearest
         output.minificationFilter = .linear
         layer?.addSublayer(output)
+        registerForDraggedTypes([.fileURL])
         client.add(self)
     }
 
@@ -227,6 +230,62 @@ final class MachineDisplayView: NSView {
             Key.setPoint(mapping.pixel(at: convert(event.locationInWindow, from: nil)), in: message)
             xpc_dictionary_set_int64(message, Key.modifiers, Int64(bitPattern: UInt64(event.modifierFlags.rawValue)))
             xpc_dictionary_set_int64(message, Key.phase, Int64(event.phase.rawValue))
+            fill(message)
+        }
+    }
+
+    // MARK: Files dragged in
+
+    // The guest's own drag drops them, wherever this one ends: the daemon has the guest's pointer follow
+    // this one from the moment it comes over the display.
+
+    override func wantsPeriodicDraggingUpdates() -> Bool { false }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        refusesDrop = false
+        let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !files.isEmpty, mapping != nil else { return [] }
+        sendDrop("enter", sender) { message in
+            let paths = xpc_array_create_empty()
+            for file in files { xpc_array_set_string(paths, XPC_ARRAY_APPEND, file.path) }
+            xpc_dictionary_set_value(message, Key.paths, paths)
+        }
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard !refusesDrop, mapping != nil else { return [] }
+        sendDrop("move", sender)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        client.send(Key.drop) { xpc_dictionary_set_string($0, Key.action, "exit") }
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard !refusesDrop, mapping != nil else { return false }
+        sendDrop("perform", sender)
+        return true
+    }
+
+    override func draggingEnded(_ sender: any NSDraggingInfo) {
+        // AppKit doesn't perform a drop that was refused. Let go of over the display, it says why.
+        guard refusesDrop, bounds.contains(convert(sender.draggingLocation, from: nil)) else { return }
+        refusesDrop = false
+        sendDrop("perform", sender)
+    }
+
+    func refuseDrop() {
+        refusesDrop = true
+    }
+
+    private func sendDrop(_ action: String, _ sender: any NSDraggingInfo, fill: (xpc_object_t) -> Void = { _ in }) {
+        guard let mapping else { return }
+        let point = mapping.pixel(at: convert(sender.draggingLocation, from: nil))
+        client.send(Key.drop) { message in
+            xpc_dictionary_set_string(message, Key.action, action)
+            Key.setPoint(point, in: message)
             fill(message)
         }
     }

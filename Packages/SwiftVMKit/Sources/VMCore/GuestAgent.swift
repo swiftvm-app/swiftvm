@@ -190,6 +190,20 @@ public final class GuestAgent {
         return result
     }
 
+    /// Has the guest ready a drag of files that are about to arrive in the drop's folder. The agent's answer,
+    /// or `nil` when there was none.
+    func readyDrop(_ drop: String, items: [DroppedItem]) async -> GuestRequestResult? {
+        guard offers(GuestFeature.fileDrop), let connection else { return nil }
+        return await connection.request(timeout: requestTimeout) { .dropFiles(id: $0, drop: drop, items: items) }
+    }
+
+    /// Has the guest call off the drag of a drop, and delete the files that arrived for it. Returns once it
+    /// has, or hasn't answered in time.
+    func cancelDrop(_ drop: String) async {
+        guard offers(GuestFeature.fileDrop), let connection else { return }
+        _ = await connection.request(timeout: requestTimeout) { .cancelDrop(id: $0, drop: drop) }
+    }
+
     /// Tells the guest that `text` was copied on this Mac. Returns `false` when there is no agent that
     /// shares the clipboard, or the text is longer than a message may be.
     @discardableResult

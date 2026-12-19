@@ -190,6 +190,8 @@ final class DisplayClient {
             for view in views.allObjects { view.updateCursor() }
         case Key.windows, Key.hit:
             onWindowMessage?(what, message)
+        case Key.dropRefused:
+            for view in views.allObjects { view.refuseDrop() }
         default: break
         }
     }

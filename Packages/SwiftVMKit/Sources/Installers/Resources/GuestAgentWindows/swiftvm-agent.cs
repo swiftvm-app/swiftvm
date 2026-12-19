@@ -9,7 +9,8 @@
 // line on port 717, and a job each on port 718. As "--session", in the session of whoever is logged
 // in, it shares that person's clipboard, which belongs to their session, makes the display follow the
 // Mac's window, reports the windows on the screen for the Mac to show one by one, says what is on the
-// screen as a tree of its parts, types text, and talks to the service over a named pipe.
+// screen as a tree of its parts, types text, begins drags of files from the Mac, and talks to the
+// service over a named pipe.
 
 using System;
 using System.Collections.Generic;
@@ -38,7 +39,7 @@ namespace SwiftVM
 {
     static class Program
     {
-        public const string Version = "1.10";
+        public const string Version = "1.11";
         public const string ServiceName = "SwiftVMAgent";
         public const string PortName = @"\\.\Global\org.swiftvm.agent";
         public const string SessionPipe = "swiftvm-agent-session";
@@ -969,6 +970,12 @@ namespace SwiftVM
                         handsPointer = Json.Flag(message, "enabled");
                         agent.PointerHandoffChanged();
                         break;
+                    case "drop-files":
+                    case "cancel-drop":
+                        // The drag is the session's, as the screen and the mouse are. The Mac's line goes on
+                        // meanwhile.
+                        ThreadPool.QueueUserWorkItem(delegate { Answer(id, agent.Session.Drop(type, message)); });
+                        break;
                     default:
                         if (id != 0) Answer(id, "The guest tools don't know “" + type + "”.");
                         break;
@@ -1096,7 +1103,7 @@ namespace SwiftVM
             string architecture = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
             if (architecture != null) system["architecture"] = architecture.ToLowerInvariant();
 
-            var features = new List<object> { "clipboard", "time-zone", "exec", "input", "accessibility", "display-size", "seamless", "native-pointer" };
+            var features = new List<object> { "clipboard", "time-zone", "exec", "input", "accessibility", "display-size", "seamless", "native-pointer", "file-drop" };
             if (HasResizableDisplayDriver()) features.Add("resizable-display");
             if (HasDisplayDriver("viogpu3d.inf_*")) features.Add("accelerated-display");
             if (HasLiveDisplayResize()) features.Add("live-display-resize");
@@ -1919,6 +1926,7 @@ namespace SwiftVM
         Dictionary<string, object> displaySize;
         readonly Dictionary<long, ManualResetEvent> waiting = new Dictionary<long, ManualResetEvent>();
         readonly Dictionary<long, bool> answers = new Dictionary<long, bool>();
+        readonly Dictionary<long, string> refusals = new Dictionary<long, string>();
         readonly Dictionary<long, Dictionary<string, object>> jobAnswers = new Dictionary<long, Dictionary<string, object>>();
         long nextRequest = 1;
 
@@ -2052,6 +2060,8 @@ namespace SwiftVM
                         if (waiting.TryGetValue(id, out done))
                         {
                             answers[id] = message.ContainsKey("ok") && Equals(message["ok"], true);
+                            string refusal = Json.String(message, "error");
+                            if (refusal != null) refusals[id] = refusal;
                             if (Json.String(message, "kind") == "job") jobAnswers[id] = message;
                             done.Set();
                         }
@@ -2145,6 +2155,21 @@ namespace SwiftVM
             Send(PointerMessage(enabled));
         }
 
+        /// Passes on to the session half what the Mac asks of a drag of files: to ready one, or to call it
+        /// off. Says why it wasn't done, or null.
+        public string Drop(string type, Dictionary<string, object> fromMac)
+        {
+            var message = new Dictionary<string, object>();
+            message["type"] = type;
+            message["drop"] = Json.String(fromMac, "drop") ?? "";
+            object items;
+            if (fromMac.TryGetValue("items", out items)) message["items"] = items;
+            if (!IsConnected) return "Nobody is logged in at the screen to drop the files to.";
+            string error;
+            if (Ask(message, TimeSpan.FromSeconds(4), out error)) return null;
+            return error ?? "The desktop didn't take the files.";
+        }
+
         public bool ResizeDisplay(int width, int height)
         {
             var message = new Dictionary<string, object>();
@@ -2196,6 +2221,14 @@ namespace SwiftVM
 
         bool Ask(Dictionary<string, object> message, TimeSpan patience)
         {
+            string error;
+            return Ask(message, patience, out error);
+        }
+
+        /// Asks the session half, and says whether it did it, or why not if it said.
+        bool Ask(Dictionary<string, object> message, TimeSpan patience, out string error)
+        {
+            error = null;
             long id;
             using (var done = new ManualResetEvent(false))
             {
@@ -2212,6 +2245,7 @@ namespace SwiftVM
                     lock (gate)
                     {
                         bool ok;
+                        refusals.TryGetValue(id, out error);
                         return answers.TryGetValue(id, out ok) && ok;
                     }
                 }
@@ -2221,6 +2255,7 @@ namespace SwiftVM
                     {
                         waiting.Remove(id);
                         answers.Remove(id);
+                        refusals.Remove(id);
                     }
                 }
             }
@@ -2249,6 +2284,7 @@ namespace SwiftVM
     static class SessionHalf
     {
         static StreamWriter writer;
+        static FileDrops drops;
         static readonly object writeGate = new object();
         static string lastFromMac;
 
@@ -2262,6 +2298,7 @@ namespace SwiftVM
                 // From a session half that ended in Seamless Mode.
                 try { WindowWatcher.Restore(); } catch (Exception) { }
                 var window = new ClipboardWindow();
+                drops = new FileDrops();
                 var thread = new Thread(delegate() { Talk(window); });
                 thread.IsBackground = true;
                 thread.Start();
@@ -2344,6 +2381,18 @@ namespace SwiftVM
                                     break;
                                 case "job":
                                     ScreenJobs.Start(Json.Number(message, "id") ?? 0, message.ContainsKey("job") ? message["job"] as Dictionary<string, object> : null);
+                                    break;
+                                case "drop-files":
+                                case "cancel-drop":
+                                    var dropped = new Dictionary<string, object>();
+                                    dropped["type"] = "result";
+                                    dropped["id"] = Json.Number(message, "id") ?? 0;
+                                    string why = Json.String(message, "type") == "drop-files"
+                                        ? drops.Ready(Json.String(message, "drop"), message.ContainsKey("items") ? message["items"] as object[] : null)
+                                        : drops.Cancel(Json.String(message, "drop"));
+                                    dropped["ok"] = why == null;
+                                    if (why != null) dropped["error"] = why;
+                                    Send(dropped);
                                     break;
                                 case "resize-display":
                                     var resized = new Dictionary<string, object>();
@@ -2447,6 +2496,250 @@ namespace SwiftVM
                 }
                 base.WndProc(ref message);
             }
+        }
+    }
+
+    /// Begins drags of files that the Mac is putting in this session, for them to be dropped wherever the
+    /// drag ends.
+    ///
+    /// The Mac drags them in, and presses the mouse button as they come onto the screen. What takes that
+    /// press is a window over the whole screen that is all but transparent, put up here for it: the drag
+    /// begins there, at once, and the window steps aside for whatever the files are dropped on. The files
+    /// themselves arrive meanwhile, in the drop's folder, and the Mac lets go of the button once they are
+    /// all there. A drag that is called off has the window cover the screen again, and it takes nothing.
+    class FileDrops
+    {
+        /// How long the window waits for the press. The Mac presses as soon as it is told the window is
+        /// up: one that waits longer has gone, and would leave the screen covered.
+        const int Patience = 5000;
+        /// How long a drop waits for the drag before it to end. The Mac readies the next drop as it lets
+        /// go of the one before, whose drag goes on until what it was let go of over has taken the files.
+        /// Shorter than the Mac waits for the answer.
+        const int LastDragsEnd = 3000;
+        /// Folders of drops that were dropped are left for whatever copies the files out of them, which
+        /// can take a while. They are deleted when they are this old, as the next drop begins.
+        static readonly TimeSpan KeptFor = TimeSpan.FromDays(1);
+        readonly SynchronizationContext context;
+        readonly string folders;
+        PressCatcher catcher;
+        System.Windows.Forms.Timer deadline;
+        string drop;
+        string[] paths;
+        bool dragging;
+        /// Set while no drag is under way.
+        readonly ManualResetEvent idle = new ManualResetEvent(true);
+
+        /// Made on the thread of the session's windows, where everything here happens.
+        public FileDrops()
+        {
+            context = new WindowsFormsSynchronizationContext();
+            // As the Mac has it, which unpacks the files there.
+            folders = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"AppData\Local\SwiftVM\Drops");
+        }
+
+        /// Readies a drag of the items, from a thread other than the windows' own: it waits there for the
+        /// drag before it to end. Says why it couldn't, or null once the window is up.
+        public string Ready(string name, object[] items)
+        {
+            idle.WaitOne(LastDragsEnd);
+            string error = null;
+            context.Send(delegate
+            {
+                try
+                {
+                    ReadyHere(name, items);
+                }
+                catch (Exception problem)
+                {
+                    error = problem.Message;
+                }
+            }, null);
+            return error;
+        }
+
+        /// Calls off the drag of a drop, from any thread, and deletes its folder.
+        public string Cancel(string name)
+        {
+            context.Send(delegate { CancelHere(name); }, null);
+            return null;
+        }
+
+        void ReadyHere(string name, object[] items)
+        {
+            if (!IsDrop(name) || items == null || items.Length == 0) throw new ArgumentException("That isn't a drop of files.");
+            if (dragging) throw new InvalidOperationException("Files from the Mac are still being dropped.");
+            var names = new List<string>();
+            var isFolder = new List<bool>();
+            foreach (object entry in items)
+            {
+                var item = entry as Dictionary<string, object>;
+                string itemName = item == null ? null : Json.String(item, "name");
+                if (!IsName(itemName)) throw new ArgumentException("“" + itemName + "” can't be the name of a file in Windows.");
+                names.Add(itemName);
+                isFolder.Add(Json.Flag(item, "folder"));
+            }
+            End();
+            RemoveOld();
+            string folder = Path.Combine(folders, name);
+            Directory.CreateDirectory(folder);
+            paths = new string[names.Count];
+            for (int index = 0; index < names.Count; index++)
+            {
+                paths[index] = Path.Combine(folder, names[index]);
+                // Stand-ins, which the files that arrive take the place of.
+                if (isFolder[index]) Directory.CreateDirectory(paths[index]);
+                else File.Create(paths[index]).Dispose();
+            }
+            drop = name;
+            catcher = new PressCatcher(this);
+            catcher.Show();
+            deadline = new System.Windows.Forms.Timer();
+            deadline.Interval = Patience;
+            deadline.Tick += delegate { CancelHere(name); };
+            deadline.Start();
+        }
+
+        /// The press that begins the drag, on the window. Returns once the drag has ended.
+        public void Begin()
+        {
+            if (paths == null || dragging) return;
+            StopDeadline();
+            dragging = true;
+            idle.Reset();
+            // Whatever is under the drag takes the files, not the window.
+            catcher.Hide();
+            var effect = DragDropEffects.None;
+            try
+            {
+                // Moved where they can be, as from a folder nobody needs any more: that takes no time,
+                // and no room.
+                effect = catcher.DoDragDrop(new DataObject(DataFormats.FileDrop, paths), DragDropEffects.Copy | DragDropEffects.Move);
+            }
+            catch (Exception error)
+            {
+                Log.Write("drop: {0}", error.Message);
+            }
+            dragging = false;
+            idle.Set();
+            string ended = drop;
+            // The window goes once it is done with the press that began the drag.
+            context.Post(delegate
+            {
+                if (drop == ended) End();
+                // Nothing took them.
+                if (effect == DragDropEffects.None) Delete(ended);
+            }, null);
+        }
+
+        void CancelHere(string name)
+        {
+            if (!IsDrop(name)) return;
+            if (name == drop)
+            {
+                if (dragging)
+                {
+                    // Let go of over the window, the files go nowhere. The folder goes as the drag ends.
+                    catcher.Show();
+                    return;
+                }
+                End();
+            }
+            Delete(name);
+        }
+
+        void End()
+        {
+            StopDeadline();
+            if (catcher != null)
+            {
+                catcher.Close();
+                catcher.Dispose();
+                catcher = null;
+            }
+            drop = null;
+            paths = null;
+        }
+
+        void StopDeadline()
+        {
+            if (deadline == null) return;
+            deadline.Stop();
+            deadline.Dispose();
+            deadline = null;
+        }
+
+        void Delete(string name)
+        {
+            try
+            {
+                Directory.Delete(Path.Combine(folders, name), true);
+            }
+            catch (Exception)
+            {
+                // What is left goes with the old folders, as the next drop begins.
+            }
+        }
+
+        void RemoveOld()
+        {
+            if (!Directory.Exists(folders)) return;
+            foreach (string folder in Directory.GetDirectories(folders))
+            {
+                if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(folder) > KeptFor) Delete(Path.GetFileName(folder));
+            }
+        }
+
+        /// Letters, digits and dashes, as in a UUID.
+        static bool IsDrop(string name)
+        {
+            return name != null && name.Length >= 1 && name.Length <= 64 && name.All(c => c < 128 && (char.IsLetterOrDigit(c) || c == '-'));
+        }
+
+        static bool IsName(string name)
+        {
+            return !string.IsNullOrEmpty(name) && name.Length <= 255 && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
+                && !name.EndsWith(".") && !name.EndsWith(" ");
+        }
+    }
+
+    /// The window that takes the press which begins a drag of files from the Mac.
+    class PressCatcher : Form
+    {
+        readonly FileDrops drops;
+
+        public PressCatcher(FileDrops drops)
+        {
+            this.drops = drops;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            // Windows passes clicks through what is entirely transparent.
+            Opacity = 0.01;
+            // Over every screen, in pixels.
+            SetBounds(Native.GetSystemMetrics(76), Native.GetSystemMetrics(77), Native.GetSystemMetrics(78), Native.GetSystemMetrics(79));
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var parameters = base.CreateParams;
+                // On top, out of the taskbar and Alt-Tab, and never given the keyboard.
+                parameters.ExStyle |= 0x8 | 0x80 | 0x08000000;
+                return parameters;
+            }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left) drops.Begin();
         }
     }
 

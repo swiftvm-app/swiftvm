@@ -39,6 +39,7 @@ public enum MacKeys {
 
     public static let returnKey: UInt16 = 36
     public static let tabKey: UInt16 = 48
+    public static let escapeKey: UInt16 = 53
 
     private static let modifiers: [String: Modifier] = [
         "cmd": .command, "command": .command, "super": .command, "meta": .command, "win": .command,
