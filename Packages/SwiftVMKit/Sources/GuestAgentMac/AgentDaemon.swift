@@ -205,6 +205,7 @@ final class AgentDaemon: @unchecked Sendable {
             features: [
                 GuestFeature.clipboard, GuestFeature.timeZone, GuestFeature.exec, GuestFeature.input,
                 GuestFeature.accessibility, GuestFeature.permission, GuestFeature.lock, GuestFeature.fileDrop,
+                GuestFeature.clipboardFiles,
             ],
             locked: system.isLocked()
         )))
@@ -316,6 +317,11 @@ final class AgentDaemon: @unchecked Sendable {
             if let session, let line = GuestMessageCoding.clipboardLine(text, as: HostMessage.clipboard(text:)), session.send(line) {
                 sessionWantsClipboard = false
             }
+        case .clipboardFiles:
+            // The files have arrived in the home folder of whoever is logged in.
+            if let session, session.send(GuestMessageCoding.line(for: message)) {
+                sessionWantsClipboard = false
+            }
         case .dropFiles(let id, _, _), .cancelDrop(let id, _):
             // The drag is the session's, as the screen and the mouse are.
             guard let session, session.send(GuestMessageCoding.line(for: message)) else {
@@ -352,10 +358,13 @@ final class AgentDaemon: @unchecked Sendable {
     }
 
     private func handleFromSession(_ bytes: Data) {
-        // The session says that text was copied, and answers what it was asked for the app.
+        // The session says that text or files were copied, and answers what it was asked for the app.
         switch GuestMessageCoding.message(AgentMessage.self, from: bytes) {
         case .clipboard(let text):
             guard let line = GuestMessageCoding.clipboardLine(text, as: AgentMessage.clipboard(text:)) else { return }
+            app?.send(line)
+        case .clipboardFiles(let paths):
+            guard let line = GuestMessageCoding.boundedLine(for: AgentMessage.clipboardFiles(paths: paths)) else { return }
             app?.send(line)
         case .result(let result):
             guard dropRequests.remove(result.id) != nil else { return }

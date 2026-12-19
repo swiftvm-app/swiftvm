@@ -37,7 +37,7 @@ import sys
 import threading
 import time
 
-AGENT_VERSION = "1.10"
+AGENT_VERSION = "1.11"
 PROTOCOL_VERSION = 1
 # Below 1024, where only root may listen: the app has to know who answers.
 PORT = 717
@@ -61,7 +61,7 @@ MOUNT_ROOTS = ("/mnt/", "/media/")
 # The serial line of a machine on QEMU, which has no socket device. Its name is the app's.
 SERIAL_LINE = "/dev/virtio-ports/org.swiftvm.agent"
 # The SPICE agent's port. On Apple's backend it is there when the Mac shares the clipboard through it,
-# which spice-vdagent does in X11 desktops.
+# which spice-vdagent does in X11 desktops, and through XWayland in Wayland ones. It shares text only.
 SPICE_PORT = "/dev/virtio-ports/com.redhat.spice.0"
 # The SSH server, which the app reaches without a network: over the socket device by itself, over
 # the serial line through the agent.
@@ -119,6 +119,9 @@ DROP_NAME = re.compile(r"[A-Za-z0-9-]{1,64}\Z")
 # Folders of drops that were dropped are left for whatever copies the files out of them, which can
 # take a while. They are deleted when they are this old, as the next drop begins.
 DROP_KEPT_FOR = 24 * 60 * 60
+# Where files copied on the Mac wait to be pasted, in the same home folder: a folder per copy, named as a
+# drop's is. The app unpacks the files there before it says they were copied.
+CLIPBOARD_FOLDER = ".cache/swiftvm/clipboard"
 
 RTMGRP_LINK = 0x1
 RTMGRP_IPV4_IFADDR = 0x10
@@ -1022,7 +1025,7 @@ def open_address_notices():
 
 
 class SessionClipboard:
-    """Shares text with the desktop at the screen. Where the Wayland compositor lets a program watch
+    """Shares text and copied files with the desktop at the screen. Where the Wayland compositor lets a program watch
     its clipboard (data-control), wl-paste does. Elsewhere a helper watches the X11 clipboard, which
     XWayland keeps the same as Wayland's in desktops that don't, such as GNOME. Both wait for changes;
     only session changes are polled. Watchers and selection owners run as the desktop's user."""
@@ -1044,7 +1047,14 @@ class SessionClipboard:
         self.first = True
         self.next_look = 0
 
-    def active_session(self):
+    def spice_shares_text(self):
+        """Whether spice-vdagent may share the desktop's text with the Mac as well. Text that it shares
+        passes for something copied on the Mac, which would take the place of files copied here."""
+        return self.beside_spice and os.path.exists(SPICE_PORT)
+
+    def active_session(self, files=False):
+        """The session at the screen whose clipboard is shared, with its user's account and environment.
+        With `files`, also an X11 one whose text spice-vdagent shares, for files from the Mac."""
         user = self.agent.system.session_user(active_only=True)
         try:
             account = pwd.getpwuid(user) if user is not None else None
@@ -1054,8 +1064,9 @@ class SessionClipboard:
         wayland, x11 = environment.get("WAYLAND_DISPLAY"), environment.get("DISPLAY")
         if self.wayland and wayland and (user, wayland) not in self.without_data_control:
             kind, display = "wayland", wayland
-        elif self.x11 and x11 and (wayland or not (self.beside_spice and os.path.exists(SPICE_PORT))):
-            # spice-vdagent shares an X11 desktop's clipboard, and a Wayland one's not at all.
+        elif self.x11 and x11 and (wayland or files or not self.spice_shares_text()):
+            # spice-vdagent shares an X11 desktop's text in its place. In a Wayland one it sees only what
+            # XWayland passes it, so the text is shared here as well.
             kind, display = "x11", x11
         else:
             return None
@@ -1096,8 +1107,10 @@ class SessionClipboard:
             return
         try:
             watch = "--clipboard-watch" if session[1] == "wayland" else "--clipboard-x11-watch"
+            # The text spice-vdagent shares would race files copied here to the Mac's clipboard, and win at
+            # times: beside it, they go as their paths in text.
             self.watcher = subprocess.Popen(
-                [sys.executable, "-I", os.path.abspath(__file__), watch],
+                [sys.executable, "-I", os.path.abspath(__file__), watch] + (["--text-only"] if self.spice_shares_text() else []),
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 env=environment, **self.agent.system.identity(account),
             )
@@ -1147,12 +1160,16 @@ class SessionClipboard:
             if len(line) >= MAX_LINE:
                 continue
             try:
-                text = json.loads(line)
+                value = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(text, str):
+            # Text, or the paths of copied files.
+            if isinstance(value, list) and value and all(isinstance(path, str) for path in value):
+                mark = hash(tuple(value))
+            elif isinstance(value, str):
+                mark = hash(value)
+            else:
                 continue
-            mark = hash(text)
             if self.first:
                 # The initial selection predates sharing. Ask for the Mac's current text instead;
                 # the host only answers while this machine has sharing enabled.
@@ -1162,9 +1179,9 @@ class SessionClipboard:
                 self.agent.send({"type": "clipboard-request"})
             elif mark != self.seen:
                 self.seen = mark
-                active = self.active_session() if text else None
+                active = self.active_session() if value else None
                 if active and active[0] == self.session:
-                    self.agent.send({"type": "clipboard", "text": text})
+                    self.agent.send(clipboard_message(value))
         if len(self.received) >= MAX_LINE:
             self.close()
 
@@ -1189,6 +1206,70 @@ class SessionClipboard:
                 self.seen = hash(text)
         except (OSError, subprocess.SubprocessError):
             pass
+
+    def put_files(self, copy, items):
+        """Puts on the clipboard the files copied on the Mac, which have arrived in the copy's folder."""
+        # Never retain host files for someone who logs in later, or write into an inactive session.
+        self.look()
+        active = self.active_session(files=True)
+        if active is None:
+            return
+        session, account, environment = active
+        # Where the helper finds them, as the watcher will then say.
+        paths = tuple(os.path.join(account.pw_dir, CLIPBOARD_FOLDER, copy, item["name"]) for item in items)
+        kind = "x11-files" if session[1] == "x11" and self.spice_shares_text() else session[1]
+        try:
+            # The helper leaves a process of its own behind that holds the files until something else is copied.
+            result = subprocess.run(
+                [sys.executable, "-I", os.path.abspath(__file__), "--clipboard-copy-files", kind],
+                input=json.dumps({"copy": copy, "items": items}).encode("utf-8"),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+                env=environment, **self.agent.system.identity(account),
+            )
+            if result.returncode == 0 and session == self.session:
+                self.seen = hash(paths)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def clipboard_message(value):
+    """The message that says what was copied: text, or the paths of files."""
+    if isinstance(value, list):
+        return {"type": "clipboard-files", "paths": value}
+    return {"type": "clipboard", "text": value}
+
+
+def fits_in_a_line(value):
+    """Whether the message that says `value` was copied fits in a line to the Mac."""
+    return len(json.dumps(clipboard_message(value), separators=(",", ":")).encode("utf-8")) + 1 <= MAX_LINE
+
+
+def file_uris(paths):
+    """The `file:` URIs of `paths`, as a list of files has them on a clipboard or in a drag."""
+    import urllib.parse
+    return ["file://" + urllib.parse.quote(path) for path in paths]
+
+
+def file_paths(data):
+    """The paths of the files on this system that a text/uri-list names, or the list GNOME's file managers
+    copy, which begins with a line that says whether to copy or move them. Empty when it names none, or
+    names one that a message can't say as it is: all go as text then, rather than some, or another file."""
+    import urllib.parse
+    paths = []
+    try:
+        for line in data.decode("utf-8").splitlines():
+            line = line.strip()
+            # GNOME's begins with whether to copy or move, and a uri-list may have comments.
+            if not line or line.startswith("#") or (not paths and line in ("copy", "cut")):
+                continue
+            parts = urllib.parse.urlsplit(line)
+            path = urllib.parse.unquote(parts.path, errors="strict")
+            if parts.scheme != "file" or parts.netloc not in ("", "localhost") or not path.startswith("/") or "\0" in path:
+                return []
+            paths.append(path)
+    except UnicodeDecodeError:
+        return []
+    return paths
 
 
 class FileDrops:
@@ -1302,31 +1383,68 @@ class FileDrops:
         self.helper, self.drop, self.waiting, self.received = None, None, [], b""
 
 
-def clipboard_watch():
+def clipboard_watch(text_only):
     if not end_with_parent():
         return 1
     os.execv("/usr/bin/wl-paste", [
         "wl-paste", "--no-newline", "--type", "text", "--watch",
         sys.executable, "-I", os.path.abspath(__file__), "--clipboard-event",
-    ])
+    ] + (["--text-only"] if text_only else []))
 
 
-def clipboard_event():
+def clipboard_event(text_only):
     # Bound both memory and the time spent reading a selection from another guest application.
     signal.alarm(5)
-    text = ""
+    value = ""
     if os.environ.get("CLIPBOARD_STATE") not in ("nil", "clear", "sensitive"):
-        data = sys.stdin.buffer.read(MAX_LINE + 1)
-        if len(data) <= MAX_LINE:
-            try:
-                text = data.decode("utf-8")
-            except UnicodeDecodeError:
-                pass
-    message = json.dumps({"type": "clipboard", "text": text}, separators=(",", ":"))
-    if len(message.encode("utf-8")) + 1 > MAX_LINE:
-        text = ""
-    print(json.dumps(text), flush=True)
+        offered = wayland_paste("--list-types").decode("utf-8", "replace").split()
+        # Files that were copied come with their names as text, which they go before. wl-paste takes their
+        # list for text: where only text goes, files copied with none, as the Mac's are, go as nothing.
+        value = "" if text_only else wayland_copied_files(offered)
+        plain = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT")
+        if not value and (not text_only or any(kind in offered for kind in plain)):
+            data = sys.stdin.buffer.read(MAX_LINE + 1)
+            if len(data) <= MAX_LINE:
+                try:
+                    value = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    pass
+    if not fits_in_a_line(value):
+        value = ""
+    print(json.dumps(value), flush=True)
     return 0
+
+
+def wayland_paste(*arguments):
+    """What wl-paste says when run with `arguments`, as far as a byte past MAX_LINE, which is too much to
+    share: memory stays bounded whatever another application offers. Empty when it says nothing, fails,
+    or takes longer than two seconds: what came before may be only part of it."""
+    try:
+        with subprocess.Popen(
+            ["/usr/bin/wl-paste"] + list(arguments), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as paste:
+            timer = threading.Timer(2, paste.kill)
+            timer.start()
+            try:
+                data = paste.stdout.read(MAX_LINE + 1)
+                if len(data) > MAX_LINE:
+                    return data
+                return data if paste.wait() == 0 else b""
+            finally:
+                timer.cancel()
+                paste.kill()
+    except OSError:
+        return b""
+
+
+def wayland_copied_files(offered):
+    """The paths of the files on the Wayland clipboard, which offers the types `offered`, if what is on it
+    is files that fit in a message."""
+    if "text/uri-list" not in offered:
+        return []
+    data = wayland_paste("--no-newline", "--type", "text/uri-list")
+    return file_paths(data) if len(data) <= MAX_LINE else []
 
 
 def clipboard_tools():
@@ -1343,7 +1461,7 @@ def clipboard_tools():
 
 class X11Clipboard:
     """Just enough of Xlib, through ctypes, to read the X11 clipboard, hear when it changes, and hold
-    text on it. Runs as the desktop's user, in a process of its own. Assumes a 64-bit system."""
+    text or files on it. Runs as the desktop's user, in a process of its own. Assumes a 64-bit system."""
 
     SELECTION_CLEAR, SELECTION_REQUEST, SELECTION_NOTIFY = 29, 30, 31
     # The size of Xlib's XEvent, and where in it the fields that are read here are.
@@ -1407,6 +1525,8 @@ class X11Clipboard:
         self.text = atom("TEXT")
         self.atom = atom("ATOM")
         self.incr = atom("INCR")
+        self.uri_list = atom("text/uri-list")
+        self.copied_files = atom("x-special/gnome-copied-files")
         # What password managers mark what they copy with, which wl-paste keeps to itself as well.
         self.sensitive = atom("x-kde-passwordManagerHint")
 
@@ -1484,15 +1604,23 @@ class X11Clipboard:
             if data.value:
                 self.xlib.XFree(data)
 
-    def current_text(self, limit):
-        """The clipboard's text, empty when it holds none to share. Returns whether the clipboard
-        changed while it was read as well."""
+    def current(self, limit, files=True):
+        """What the clipboard holds to share: the paths of copied files unless not `files`, or text, empty
+        when it holds neither. Returns whether the clipboard changed while it was read as well."""
         if not self.xlib.XGetSelectionOwner(self.display, self.clipboard):
             return "", False
         targets, changed = self.read(self.targets, 4096)
-        if targets:
-            if self.sensitive in struct.unpack("=%dQ" % (len(targets) // 8), targets[:len(targets) // 8 * 8]):
-                return "", changed
+        offered = struct.unpack("=%dQ" % (len(targets) // 8), targets[:len(targets) // 8 * 8]) if targets else ()
+        if self.sensitive in offered:
+            return "", changed
+        # Files that were copied come with their names as text, which they go before.
+        for target in (self.uri_list, self.copied_files) if files else ():
+            if target in offered:
+                data, changed_again = self.read(target, limit)
+                changed = changed or changed_again
+                paths = file_paths(data or b"")
+                if paths:
+                    return paths, changed
         data, changed_again = self.read(self.utf8, limit)
         try:
             return (data or b"").decode("utf-8"), changed or changed_again
@@ -1501,17 +1629,39 @@ class X11Clipboard:
 
     # Holding
 
-    def hold(self, data):
-        """Holds `data` on the clipboard, if the X server takes it in one piece. Returns whether it does."""
+    def text_offers(self, data):
+        """What holding `data`, UTF-8 text, offers for each target that asks for text: its kind, and the bytes."""
+        latin = data.decode("utf-8").encode("latin-1", "replace")
+        return {
+            self.utf8: (self.utf8, data), self.plain_utf8: (self.utf8, data), self.text: (self.utf8, data),
+            self.string: (self.string, latin),
+        }
+
+    def file_offers(self, paths, with_text=True):
+        """What holding the files at `paths` offers: the list that file managers paste, and their paths as
+        text unless not `with_text`."""
+        uris = file_uris(paths)
+        offers = {
+            self.uri_list: (self.uri_list, "".join(uri + "\r\n" for uri in uris).encode("utf-8")),
+            self.copied_files: (self.copied_files, "\n".join(["copy"] + uris).encode("utf-8")),
+        }
+        if with_text:
+            named = "\n".join(paths).encode("utf-8")
+            offers.update({self.utf8: (self.utf8, named), self.plain_utf8: (self.utf8, named)})
+        return offers
+
+    def hold(self, offers):
+        """Holds on the clipboard what `offers` has for each target, if the X server takes each in one
+        piece. Returns whether it does."""
         largest = self.xlib.XExtendedMaxRequestSize(self.display) or self.xlib.XMaxRequestSize(self.display)
-        if len(data) > largest * 4 - 1024:
+        if any(len(data) > largest * 4 - 1024 for _, data in offers.values()):
             return False
-        self.data = data
+        self.offers = offers
         self.xlib.XSetSelectionOwner(self.display, self.clipboard, self.window, 0)
         return self.xlib.XGetSelectionOwner(self.display, self.clipboard) == self.window
 
     def serve(self):
-        """Hands the text to whoever asks for it, until something else is copied."""
+        """Hands what it holds to whoever asks for it, until something else is copied."""
         while True:
             event = self.next_event()
             kind = self.field(event, 0, "i")
@@ -1525,15 +1675,14 @@ class X11Clipboard:
         requestor, selection, target, property = (self.field(event, offset) for offset in (40, 48, 56, 64))
         # Programs from before X11 had properties named say none, and mean the target's.
         property = property or target
-        offered = (self.targets, self.utf8, self.plain_utf8, self.text, self.string)
         if selection != self.clipboard:
             property = 0
         elif target == self.targets:
+            offered = (self.targets,) + tuple(self.offers)
             atoms = (ctypes.c_ulong * len(offered))(*offered)
             self.xlib.XChangeProperty(self.display, requestor, property, self.atom, 32, 0, atoms, len(offered))
-        elif target in offered:
-            data = self.data if target != self.string else self.data.decode("utf-8").encode("latin-1", "replace")
-            kind = self.string if target == self.string else self.utf8
+        elif target in self.offers:
+            kind, data = self.offers[target]
             self.xlib.XChangeProperty(self.display, requestor, property, kind, 8, 0, data, len(data))
         else:
             property = 0
@@ -1553,7 +1702,7 @@ def end_with_parent():
     return parent != 1 and ctypes.CDLL(None).prctl(1, signal.SIGTERM, 0, 0, 0) == 0 and os.getppid() == parent
 
 
-def clipboard_x11_watch():
+def clipboard_x11_watch(text_only):
     """Says what the X11 clipboard holds, as a line of JSON, at the start and whenever it changes."""
     if not end_with_parent():
         return 1
@@ -1565,10 +1714,10 @@ def clipboard_x11_watch():
     # A line has to fit in a message to the Mac, with what the message adds.
     limit = MAX_LINE - 64
     while True:
-        text, changed = clipboard.current_text(limit)
-        if len(json.dumps({"type": "clipboard", "text": text}, separators=(",", ":")).encode("utf-8")) + 1 > MAX_LINE:
-            text = ""
-        print(json.dumps(text), flush=True)
+        value, changed = clipboard.current(limit, files=not text_only)
+        if not fits_in_a_line(value):
+            value = ""
+        print(json.dumps(value), flush=True)
         while not changed:
             event = clipboard.next_event()
             changed = clipboard.field(event, 0, "i") == changes
@@ -1586,13 +1735,76 @@ def clipboard_x11_copy():
         clipboard = X11Clipboard()
     except (UnicodeDecodeError, OSError):
         return 1
-    if len(data) > MAX_LINE or not clipboard.hold(data):
+    if len(data) > MAX_LINE or not clipboard.hold(clipboard.text_offers(data)):
         return 1
     clipboard.xlib.XFlush(clipboard.display)
     if os.fork():
         # The child has the connection to the X server now. Leaving by the usual way would close it.
         os._exit(0)
     os.setsid()
+    clipboard.serve()
+    return 0
+
+
+def clipboard_copy_files(kind):
+    """Puts on the `kind` of clipboard, x11, x11-files or wayland, the files copied on the Mac, which have
+    arrived in the copy's folder, and deletes the folders of the copies before, as the desktop's user. The
+    copy's name and items come as JSON on standard input. A process of its own holds the files there until
+    something else is copied, as wl-copy does.
+
+    x11-files is an X11 clipboard whose text spice-vdagent shares with the Mac: the files go without their
+    paths as text, which it would put on the Mac's clipboard in their place. wl-copy offers them as a list
+    only."""
+    try:
+        request = json.loads(sys.stdin.buffer.read(MAX_LINE + 1).decode("utf-8"))
+        copy, items = request["copy"], request["items"]
+    except (ValueError, KeyError, TypeError):
+        return 1
+    if not is_drop(copy, items):
+        return 1
+    folders = os.path.join(os.path.expanduser("~"), CLIPBOARD_FOLDER)
+    paths = [os.path.join(folders, copy, item["name"]) for item in items]
+    if not all(os.path.lexists(path) for path in paths):
+        return 1
+    clipboard = None
+    if kind == "wayland":
+        try:
+            copied = subprocess.run(
+                ["/usr/bin/wl-copy", "--type", "text/uri-list"], input="".join(uri + "\r\n" for uri in file_uris(paths)).encode("utf-8"),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return 1
+        if copied.returncode != 0:
+            return 1
+    else:
+        try:
+            clipboard = X11Clipboard()
+        except OSError:
+            return 1
+        if not clipboard.hold(clipboard.file_offers(paths, with_text=kind == "x11")):
+            return 1
+        clipboard.xlib.XFlush(clipboard.display)
+    if os.fork():
+        # The child has the connection to the X server now. Leaving by the usual way would close it.
+        os._exit(0)
+    os.setsid()
+
+    def remove_others():
+        # Pasting files copies them, and what was pasted before has been. A newer copy may be arriving
+        # already: older ones are those whose names sort before.
+        try:
+            names = os.listdir(folders)
+        except OSError:
+            return
+        for name in names:
+            if name < copy:
+                shutil.rmtree(os.path.join(folders, name), ignore_errors=True)
+    if clipboard is None:
+        remove_others()
+        return 0
+    # A large copy takes a while to delete, and whoever pastes meanwhile doesn't wait for it.
+    threading.Thread(target=remove_others, daemon=True).start()
     clipboard.serve()
     return 0
 
@@ -1653,9 +1865,8 @@ class X11Drag(X11Clipboard):
         self.aware, self.proxy, self.selection = atom("XdndAware"), atom("XdndProxy"), atom("XdndSelection")
         self.enter, self.position, self.status = atom("XdndEnter"), atom("XdndPosition"), atom("XdndStatus")
         self.leave, self.drop, self.finished = atom("XdndLeave"), atom("XdndDrop"), atom("XdndFinished")
-        self.copy, self.uri_list = atom("XdndActionCopy"), atom("text/uri-list")
-        import urllib.parse
-        self.data = "".join("file://%s\r\n" % urllib.parse.quote(path) for path in paths).encode("utf-8")
+        self.copy = atom("XdndActionCopy")
+        self.data = "".join(uri + "\r\n" for uri in file_uris(paths)).encode("utf-8")
         self.root = x.XDefaultRootWindow(self.display)
         self.catcher = self.cover()
         self.target = self.target_proxy = None
@@ -1990,6 +2201,7 @@ class Agent:
             "shut-down": self.shut_down,
             "display-size": self.display_size,
             "clipboard": self.copy_text,
+            "clipboard-files": self.copy_files,
         }
         if self.drops:
             self.requests.update({"drop-files": self.drops.ready, "cancel-drop": self.drops.cancel})
@@ -2038,7 +2250,9 @@ class Agent:
             "agent": AGENT_VERSION,
             "system": self.system.describe(),
             "hostName": self.system.host_name(),
-            "features": (FEATURES if self.jobs else []) + (["clipboard"] if self.clipboard else []) + (["file-drop"] if self.drops else []),
+            "features": (FEATURES if self.jobs else []) + (["clipboard"] if self.clipboard else [])
+            # The files arrive by a job.
+            + (["clipboard-files"] if self.clipboard and self.jobs else []) + (["file-drop"] if self.drops else []),
         })
         self.report_addresses(always=True)
         self.report_setup(always=True)
@@ -2143,6 +2357,12 @@ class Agent:
         text = message.get("text")
         if self.clipboard and isinstance(text, str) and len(text.encode("utf-8")) <= MAX_LINE:
             self.clipboard.put(text)
+
+    def copy_files(self, message):
+        copy, items = message.get("copy"), message.get("items")
+        # Nothing but what is in a copy's folder.
+        if self.clipboard and self.jobs and is_drop(copy, items):
+            self.clipboard.put_files(copy, items)
 
     def set_clock(self, message):
         nanoseconds = message["nanoseconds"]
@@ -2909,14 +3129,16 @@ def main(arguments):
         log("SwiftVM guest agent %s, pretending, listening on %s, and on %s.jobs for jobs." % (AGENT_VERSION, arguments[1], arguments[1]))
     elif arguments == ["--accessibility-server"]:
         return accessibility_server()
-    elif arguments == ["--clipboard-watch"]:
-        return clipboard_watch()
-    elif arguments == ["--clipboard-event"]:
-        return clipboard_event()
-    elif arguments == ["--clipboard-x11-watch"]:
-        return clipboard_x11_watch()
+    elif arguments[:1] == ["--clipboard-watch"] and arguments[1:] in ([], ["--text-only"]):
+        return clipboard_watch(arguments[1:] == ["--text-only"])
+    elif arguments[:1] == ["--clipboard-event"] and arguments[1:] in ([], ["--text-only"]):
+        return clipboard_event(arguments[1:] == ["--text-only"])
+    elif arguments[:1] == ["--clipboard-x11-watch"] and arguments[1:] in ([], ["--text-only"]):
+        return clipboard_x11_watch(arguments[1:] == ["--text-only"])
     elif arguments == ["--clipboard-x11-copy"]:
         return clipboard_x11_copy()
+    elif len(arguments) == 2 and arguments[0] == "--clipboard-copy-files" and arguments[1] in ("x11", "x11-files", "wayland"):
+        return clipboard_copy_files(arguments[1])
     elif len(arguments) == 2 and arguments[0] == "--drop-x11":
         return drop_x11(arguments[1])
     elif arguments == ["--version"]:

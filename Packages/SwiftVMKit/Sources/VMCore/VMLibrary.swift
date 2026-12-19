@@ -33,6 +33,8 @@ public final class VMLibrary {
     @ObservationIgnored public var onGuestAgentChange: (@MainActor (VirtualMachine) -> Void)?
     /// Called with text that was copied in a machine's guest.
     @ObservationIgnored public var onGuestClipboard: (@MainActor (VirtualMachine, String) -> Void)?
+    /// Called with the paths of files that were copied in a machine's guest.
+    @ObservationIgnored public var onGuestClipboardFiles: (@MainActor (VirtualMachine, [String]) -> Void)?
     /// Called when a machine's guest asks for what is on this Mac's clipboard.
     @ObservationIgnored public var onGuestClipboardRequest: (@MainActor (VirtualMachine) -> Void)?
     /// Where a machine whose guest can't have its shared folders through a device gets them instead.
@@ -520,6 +522,7 @@ public final class VMLibrary {
         machine.onGuestAddressesChange = { [weak self] machine in self?.onGuestAddressesChange?(machine) }
         machine.onGuestAgentChange = { [weak self] machine in self?.onGuestAgentChange?(machine) }
         machine.onGuestClipboard = { [weak self] machine, text in self?.onGuestClipboard?(machine, text) }
+        machine.onGuestClipboardFiles = { [weak self] machine, paths in self?.onGuestClipboardFiles?(machine, paths) }
         machine.onGuestClipboardRequest = { [weak self] machine in self?.onGuestClipboardRequest?(machine) }
         machine.sharedFoldersPlace = { [weak self] machine in self?.sharedFoldersPlace?(machine) }
         machine.isStartAllowed = { [weak self] in self?.allowsStarting ?? true }

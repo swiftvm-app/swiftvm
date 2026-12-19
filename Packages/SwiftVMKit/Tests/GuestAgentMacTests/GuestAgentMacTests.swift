@@ -131,6 +131,7 @@ private final class PretendPasteboard: AgentPasteboard, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     private var contents: String?
+    private var copiedFiles: [URL]?
     private var readCount = 0
 
     var changeCount: Int { lock.withLock { count } }
@@ -144,15 +145,30 @@ private final class PretendPasteboard: AgentPasteboard, @unchecked Sendable {
     var reads: Int { lock.withLock { readCount } }
     /// What is on the clipboard, without that counting as a read.
     var current: String? { lock.withLock { contents } }
+    var files: [URL]? { lock.withLock { copiedFiles } }
 
     func setText(_ text: String) {
         copy(text)
+    }
+
+    func setFiles(_ files: [URL]) {
+        copy(files)
     }
 
     /// Someone copies something. `nil` is something that isn't text, such as a picture.
     func copy(_ text: String?) {
         lock.withLock {
             contents = text
+            copiedFiles = nil
+            count += 1
+        }
+    }
+
+    /// Someone copies files, which come with their names as text, as Finder copies them.
+    func copy(_ files: [URL]) {
+        lock.withLock {
+            contents = files.map(\.lastPathComponent).joined(separator: "\r")
+            copiedFiles = files
             count += 1
         }
     }
@@ -468,6 +484,11 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         #expect(await session.receive(HostMessage.self) == .clipboard(text: "more from the Mac"))
         session.send(AgentMessage.clipboard(text: "copied in the guest"))
         #expect(await app.receive(AgentMessage.self) == .clipboard(text: "copied in the guest"))
+        let copy = HostMessage.clipboardFiles(copy: UUID().uuidString, items: [DroppedItem(name: "report.txt", isFolder: false)])
+        app.send(copy)
+        #expect(await session.receive(HostMessage.self) == copy)
+        session.send(AgentMessage.clipboardFiles(paths: ["/Users/username/Desktop/notes.txt"]))
+        #expect(await app.receive(AgentMessage.self) == .clipboardFiles(paths: ["/Users/username/Desktop/notes.txt"]))
 
         // The session has nothing else to say to the app: it can't answer for the agent, or pass for it.
         session.send(AgentMessage.result(GuestRequestResult(id: 2, ok: true)))
@@ -635,8 +656,8 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         }
     }
 
-    private func makeSession(_ lines: Lines) -> SessionAgent {
-        SessionAgent(pasteboard: pasteboard, queue: queue, lookInterval: 0.01, retryInterval: 0.02) { lines.next() }
+    private func makeSession(_ lines: Lines, home: URL = FileManager.default.temporaryDirectory) -> SessionAgent {
+        SessionAgent(pasteboard: pasteboard, queue: queue, home: home, lookInterval: 0.01, retryInterval: 0.02) { lines.next() }
     }
 
     @Test func tellsWhatIsCopiedHere() async {
@@ -687,6 +708,48 @@ private func eventually(within timeout: Duration = .seconds(5), _ condition: () 
         // What the user copies afterwards is news again.
         pasteboard.copy("an answer")
         #expect(await daemon.receive(AgentMessage.self) == .clipboard(text: "an answer"))
+    }
+
+    @Test func sharesCopiedFilesBothWays() async throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "swiftvm-home-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let folders = home.appending(path: GuestClipboardFolder.macOS)
+        // Copies are named in the order they are made.
+        let earlier = folders.appending(path: "0000000000000001-\(UUID())")
+        let copy = "0000000000000002-\(UUID())"
+        let later = folders.appending(path: "0000000000000003-\(UUID())")
+        try FileManager.default.createDirectory(at: earlier, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: later, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folders.appending(path: "\(copy)/Folder"), withIntermediateDirectories: true)
+        try Data("report".utf8).write(to: folders.appending(path: "\(copy)/report.txt"))
+        let lines = Lines()
+        let daemon = lines.add()
+        defer { daemon.hangUp() }
+        let session = makeSession(lines, home: home)
+        session.start()
+
+        // Files copied here go as where they are, and not as their names.
+        pasteboard.copy([URL(fileURLWithPath: "/Users/username/Desktop/notes.txt"), URL(fileURLWithPath: "/Users/username/My Folder")])
+        #expect(await daemon.receive(AgentMessage.self) == .clipboardFiles(paths: ["/Users/username/Desktop/notes.txt", "/Users/username/My Folder"]))
+
+        // Files that arrived from the Mac go on the clipboard, which isn't news for the Mac, and the copies
+        // before them go. One made since may still be arriving.
+        let items = [DroppedItem(name: "report.txt", isFolder: false), DroppedItem(name: "Folder", isFolder: true)]
+        daemon.send(HostMessage.clipboardFiles(copy: copy, items: items))
+        #expect(await eventually { pasteboard.files?.map(\.lastPathComponent) == ["report.txt", "Folder"] })
+        #expect(pasteboard.files?.allSatisfy { $0.path.hasPrefix(folders.appending(path: copy).path) } == true)
+        #expect(await daemon.receive(AgentMessage.self, timeout: 0.2) == nil)
+        #expect(await eventually { !FileManager.default.fileExists(atPath: earlier.path) })
+        #expect(FileManager.default.fileExists(atPath: later.path))
+
+        // Nothing but what has arrived in a copy's folder.
+        let count = pasteboard.changeCount
+        daemon.send(HostMessage.clipboardFiles(copy: "..", items: [DroppedItem(name: "Library", isFolder: true)]))
+        daemon.send(HostMessage.clipboardFiles(copy: copy, items: [DroppedItem(name: "../\(copy)", isFolder: true)]))
+        daemon.send(HostMessage.clipboardFiles(copy: copy, items: [DroppedItem(name: "missing.txt", isFolder: false)]))
+        daemon.send(HostMessage.setClock(id: 1, nanoseconds: 1))
+        #expect(await daemon.receive(AgentMessage.self, timeout: 0.2) == nil)
+        #expect(pasteboard.changeCount == count)
     }
 
 }

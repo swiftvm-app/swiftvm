@@ -20,7 +20,7 @@ public enum GuestProtocol {
     public static let maximumLineLength = 256 * 1024
     /// The version of the agent for macOS guests that is built from these sources, as it reports it
     /// when it connects. The agent for Linux keeps its own, in its script.
-    public static let macAgentVersion = "1.9"
+    public static let macAgentVersion = "1.10"
 
     /// The time on this Mac, in nanoseconds since 1970, as the agent takes it for setting the guest's clock.
     public static func currentTimeInNanoseconds() -> Int64 {
@@ -37,6 +37,11 @@ public enum GuestFeature {
     /// ``AgentMessage/clipboard(text:)`` when text is copied, and the agent sends
     /// ``AgentMessage/clipboardRequest`` when it has a clipboard to fill.
     public static let clipboard = "clipboard"
+    /// Shares copied files as well, by an agent that shares the clipboard: it sends
+    /// ``AgentMessage/clipboardFiles(paths:)`` when files are copied, and takes
+    /// ``HostMessage/clipboardFiles(copy:items:)`` once files copied on the Mac have arrived by a
+    /// ``GuestJob/exec(_:)``, in the copy's folder under ``GuestClipboardFolder``.
+    public static let clipboardFiles = "clipboard-files"
     /// Answers ``HostMessage/setTimeZone(id:identifier:)``.
     public static let timeZone = "time-zone"
     /// Takes ``GuestJob``s on ``GuestProtocol/jobPort``, and runs commands: ``GuestJob/exec(_:)``.
@@ -453,6 +458,9 @@ public enum AgentMessage: Sendable, Hashable {
     case result(GuestRequestResult)
     /// Text was copied in the guest. Only from an agent that offers ``GuestFeature/clipboard``.
     case clipboard(text: String)
+    /// Files were copied in the guest, in place of text: the full paths of each. Only from an agent that
+    /// offers ``GuestFeature/clipboardFiles``.
+    case clipboardFiles(paths: [String])
     /// Someone has logged in at the guest's screen and has nothing from the Mac on their clipboard yet:
     /// the agent asks for what is on the Mac's. Nothing is kept in the guest for them in the meantime,
     /// so that what they get is what is on the Mac now, or nothing if it isn't shared any more.
@@ -491,6 +499,12 @@ public enum HostMessage: Sendable, Hashable {
     case setTimeZone(id: Int, identifier: String)
     /// Text was copied on the Mac. Only to an agent that offers ``GuestFeature/clipboard``.
     case clipboard(text: String)
+    /// Files were copied on the Mac, and have arrived in the copy's folder, named `copy` under
+    /// ``GuestClipboardFolder`` in the home folder of whoever is logged in at the screen. Put the items in
+    /// it on the clipboard, and delete the folders of the copies before: those whose names sort before
+    /// `copy`, byte by byte. A copy that sorts after it may still be arriving. Only to an agent that offers
+    /// ``GuestFeature/clipboardFiles``.
+    case clipboardFiles(copy: String, items: [DroppedItem])
     /// The window the guest is shown in is this large, in pixels, at this many pixels to a point.
     /// Only to an agent that offers ``GuestFeature/displaySize``.
     case displaySize(width: Int, height: Int, scale: Double)
@@ -536,7 +550,7 @@ public enum HostMessage: Sendable, Hashable {
     case unknown(type: String)
 }
 
-/// A file or folder dragged in from the Mac, by the name it has there.
+/// A file or folder dragged or copied in from the Mac, by the name it has there.
 public struct DroppedItem: Codable, Sendable, Hashable {
     /// A name, not a path: it has no slash, and isn't `.` or `..`.
     public var name: String
@@ -547,7 +561,7 @@ public struct DroppedItem: Codable, Sendable, Hashable {
         self.isFolder = isFolder
     }
 
-    /// Whether ``name`` names something in the drop's folder, and nothing outside it.
+    /// Whether ``name`` names something in the drop's or the copy's folder, and nothing outside it.
     public var hasPlainName: Bool {
         !name.isEmpty && name != "." && name != ".." && name.utf8.count <= 255 && !name.contains("/") && !name.contains("\0")
     }
@@ -571,11 +585,20 @@ public enum GuestDropFolder {
     }
 }
 
+/// Where the files copied on the Mac wait to be pasted, by system: a folder per copy in this folder of the
+/// home folder of whoever is logged in at the screen, named as a drop's is. The agent and the app both go
+/// by these.
+public enum GuestClipboardFolder {
+    public static let macOS = "Library/Caches/SwiftVM/Clipboard"
+    public static let linux = ".cache/swiftvm/clipboard"
+    public static let windows = #"AppData\Local\SwiftVM\Clipboard"#
+}
+
 // MARK: - Coding
 
 private enum MessageKey: String, CodingKey {
     case type, id, `protocol`, interfaces, nanoseconds, tag, mountPoint, identifier, text, folders, width, height, scale
-    case enabled, window, x, y, user, password, drop, items
+    case enabled, window, x, y, user, password, drop, items, copy, paths
 }
 
 /// A shared folder with a device of its own, as a Linux guest on QEMU has: a 9p device per folder.
@@ -606,6 +629,8 @@ extension AgentMessage: Codable {
             self = .result(try GuestRequestResult(from: decoder))
         case "clipboard":
             self = .clipboard(text: try container.decode(String.self, forKey: .text))
+        case "clipboard-files":
+            self = .clipboardFiles(paths: try container.decode([String].self, forKey: .paths))
         case "clipboard-request":
             self = .clipboardRequest
         case "setup":
@@ -638,6 +663,9 @@ extension AgentMessage: Codable {
         case .clipboard(let text):
             try container.encode("clipboard", forKey: .type)
             try container.encode(text, forKey: .text)
+        case .clipboardFiles(let paths):
+            try container.encode("clipboard-files", forKey: .type)
+            try container.encode(paths, forKey: .paths)
         case .clipboardRequest:
             try container.encode("clipboard-request", forKey: .type)
         case .setup(let status):
@@ -686,6 +714,11 @@ extension HostMessage: Codable {
             )
         case "clipboard":
             self = .clipboard(text: try container.decode(String.self, forKey: .text))
+        case "clipboard-files":
+            self = .clipboardFiles(
+                copy: try container.decode(String.self, forKey: .copy),
+                items: try container.decode([DroppedItem].self, forKey: .items)
+            )
         case "display-size":
             self = .displaySize(
                 width: try container.decode(Int.self, forKey: .width),
@@ -764,6 +797,10 @@ extension HostMessage: Codable {
         case .clipboard(let text):
             try container.encode("clipboard", forKey: .type)
             try container.encode(text, forKey: .text)
+        case .clipboardFiles(let copy, let items):
+            try container.encode("clipboard-files", forKey: .type)
+            try container.encode(copy, forKey: .copy)
+            try container.encode(items, forKey: .items)
         case .displaySize(let width, let height, let scale):
             try container.encode("display-size", forKey: .type)
             try container.encode(width, forKey: .width)
@@ -824,7 +861,7 @@ extension HostMessage {
         case .setClock(let id, _), .mountSharedFolders(let id, _, _, _), .shutDown(let id), .setTimeZone(let id, _),
              .lock(let id), .unlock(let id, _, _), .dropFiles(let id, _, _), .cancelDrop(let id, _):
             id
-        case .hello, .clipboard, .displaySize, .seamless, .activateWindow, .hitTest, .pointerHandoff,
+        case .hello, .clipboard, .clipboardFiles, .displaySize, .seamless, .activateWindow, .hitTest, .pointerHandoff,
              .moveWindow, .resizeWindow, .unknown:
             nil
         }
@@ -855,7 +892,12 @@ public enum GuestMessageCoding {
     public static func clipboardLine<Message: Encodable>(_ text: String, as message: (String) -> Message) -> Data? {
         // Written down, text only gets longer: what is too long as it is needs no writing down to tell.
         guard text.utf8.count < GuestProtocol.maximumLineLength else { return nil }
-        let line = line(for: message(text))
+        return boundedLine(for: message(text))
+    }
+
+    /// The line that carries `message`, or `nil` when it is longer than a line may be.
+    public static func boundedLine<Message: Encodable>(for message: Message) -> Data? {
+        let line = line(for: message)
         return line.count < GuestProtocol.maximumLineLength ? line : nil
     }
 }

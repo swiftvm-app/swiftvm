@@ -1,5 +1,7 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
+import Synchronization
 import Testing
 @testable import VMCore
 
@@ -207,7 +209,6 @@ import Testing
         // has to have the name that the file arrives under.
         let precomposed = Array("R\u{E9}sum\u{E9}.txt".utf8)
         #expect(try FileDrop.items([file]).map { Array($0.name.utf8) } == [precomposed])
-        #expect(GuestFileCopy.arguments(packing: [file]).last.map { Array($0.utf8) } == Array("./".utf8) + precomposed)
     }
 
     @Test func itemsThatWouldLandInOnePlaceAreNotDropped() throws {
@@ -234,6 +235,9 @@ import Testing
         try Data("inside".utf8).write(to: mac.appending(path: "one/Folder/inside.txt"))
         let large = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) })
         try large.write(to: mac.appending(path: "two/-dashed"))
+        let accented = mac.appending(path: "two/Re\u{301}sume\u{301}.txt")
+        try Data("accented".utf8).write(to: accented)
+        let archive = Mutex(Data())
 
         var descriptors: [Int32] = [0, 0]
         #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0)
@@ -247,6 +251,7 @@ import Testing
             tar.standardInput = input
             try? tar.run()
             while let frame = try? JobFrame.read(from: agent), frame.kind == .input, !frame.payload.isEmpty {
+                archive.withLock { $0.append(frame.payload) }
                 input.fileHandleForWriting.write(frame.payload)
             }
             try? input.fileHandleForWriting.close()
@@ -255,10 +260,100 @@ import Testing
             close(agent)
         }
         let connection = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
-        try await GuestFileCopy.send([mac.appending(path: "one/Folder"), mac.appending(path: "two/-dashed")], over: connection)
+        try await GuestFileCopy.send([mac.appending(path: "one/Folder"), mac.appending(path: "two/-dashed"), accented], over: connection)
 
         #expect(try Data(contentsOf: guest.appending(path: "Folder/inside.txt")) == Data("inside".utf8))
         #expect(try Data(contentsOf: guest.appending(path: "-dashed")) == large)
+        // Under the name the guest is told, with its accents together with their letters: Linux takes the
+        // two for different names.
+        let bytes = archive.withLock { $0 }
+        #expect(bytes.range(of: Data("./R\u{E9}sum\u{E9}.txt".utf8)) != nil)
+        #expect(bytes.range(of: Data("./Re\u{301}sume\u{301}.txt".utf8)) == nil)
+    }
+
+    enum Packing: CaseIterable, Sendable {
+        case withinTheLimit, beyondTheLimit, outOfTheFolder
+    }
+
+    @Test(arguments: Packing.allCases) func filesFromAGuestArriveOnlyInTheFolderAndWithinTheLimit(_ packing: Packing) async throws {
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "swiftvm-copy-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let guest = scratch.appending(path: "guest")
+        let mac = scratch.appending(path: "mac/copy")
+        try FileManager.default.createDirectory(at: guest.appending(path: "Folder"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mac, withIntermediateDirectories: true)
+        let large = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) })
+        try large.write(to: guest.appending(path: "Folder/large.bin"))
+        try Data("notes".utf8).write(to: guest.appending(path: "notes.txt"))
+
+        var descriptors: [Int32] = [0, 0]
+        #expect(socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0)
+        let agent = descriptors[1]
+        // The Mac's end may give up on the archive while the agent's still writes it: the writes fail.
+        var on: Int32 = 1
+        #expect(setsockopt(agent, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) == 0)
+        // An archive that would put its files beside the folder names them with `../`.
+        let arguments = (packing == .outOfTheFolder ? ["-P", "-s", ",^\\./,../,"] : []) + ["-cf", "-", "./Folder", "./notes.txt"]
+        // The agent's end, on a thread of its own: the guest's tar packs the files, and the job ends as it does.
+        Thread.detachNewThread {
+            let tar = Process()
+            tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            tar.currentDirectoryURL = guest
+            tar.arguments = arguments
+            let output = Pipe()
+            tar.standardOutput = output
+            try? tar.run()
+            while let chunk = try? output.fileHandleForReading.read(upToCount: 65536), !chunk.isEmpty {
+                JobFrame.write(.output, chunk, to: agent)
+            }
+            tar.waitUntilExit()
+            JobFrame.write(.end, JobFrame.end(JobEnd(status: tar.terminationStatus)).payload, to: agent)
+            close(agent)
+        }
+        let connection = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
+
+        if packing == .withinTheLimit {
+            try await GuestFileCopy.receive(over: connection, into: mac, limit: 1_000_000)
+            #expect(try Data(contentsOf: mac.appending(path: "Folder/large.bin")) == large)
+            #expect(try Data(contentsOf: mac.appending(path: "notes.txt")) == Data("notes".utf8))
+        } else {
+            await #expect(throws: GuestJobError.self) {
+                try await GuestFileCopy.receive(over: connection, into: mac, limit: packing == .beyondTheLimit ? 100_000 : 1_000_000)
+            }
+            #expect(!FileManager.default.fileExists(atPath: scratch.appending(path: "mac/notes.txt").path))
+        }
+    }
+
+    struct Place: Sendable, CustomTestStringConvertible {
+        var path: String
+        var family: GuestFamily
+        var folder: String?
+        var name: String?
+
+        var testDescription: String { path }
+    }
+
+    @Test(arguments: [
+        Place(path: "/home/username/Desktop/notes.txt", family: .linux, folder: "/home/username/Desktop", name: "notes.txt"),
+        Place(path: "/notes.txt", family: .macOS, folder: "/", name: "notes.txt"),
+        Place(path: #"C:\Users\username\Desktop\Folder"#, family: .windows, folder: #"C:\Users\username\Desktop"#, name: "Folder"),
+        Place(path: #"C:\notes.txt"#, family: .windows, folder: #"C:\"#, name: "notes.txt"),
+        Place(path: #"\\server\share\notes.txt"#, family: .windows, folder: #"\\server\share"#, name: "notes.txt"),
+        // Nothing but the full path of something in a folder: a path from the guest leads nowhere else.
+        Place(path: "notes.txt", family: .linux),
+        Place(path: "Desktop/notes.txt", family: .macOS),
+        Place(path: "/home/username/..", family: .linux),
+        Place(path: "/home/username/", family: .linux),
+        Place(path: "/", family: .macOS),
+        Place(path: #"C:notes.txt"#, family: .windows),
+        Place(path: #"Desktop\notes.txt"#, family: .windows),
+        Place(path: #"C:\Users\.."#, family: .windows),
+        Place(path: #"C:\Users\username\Desktop\notes.txt"#, family: .linux),
+    ])
+    func aGuestsPathIsTakenApartIntoItsFolderAndName(_ place: Place) {
+        let found = GuestFileCopy.place(of: place.path, on: place.family)
+        #expect(found?.folder == place.folder)
+        #expect(found?.name == place.name)
     }
 }
 

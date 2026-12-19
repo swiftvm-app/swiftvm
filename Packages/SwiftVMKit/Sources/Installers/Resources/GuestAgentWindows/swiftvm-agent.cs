@@ -39,7 +39,7 @@ namespace SwiftVM
 {
     static class Program
     {
-        public const string Version = "1.11";
+        public const string Version = "1.12";
         public const string ServiceName = "SwiftVMAgent";
         public const string PortName = @"\\.\Global\org.swiftvm.agent";
         public const string SessionPipe = "swiftvm-agent-session";
@@ -269,6 +269,12 @@ namespace SwiftVM
         public void GuestCopied(string text)
         {
             foreach (var line in Lines()) line.SendClipboard(text);
+        }
+
+        /// The same for files copied in the guest, by their paths.
+        public void GuestCopiedFiles(object[] paths)
+        {
+            foreach (var line in Lines()) line.SendClipboardFiles(paths);
         }
 
         public void SessionWantsClipboard()
@@ -857,7 +863,7 @@ namespace SwiftVM
     /// The conversation on port 717: a hello each way, then requests from the Mac and news from here.
     class AgentLine
     {
-        const int LineLimit = 256 * 1024;
+        public const int LineLimit = 256 * 1024;
         readonly Connection connection;
         readonly Agent agent;
         readonly object writeGate = new object();
@@ -952,6 +958,9 @@ namespace SwiftVM
                     case "clipboard":
                         agent.Session.SetClipboard(Json.String(message, "text") ?? "");
                         break;
+                    case "clipboard-files":
+                        agent.Session.SetClipboardFiles(Json.String(message, "copy"), message.ContainsKey("items") ? message["items"] as object[] : null);
+                        break;
                     case "display-size":
                         agent.Session.SetDisplaySize(Json.Number(message, "width") ?? 0,
                             Json.Number(message, "height") ?? 0, Json.RealNumber(message, "scale") ?? 0);
@@ -1030,6 +1039,15 @@ namespace SwiftVM
             try { Send(message); } catch (Exception) { }
         }
 
+        public void SendClipboardFiles(object[] paths)
+        {
+            if (!sharesClipboard) return;
+            var message = new Dictionary<string, object>();
+            message["type"] = "clipboard-files";
+            message["paths"] = paths;
+            try { Send(message); } catch (Exception) { }
+        }
+
         public bool ShowsWindows
         {
             get { return showsWindows; }
@@ -1103,7 +1121,7 @@ namespace SwiftVM
             string architecture = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
             if (architecture != null) system["architecture"] = architecture.ToLowerInvariant();
 
-            var features = new List<object> { "clipboard", "time-zone", "exec", "input", "accessibility", "display-size", "seamless", "native-pointer", "file-drop" };
+            var features = new List<object> { "clipboard", "time-zone", "exec", "input", "accessibility", "display-size", "seamless", "native-pointer", "file-drop", "clipboard-files" };
             if (HasResizableDisplayDriver()) features.Add("resizable-display");
             if (HasDisplayDriver("viogpu3d.inf_*")) features.Add("accelerated-display");
             if (HasLiveDisplayResize()) features.Add("live-display-resize");
@@ -2041,6 +2059,10 @@ namespace SwiftVM
                 case "clipboard":
                     agent.GuestCopied(Json.String(message, "text") ?? "");
                     break;
+                case "clipboard-files":
+                    var paths = message.ContainsKey("paths") ? message["paths"] as object[] : null;
+                    if (paths != null && paths.Length > 0 && paths.All(path => path is string)) agent.GuestCopiedFiles(paths);
+                    break;
                 case "clipboard-request":
                     lock (gate) hasClipboardToFill = true;
                     agent.SessionWantsClipboard();
@@ -2075,6 +2097,26 @@ namespace SwiftVM
             var message = new Dictionary<string, object>();
             message["type"] = "clipboard";
             message["text"] = text;
+            lock (gate) hasClipboardToFill = false;
+            Send(message);
+        }
+
+        /// Has the session half put on its clipboard the files copied on the Mac, which have arrived in the
+        /// copy's folder in the profile of whoever is logged in.
+        public void SetClipboardFiles(string copy, object[] items)
+        {
+            // Files copied in while nobody was logged in were unpacked in SYSTEM's own profile, where no
+            // clipboard has them. A large copy takes a while to delete.
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { Directory.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"AppData\Local\SwiftVM\Clipboard"), true); }
+                catch (Exception) { }
+            });
+            if (copy == null || items == null) return;
+            var message = new Dictionary<string, object>();
+            message["type"] = "clipboard-files";
+            message["copy"] = copy;
+            message["items"] = items;
             lock (gate) hasClipboardToFill = false;
             Send(message);
         }
@@ -2287,6 +2329,8 @@ namespace SwiftVM
         static FileDrops drops;
         static readonly object writeGate = new object();
         static string lastFromMac;
+        /// The paths of the files from the Mac last put on the clipboard, one to a line.
+        static string lastFilesFromMac;
 
         public static int Run()
         {
@@ -2344,7 +2388,11 @@ namespace SwiftVM
                                     // Windows' own line breaks, which is what its clipboard hands back.
                                     string text = (Json.String(message, "text") ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
                                     lastFromMac = text;
+                                    lastFilesFromMac = null;
                                     window.Set(text);
+                                    break;
+                                case "clipboard-files":
+                                    TakeFiles(window, Json.String(message, "copy"), message.ContainsKey("items") ? message["items"] as object[] : null);
                                     break;
                                 case "map-drive":
                                     var answer = new Dictionary<string, object>();
@@ -2445,6 +2493,60 @@ namespace SwiftVM
             Send(message);
         }
 
+        /// Files were copied: they go as where they are, and the Mac copies them from there. Says whether a
+        /// message can name them all.
+        public static bool CopiedFiles(string[] paths)
+        {
+            var message = new Dictionary<string, object>();
+            message["type"] = "clipboard-files";
+            message["paths"] = paths;
+            // The Mac counts a line's bytes, not its characters.
+            if (Encoding.UTF8.GetByteCount(Json.Write(message)) >= AgentLine.LineLimit) return false;
+            if (string.Join("\n", paths) != lastFilesFromMac) Send(message);
+            return true;
+        }
+
+        /// Puts on the clipboard the files copied on the Mac, which have arrived in the copy's folder, and
+        /// deletes the folders of the copies before.
+        static void TakeFiles(ClipboardWindow window, string copy, object[] items)
+        {
+            // Nothing but what is in a copy's folder.
+            if (!FileDrops.IsDrop(copy) || items == null || items.Length == 0) return;
+            // As the Mac has it, which unpacks the files there.
+            string folders = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), @"AppData\Local\SwiftVM\Clipboard");
+            var paths = new string[items.Length];
+            for (int index = 0; index < items.Length; index++)
+            {
+                var item = items[index] as Dictionary<string, object>;
+                string name = item == null ? null : Json.String(item, "name");
+                if (!FileDrops.IsName(name)) return;
+                paths[index] = Path.Combine(folders, copy, name);
+                if (!File.Exists(paths[index]) && !Directory.Exists(paths[index])) return;
+            }
+            lastFilesFromMac = string.Join("\n", paths);
+            lastFromMac = null;
+            // Pasting files copies them, and what was pasted before has been, once the clipboard has these
+            // instead. A newer copy may be arriving already: older ones are those whose names sort before.
+            // A large copy takes a while to delete, and the Mac's messages don't wait for it.
+            window.SetFiles(paths, delegate
+            {
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try
+                    {
+                        foreach (string folder in Directory.GetDirectories(folders))
+                        {
+                            if (string.CompareOrdinal(Path.GetFileName(folder), copy) >= 0) continue;
+                            try { Directory.Delete(folder, true); } catch (Exception) { }
+                        }
+                    }
+                    catch (Exception)
+                    {
+                    }
+                });
+            });
+        }
+
         public static void Send(Dictionary<string, object> message)
         {
             lock (writeGate)
@@ -2482,13 +2584,42 @@ namespace SwiftVM
                 }, null);
             }
 
+            /// Puts the files at `paths` on the clipboard, and then calls `whenSet`, unless Windows wouldn't.
+            public void SetFiles(string[] paths, Action whenSet)
+            {
+                context.Post(delegate
+                {
+                    try
+                    {
+                        var files = new System.Collections.Specialized.StringCollection();
+                        files.AddRange(paths);
+                        Clipboard.SetFileDropList(files);
+                    }
+                    catch (Exception)
+                    {
+                        return;
+                    }
+                    whenSet();
+                }, null);
+            }
+
             protected override void WndProc(ref Message message)
             {
                 if (message.Msg == ClipboardUpdate)
                 {
                     try
                     {
-                        if (Clipboard.ContainsText()) Copied(Clipboard.GetText());
+                        // Explorer puts the files' names on as text as well, which the files go before. Too many
+                        // to name in a message, they go as that text.
+                        bool named = false;
+                        if (Clipboard.ContainsFileDropList())
+                        {
+                            var files = Clipboard.GetFileDropList();
+                            var paths = new string[files.Count];
+                            files.CopyTo(paths, 0);
+                            named = paths.Length > 0 && CopiedFiles(paths);
+                        }
+                        if (!named && Clipboard.ContainsText()) Copied(Clipboard.GetText());
                     }
                     catch (Exception)
                     {
@@ -2690,12 +2821,12 @@ namespace SwiftVM
         }
 
         /// Letters, digits and dashes, as in a UUID.
-        static bool IsDrop(string name)
+        public static bool IsDrop(string name)
         {
             return name != null && name.Length >= 1 && name.Length <= 64 && name.All(c => c < 128 && (char.IsLetterOrDigit(c) || c == '-'));
         }
 
-        static bool IsName(string name)
+        public static bool IsName(string name)
         {
             return !string.IsNullOrEmpty(name) && name.Length <= 255 && name.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
                 && !name.EndsWith(".") && !name.EndsWith(" ");

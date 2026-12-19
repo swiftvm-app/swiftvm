@@ -1,6 +1,7 @@
 import Foundation
 import GuestChannel
 import Synchronization
+import SwiftVMProtocol
 
 extension VirtualMachine {
     /// Copies files and folders from this Mac into a folder in the guest, under their own names, as `cp -R`
@@ -39,6 +40,60 @@ extension VirtualMachine {
             }
         }
     }
+
+    /// Copies files and folders from this Mac into the guest for its clipboard, under their own names: into
+    /// the folder of the copy, named `copy` under ``GuestClipboardFolder`` in the home folder of whoever is
+    /// logged in at the guest's screen. The names in the archive begin with that folder, which unpacking it
+    /// makes. Calling it off stops the copy where it is.
+    func copyIntoGuestClipboard(_ files: [URL], copy: String) async throws {
+        let unpack = ["/bin/sh", "-c", "exec tar --no-same-owner -xf -"]
+        let (folder, command) = switch configuration.os.family {
+        case .macOS: (GuestClipboardFolder.macOS, unpack)
+        case .linux: (GuestClipboardFolder.linux, unpack)
+        // An archive's names have slashes, whatever the system.
+        case .windows: (GuestClipboardFolder.windows.replacingOccurrences(of: #"\"#, with: "/"), ["tar.exe", "-xf", "-"])
+        }
+        try await GuestFileCopy.send(files, under: folder + "/" + copy, over: openJob(.exec(.init(arguments: command))))
+    }
+
+    /// Copies the files and folders at `paths` in the guest into `folder` on this Mac, under their own
+    /// names, and returns where each is. The guest's `tar` packs them, and gives up once the archive is
+    /// longer than `limit` bytes. Calling it off stops the copy where it is.
+    func copyOutOfGuest(_ paths: [String], into folder: URL, limit: Int) async throws -> [URL] {
+        let family = configuration.os.family
+        var names: [String] = []
+        var taken = Set<String>()
+        var arguments: [String] = []
+        for path in paths {
+            // Two names that this Mac's file systems take for one would land in one place.
+            guard let place = GuestFileCopy.place(of: path, on: family),
+                  taken.insert(place.name.folding(options: .caseInsensitive, locale: nil)).inserted
+            else {
+                throw GuestJobError.refused("The guest named files that can't be copied to this Mac together.")
+            }
+            names.append(place.name)
+            // `./` keeps a name that begins with a dash from reading as an option.
+            arguments += ["-C", place.folder, "./" + place.name]
+        }
+        let pack: GuestJob.Exec = switch family {
+        // macOS keeps its tar from adding files of its own with these.
+        case .macOS:
+            .init(
+                arguments: ["/bin/sh", "-c", #"exec tar --no-xattrs --no-mac-metadata -cf - "$@""#, "swiftvm-clipboard"] + arguments,
+                environment: ["COPYFILE_DISABLE": "1"]
+            )
+        case .linux: .init(arguments: ["/bin/sh", "-c", #"exec tar -cf - "$@""#, "swiftvm-clipboard"] + arguments)
+        case .windows: .init(arguments: ["tar.exe", "-cf", "-"] + arguments)
+        }
+        try await GuestFileCopy.receive(over: openJob(.exec(pack)), into: folder, limit: limit)
+        // The archive is the guest's word: only what was asked for is taken from it.
+        return try names.map { name in
+            let file = folder.appending(path: name)
+            var information = stat()
+            guard lstat(file.path, &information) == 0 else { throw GuestJobError.refused("The guest sent something else than what was asked for.") }
+            return file
+        }
+    }
 }
 
 /// An archive of files on this Mac, on its way to a command in the guest that unpacks it.
@@ -48,15 +103,33 @@ enum GuestFileCopy {
     /// As much of what `tar` says about files it couldn't read as is shown.
     private static let longestComplaint = 2000
 
-    /// The arguments for this Mac's `tar` that packs `files`: each from its own folder, under its own name.
-    static func arguments(packing files: [URL]) -> [String] {
-        var arguments = ["--no-xattrs", "--no-mac-metadata", "-cf", "-"]
-        for file in files {
-            // A `-C` among the names changes the folder for the names after it. `./` keeps a name
-            // that begins with a dash from reading as an option.
-            arguments += ["-C", file.deletingLastPathComponent().path, "./" + name(of: file)]
+    /// The arguments for this Mac's `tar` that packs the files named on its input, in `folder` when there is
+    /// one. The names aren't arguments: macOS hands a program its arguments with accents apart from their
+    /// letters, and they would arrive so.
+    private static func arguments(under folder: String?) -> [String] {
+        var arguments = ["--no-xattrs", "--no-mac-metadata"]
+        if let folder {
+            // Names begin with `./` here, and with the folder in the archive. A link's target stays as it is.
+            arguments += ["-s", ",^\\./,\(folder)/,S"]
         }
-        return arguments
+        return arguments + ["-T", "-", "-cf", "-"]
+    }
+
+    /// What this Mac's `tar` reads to pack `files`, a line each: each from its own folder, under its own name.
+    /// Throws for a name that a line can't hold.
+    static func names(packing files: [URL]) throws -> Data {
+        var lines: [String] = []
+        for file in files {
+            let folder = file.deletingLastPathComponent().path
+            let name = name(of: file)
+            // Tar takes either for the end of a line.
+            guard !(folder + name).unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) else {
+                throw GuestJobError.refused("“\(name)” can't be copied: its name or its folder's has a line break in it.")
+            }
+            // A `-C` line changes the folder for the names after it. `./` keeps a name from reading as one.
+            lines += ["-C", folder, "./" + name]
+        }
+        return Data(lines.map { $0 + "\n" }.joined().utf8)
     }
 
     /// The name `file` arrives under in the guest. Foundation hands a name's accents apart from their
@@ -66,23 +139,55 @@ enum GuestFileCopy {
         file.lastPathComponent.precomposedStringWithCanonicalMapping
     }
 
-    /// Packs `files` and sends them as the input of the job on `connection`, until the job ends.
-    static func send(_ files: [URL], over connection: FileHandle) async throws {
+    /// Where `path` in a guest of `family` is: the folder it is in, and its name there. `nil` for what isn't
+    /// the full path of something in a folder.
+    static func place(of path: String, on family: GuestFamily) -> (folder: String, name: String)? {
+        let separators: Set<Character> = family == .windows ? ["\\", "/"] : ["/"]
+        guard let last = path.lastIndex(where: separators.contains) else { return nil }
+        let name = String(path[path.index(after: last)...])
+        var folder = String(path[..<last])
+        guard DroppedItem(name: name, isFolder: false).hasPlainName else { return nil }
+        switch family {
+        case .windows:
+            // A drive, or a computer on the network: `C:` alone would be the folder last used there.
+            guard folder.contains(":") || path.hasPrefix(#"\\"#) else { return nil }
+            if folder.hasSuffix(":") { folder += #"\"# }
+        case .macOS, .linux:
+            guard path.hasPrefix("/") else { return nil }
+            if folder.isEmpty { folder = "/" }
+        }
+        return (folder, name)
+    }
+
+    /// Packs `files` and sends them as the input of the job on `connection`, until the job ends. With a
+    /// `folder`, the names in the archive begin with it.
+    static func send(_ files: [URL], under folder: String? = nil, over connection: FileHandle) async throws {
         let descriptor = connection.fileDescriptor
         _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
+        let names = try names(packing: files)
+        let list = Pipe()
         let archive = Pipe()
         let complaints = Pipe()
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
-        tar.arguments = arguments(packing: files)
+        tar.arguments = arguments(under: folder)
         tar.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
-        tar.standardInput = FileHandle.nullDevice
+        tar.standardInput = list
         tar.standardOutput = archive
         tar.standardError = complaints
         try tar.run()
         // The pipes' other ends are tar's alone, so that tar's end is the end of what they carry.
+        try list.fileHandleForReading.close()
         try archive.fileHandleForWriting.close()
         try complaints.fileHandleForWriting.close()
+        let input = list.fileHandleForWriting
+        _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
+        // Tar reads the names as it packs, and a long list doesn't fit in the pipe at once. A tar that
+        // ends before it has read them all says why.
+        Thread.detachNewThread {
+            try? input.write(contentsOf: names)
+            try? input.close()
+        }
 
         let outcome: Result<Void, any Error> = await withTaskCancellationHandler {
             // The archive is passed on, and the job read, by threads of their own: not the main actor,
@@ -148,6 +253,83 @@ enum GuestFileCopy {
             let text = said.text.withLock { String(decoding: $0.prefix(longestComplaint), as: UTF8.self) }
             let complaint = ShownText.line(text, limit: GuestJobError.longestReason)
             return .failure(GuestJobError.refused(complaint.isEmpty ? "Some of the files couldn't be read on this Mac." : complaint))
+        }
+        return .success(())
+    }
+
+    /// Unpacks into `folder` the archive that the job on `connection` packs in the guest, until the job
+    /// ends. This Mac's `tar` unpacks nothing outside the folder: no name that begins at the top of the
+    /// disk or goes up with `..`, and nothing by way of a link. Gives up once the archive is longer than
+    /// `limit` bytes.
+    static func receive(over connection: FileHandle, into folder: URL, limit: Int) async throws {
+        let descriptor = connection.fileDescriptor
+        let archive = Pipe()
+        let tar = Process()
+        tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        tar.arguments = ["-xf", "-", "-C", folder.path]
+        tar.standardInput = archive
+        tar.standardOutput = FileHandle.nullDevice
+        tar.standardError = FileHandle.nullDevice
+        try tar.run()
+        // The pipe's other end is tar's alone, so that tar sees the archive end when this end closes.
+        try archive.fileHandleForReading.close()
+        let input = archive.fileHandleForWriting
+        _ = fcntl(input.fileDescriptor, F_SETNOSIGPIPE, 1)
+
+        let outcome: Result<Void, any Error> = await withTaskCancellationHandler {
+            // The job is read, and the archive passed on, by a thread of its own: not the main actor, and
+            // none of the few that everything else that waits here shares.
+            await withCheckedContinuation { continuation in
+                Thread.detachNewThread {
+                    continuation.resume(returning: unpack(from: descriptor, into: input, by: tar, limit: limit))
+                }
+            }
+        } onCancel: {
+            shutdown(descriptor, SHUT_RDWR)
+            tar.terminate()
+        }
+        try Task.checkCancellation()
+        try withExtendedLifetime(connection) { try outcome.get() }
+    }
+
+    /// Passes the job's output on to `tar` until the job ends, and waits for `tar`.
+    private static func unpack(from descriptor: Int32, into input: FileHandle, by tar: Process, limit: Int) -> Result<Void, any Error> {
+        var received = 0
+        var end: JobEnd?
+        var isTaking = true
+        while end == nil, received <= limit, let frame = try? JobFrame.read(from: descriptor) {
+            switch frame.kind {
+            case .output:
+                received += frame.payload.count
+                // A tar that gave up takes no more. How it ended says why.
+                if isTaking, received <= limit, (try? input.write(contentsOf: frame.payload)) == nil {
+                    isTaking = false
+                }
+            case .end:
+                end = frame.end ?? .success
+            case .input, .errorOutput:
+                break
+            }
+        }
+        try? input.close()
+        if end == nil {
+            tar.terminate()
+        }
+        tar.waitUntilExit()
+        guard received <= limit else {
+            return .failure(GuestJobError.refused("The files copied in the guest are more than can be copied to this Mac at once."))
+        }
+        guard let end else {
+            return .failure(GuestJobError.refused("The connection to the guest was lost before the files were all here."))
+        }
+        if let error = end.shownError {
+            return .failure(GuestJobError.refused(error))
+        }
+        guard end.status == 0 else {
+            return .failure(GuestJobError.refused("The guest couldn't pack the files (tar ended with \(end.status.map(String.init) ?? "a signal"))."))
+        }
+        guard tar.terminationReason == .exit, tar.terminationStatus == 0 else {
+            return .failure(GuestJobError.refused("The files from the guest couldn't be unpacked on this Mac."))
         }
         return .success(())
     }
