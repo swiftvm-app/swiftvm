@@ -2522,23 +2522,25 @@ namespace SwiftVM
             }
             lastFilesFromMac = string.Join("\n", paths);
             lastFromMac = null;
-            window.SetFiles(paths);
-            // Pasting files copies them, and what was pasted before has been. Those copied since would be
-            // deleted as they arrive: they come after their message. A large copy takes a while to delete,
-            // and the Mac's messages don't wait for it.
-            ThreadPool.QueueUserWorkItem(delegate
+            // Pasting files copies them, and what was pasted before has been, once the clipboard has these
+            // instead. A newer copy may be arriving already: older ones are those whose names sort before.
+            // A large copy takes a while to delete, and the Mac's messages don't wait for it.
+            window.SetFiles(paths, delegate
             {
-                try
+                ThreadPool.QueueUserWorkItem(delegate
                 {
-                    foreach (string folder in Directory.GetDirectories(folders))
+                    try
                     {
-                        if (string.Equals(Path.GetFileName(folder), copy, StringComparison.OrdinalIgnoreCase)) continue;
-                        try { Directory.Delete(folder, true); } catch (Exception) { }
+                        foreach (string folder in Directory.GetDirectories(folders))
+                        {
+                            if (string.CompareOrdinal(Path.GetFileName(folder), copy) >= 0) continue;
+                            try { Directory.Delete(folder, true); } catch (Exception) { }
+                        }
                     }
-                }
-                catch (Exception)
-                {
-                }
+                    catch (Exception)
+                    {
+                    }
+                });
             });
         }
 
@@ -2579,7 +2581,8 @@ namespace SwiftVM
                 }, null);
             }
 
-            public void SetFiles(string[] paths)
+            /// Puts the files at `paths` on the clipboard, and then calls `whenSet`, unless Windows wouldn't.
+            public void SetFiles(string[] paths, Action whenSet)
             {
                 context.Post(delegate
                 {
@@ -2591,7 +2594,9 @@ namespace SwiftVM
                     }
                     catch (Exception)
                     {
+                        return;
                     }
+                    whenSet();
                 }, null);
             }
 

@@ -501,7 +501,8 @@ public enum HostMessage: Sendable, Hashable {
     case clipboard(text: String)
     /// Files were copied on the Mac, and have arrived in the copy's folder, named `copy` under
     /// ``GuestClipboardFolder`` in the home folder of whoever is logged in at the screen. Put the items in
-    /// it on the clipboard, and delete the folders of the copies before. Only to an agent that offers
+    /// it on the clipboard, and delete the folders of the copies before: those whose names sort before
+    /// `copy`, byte by byte. A copy that sorts after it may still be arriving. Only to an agent that offers
     /// ``GuestFeature/clipboardFiles``.
     case clipboardFiles(copy: String, items: [DroppedItem])
     /// The window the guest is shown in is this large, in pixels, at this many pixels to a point.

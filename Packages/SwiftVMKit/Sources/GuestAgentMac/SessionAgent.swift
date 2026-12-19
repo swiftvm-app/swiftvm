@@ -188,10 +188,10 @@ final class SessionAgent: @unchecked Sendable {
         guard files.allSatisfy({ lstat($0.path, &information) == 0 }) else { return }
         pasteboard.setFiles(files)
         seenChangeCount = pasteboard.changeCount
-        // Pasting files copies them, and what was pasted before has been. Those copied since would be
-        // deleted as they arrive: they come after their message. A large copy takes a while to delete.
-        let older = (try? FileManager.default.contentsOfDirectory(at: clipboardFolders, includingPropertiesForKeys: nil)) ?? []
-        let others = older.filter { $0.lastPathComponent != copy }
+        // Pasting files copies them, and what was pasted before has been. A newer copy may be arriving
+        // already: older ones are those whose names sort before. A large copy takes a while to delete.
+        let folders = (try? FileManager.default.contentsOfDirectory(at: clipboardFolders, includingPropertiesForKeys: nil)) ?? []
+        let others = folders.filter { Array($0.lastPathComponent.utf8).lexicographicallyPrecedes(Array(copy.utf8)) }
         Thread.detachNewThread {
             for other in others {
                 try? FileManager.default.removeItem(at: other)
@@ -204,12 +204,12 @@ final class SessionAgent: @unchecked Sendable {
         guard changeCount != seenChangeCount else { return }
         seenChangeCount = changeCount
         guard let daemon else { return }
-        // Files go as where they are: the Mac copies them from there. Text that is too long for a message,
-        // and what isn't text or files at all, stays here.
-        if let files = pasteboard.files {
-            if let line = GuestMessageCoding.boundedLine(for: AgentMessage.clipboardFiles(paths: files.map(\.path))) {
-                daemon.send(line)
-            }
+        // Files go as where they are: the Mac copies them from there. Too many to name in a message, they
+        // go as the text copied with them. Text that is too long for a message, and what isn't text or
+        // files at all, stays here.
+        if let files = pasteboard.files,
+           let line = GuestMessageCoding.boundedLine(for: AgentMessage.clipboardFiles(paths: files.map(\.path))) {
+            daemon.send(line)
             return
         }
         guard let text = pasteboard.text, !text.isEmpty,

@@ -91,11 +91,12 @@ public final class ClipboardSharing {
     /// The Mac's last clipboard change dealt with for each guest. A counter, not the copied text:
     /// two copies of the same text are still separate changes.
     private var seenChangeCounts: [UUID: Int] = [:]
-    /// The copies of files from this Mac on their way into each guest. Anything newer calls one off.
-    private var deliveries: [UUID: Task<Void, Never>] = [:]
-    /// The copy of files from a guest on its way to this Mac's clipboard, and the Mac's clipboard change it
-    /// is to follow. Anything newer calls it off.
-    private var fetch: (task: Task<Void, Never>, changeCount: Int)?
+    /// The copies of files from this Mac on their way into each guest, and the Mac's clipboard change each
+    /// is of. A guest has dealt with the change once its copy has arrived. Anything newer calls one off.
+    private var deliveries: [UUID: (task: Task<Void, Never>, changeCount: Int)] = [:]
+    /// The copy of files from a guest on its way to this Mac's clipboard, the guest, and the Mac's clipboard
+    /// change it is to follow. Anything newer calls it off.
+    private var fetch: (task: Task<Void, Never>, source: UUID, changeCount: Int)?
 
     /// - Parameter staging: Where to keep the files copied in guests, which this clears out as it goes. By
     ///   default the app's folder in the temporary folder, which macOS empties when it restarts, as it does
@@ -136,7 +137,12 @@ public final class ClipboardSharing {
         guard shares != (guests[machine.id] != nil) else { return }
         guard shares else {
             guests[machine.id] = nil
-            deliveries.removeValue(forKey: machine.id)?.cancel()
+            // A copy that didn't arrive is made again once the guest shares again.
+            deliveries.removeValue(forKey: machine.id)?.task.cancel()
+            if fetch?.source == machine.id {
+                fetch?.task.cancel()
+                fetch = nil
+            }
             if guests.isEmpty {
                 watch?.cancel()
                 watch = nil
@@ -162,16 +168,16 @@ public final class ClipboardSharing {
     public func guest(_ machine: VirtualMachine, didCopy text: String) {
         guard guests[machine.id] != nil, !text.isEmpty else { return }
         // It is newer than files on their way, from that guest or to it.
-        fetch?.task.cancel()
-        deliveries.removeValue(forKey: machine.id)?.cancel()
         let changeCount = clipboard.changeCount
         let current = clipboard.text
-        if seenChangeCounts[machine.id] != changeCount, current != text, let message = line(for: current) {
+        if !hasDealt(with: changeCount, in: machine), current != text, line(for: current) != nil || clipboard.files != nil {
             // A report on resume may come from before the pause. Give the guest the host copy it
             // hasn't seen yet, even if the watch hasn't noticed it either.
-            send(message, at: changeCount, to: machine)
+            look()
             return
         }
+        fetch?.task.cancel()
+        deliveries.removeValue(forKey: machine.id)?.task.cancel()
         if current != text {
             clipboard.setText(text)
         }
@@ -189,14 +195,16 @@ public final class ClipboardSharing {
     public func guest(_ machine: VirtualMachine, didCopyFiles paths: [String]) {
         guard guests[machine.id] != nil, !paths.isEmpty else { return }
         let changeCount = clipboard.changeCount
-        if seenChangeCounts[machine.id] != changeCount {
+        if !hasDealt(with: changeCount, in: machine) {
             // As with text, a report on resume may come from before the pause: the guest gets the Mac's copy
             // that it hasn't seen yet instead.
             look()
-            if seenChangeCounts[machine.id] == changeCount { return }
+            if hasDealt(with: changeCount, in: machine) { return }
         }
         fetch?.task.cancel()
-        deliveries.removeValue(forKey: machine.id)?.cancel()
+        deliveries.removeValue(forKey: machine.id)?.task.cancel()
+        // What the guest copied takes the place of the Mac's copy there.
+        seenChangeCounts[machine.id] = changeCount
         let folder = staging.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         let task = Task { [weak self, copier, largestCopy] in
             do {
@@ -221,7 +229,7 @@ public final class ClipboardSharing {
                 look()
             }
         }
-        fetch = (task, changeCount)
+        fetch = (task, machine.id, changeCount)
     }
 
     /// A machine's guest asks for what is on the Mac's clipboard: someone has logged in there, with a
@@ -239,7 +247,7 @@ public final class ClipboardSharing {
             fetch.task.cancel()
             self.fetch = nil
         }
-        let recipients = guests.values.filter { $0.state == .running && seenChangeCounts[$0.id] != changeCount }
+        let recipients = guests.values.filter { $0.state == .running && !hasDealt(with: changeCount, in: $0) }
         guard !recipients.isEmpty else { return }
         let files = clipboard.files
         let message = line(for: clipboard.text)
@@ -255,24 +263,43 @@ public final class ClipboardSharing {
     /// Copies `files` into a guest, which then has them on its clipboard. Files that come to more than
     /// ``largestFileCopy``, or that can't be copied, go as the text the clipboard has instead, if any.
     private func deliver(_ files: [URL], orText line: Data?, at changeCount: Int, to machine: VirtualMachine) {
-        deliveries.removeValue(forKey: machine.id)?.cancel()
-        // Dealt with from now on: the copy takes as long as it takes, and the look doesn't start it again.
-        seenChangeCounts[machine.id] = changeCount
-        deliveries[machine.id] = Task { [copier, largestCopy] in
-            let copy = UUID().uuidString
+        deliveries.removeValue(forKey: machine.id)?.task.cancel()
+        let task = Task { [weak self, copier, largestCopy] in
+            let copy = Self.copyName()
+            var isDelivered = false
             do {
                 // The guest's folder for the copy holds each item under its own name.
                 let items = try FileDrop.items(files)
-                guard await Self.size(of: files, beyond: largestCopy) <= largestCopy else { throw CancellationError() }
+                // Nothing is copied that the message about it couldn't name.
+                guard GuestMessageCoding.boundedLine(for: HostMessage.clipboardFiles(copy: copy, items: items)) != nil,
+                      await Self.size(of: files, beyond: largestCopy) <= largestCopy
+                else { throw CancellationError() }
                 try await copier.copy(files, into: machine, as: copy)
                 try Task.checkCancellation()
-                if machine.agent.sendClipboardFiles(copy: copy, items: items) { return }
+                // A copy made on the Mac meanwhile goes after this one, and takes its place.
+                guard self?.clipboard.changeCount == changeCount else { return }
+                isDelivered = machine.agent.sendClipboardFiles(copy: copy, items: items)
             } catch {
                 // Something newer called it off, or it is shared as text after all.
             }
-            guard !Task.isCancelled, let line else { return }
-            _ = machine.agent.sendClipboard(line: line)
+            guard !Task.isCancelled, let self, clipboard.changeCount == changeCount else { return }
+            if !isDelivered, let line {
+                _ = machine.agent.sendClipboard(line: line)
+            }
+            seenChangeCounts[machine.id] = changeCount
         }
+        deliveries[machine.id] = (task, changeCount)
+    }
+
+    /// Whether a guest has dealt with the Mac's clipboard change, or has a copy of it on its way.
+    private func hasDealt(with changeCount: Int, in machine: VirtualMachine) -> Bool {
+        seenChangeCounts[machine.id] == changeCount || deliveries[machine.id]?.changeCount == changeCount
+    }
+
+    /// A name for a copy of files into a guest that sorts after those of the copies before it: the guest
+    /// deletes older copies, but not one that is still arriving. Microseconds, then a UUID.
+    private nonisolated static func copyName() -> String {
+        String(format: "%016llX-", UInt64(max(0, Date().timeIntervalSince1970 * 1_000_000))) + UUID().uuidString
     }
 
     /// How many bytes `files` come to, counted no further than past `limit`. The files are counted off
@@ -320,7 +347,7 @@ public final class ClipboardSharing {
 
     private func send(_ line: Data?, at changeCount: Int, to machine: VirtualMachine) {
         // What is sent now is newer than files on their way.
-        deliveries.removeValue(forKey: machine.id)?.cancel()
+        deliveries.removeValue(forKey: machine.id)?.task.cancel()
         // A paused guest can't read its connection. Anything queued on it is lost if the guest is
         // then suspended, so leave it to catch up to the current clipboard once it can read again.
         guard machine.state == .running else { return }

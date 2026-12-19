@@ -1252,16 +1252,23 @@ def file_uris(paths):
 
 def file_paths(data):
     """The paths of the files on this system that a text/uri-list names, or the list GNOME's file managers
-    copy, which begins with a line that says whether to copy or move them. Empty when it names none."""
+    copy, which begins with a line that says whether to copy or move them. Empty when it names none, or
+    names one that a message can't say as it is: all go as text then, rather than some, or another file."""
     import urllib.parse
     paths = []
-    for line in data.decode("utf-8", "replace").splitlines():
-        parts = urllib.parse.urlsplit(line.strip())
-        if parts.scheme != "file" or parts.netloc not in ("", "localhost"):
-            continue
-        path = urllib.parse.unquote(parts.path)
-        if path.startswith("/") and "\0" not in path:
+    try:
+        for line in data.decode("utf-8").splitlines():
+            line = line.strip()
+            # GNOME's begins with whether to copy or move, and a uri-list may have comments.
+            if not line or line.startswith("#") or (not paths and line in ("copy", "cut")):
+                continue
+            parts = urllib.parse.urlsplit(line)
+            path = urllib.parse.unquote(parts.path, errors="strict")
+            if parts.scheme != "file" or parts.netloc not in ("", "localhost") or not path.startswith("/") or "\0" in path:
+                return []
             paths.append(path)
+    except UnicodeDecodeError:
+        return []
     return paths
 
 
@@ -1409,22 +1416,33 @@ def clipboard_event(text_only):
 
 
 def wayland_paste(*arguments):
-    """What wl-paste says when run with `arguments`, empty when it says nothing."""
+    """What wl-paste says when run with `arguments` within two seconds, as far as a byte past MAX_LINE,
+    which is too much to share: memory stays bounded whatever another application offers. Empty when it
+    says nothing."""
     try:
-        return subprocess.run(
+        with subprocess.Popen(
             ["/usr/bin/wl-paste"] + list(arguments), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=2,
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
+            stderr=subprocess.DEVNULL,
+        ) as paste:
+            # Ending wl-paste ends the read, with what came so far.
+            timer = threading.Timer(2, paste.kill)
+            timer.start()
+            try:
+                return paste.stdout.read(MAX_LINE + 1)
+            finally:
+                timer.cancel()
+                paste.kill()
+    except OSError:
         return b""
 
 
 def wayland_copied_files(offered):
     """The paths of the files on the Wayland clipboard, which offers the types `offered`, if what is on it
-    is files."""
+    is files that fit in a message."""
     if "text/uri-list" not in offered:
         return []
-    return file_paths(wayland_paste("--no-newline", "--type", "text/uri-list")[:MAX_LINE])
+    data = wayland_paste("--no-newline", "--type", "text/uri-list")
+    return file_paths(data) if len(data) <= MAX_LINE else []
 
 
 def clipboard_tools():
@@ -1771,14 +1789,14 @@ def clipboard_copy_files(kind):
     os.setsid()
 
     def remove_others():
-        # Pasting files copies them, and what was pasted before has been. Those copied since would be
-        # deleted as they arrive: they come after their message.
+        # Pasting files copies them, and what was pasted before has been. A newer copy may be arriving
+        # already: older ones are those whose names sort before.
         try:
             names = os.listdir(folders)
         except OSError:
             return
         for name in names:
-            if name != copy:
+            if name < copy:
                 shutil.rmtree(os.path.join(folders, name), ignore_errors=True)
     if clipboard is None:
         remove_others()

@@ -50,6 +50,8 @@ import Testing
     private final class TestCopier: ClipboardFileCopier {
         private(set) var copiesIn: [(files: [URL], machine: UUID, copy: String)] = []
         private(set) var copiesOut: [[String]] = []
+        /// Keeps each copy into a guest waiting until it is false again.
+        var holdsCopiesIn = false
         /// Keeps each copy out of a guest waiting until it is false again.
         var holdsCopiesOut = false
         /// Fails each copy out of a guest, as one that is too large does.
@@ -57,6 +59,9 @@ import Testing
 
         func copy(_ files: [URL], into machine: VirtualMachine, as copy: String) async throws {
             copiesIn.append((files, machine.id, copy))
+            while holdsCopiesIn {
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
 
         func copy(_ paths: [String], outOf machine: VirtualMachine, into folder: URL, limit: Int) async throws -> [URL] {
@@ -189,6 +194,105 @@ import Testing
         // The guest keeps the files it copied.
         #expect(try await clipboardMessage(from: sourcePeer, timeout: .milliseconds(50)) == nil)
         #expect(try await eventually { try FileManager.default.contentsOfDirectory(atPath: staging.path).isEmpty })
+    }
+
+    @Test func aCopyIntoAGuestThatWentAwayIsMadeAgainWhenItComesBack() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await startMachine()
+        let clipboard = TestClipboard()
+        let copier = TestCopier()
+        let sharing = ClipboardSharing(
+            clipboard: clipboard, staging: directory.appending(path: "Staging"), lookInterval: .milliseconds(10), copier: copier
+        )
+        let features = [GuestFeature.clipboard, GuestFeature.clipboardFiles]
+        let peer = try await connectAgent(to: machine, features: features)
+        defer {
+            machine.agent.stop()
+            sharing.update(machine)
+        }
+        sharing.update(machine)
+        try #require(try await clipboardText(from: peer) == clipboard.contents)
+        let report = try makeReport()
+
+        copier.holdsCopiesIn = true
+        clipboard.copy([report], names: "report.txt")
+        try #require(try await eventually { copier.copiesIn.count == 1 })
+        machine.agent.stop()
+        sharing.update(machine)
+        copier.holdsCopiesIn = false
+
+        let reconnected = try await connectAgent(to: machine, features: features)
+        sharing.update(machine)
+        let message = try await clipboardMessage(from: reconnected)
+        #expect(copier.copiesIn.count == 2)
+        let copy = try #require(copier.copiesIn.last?.copy)
+        #expect(message == .clipboardFiles(copy: copy, items: [DroppedItem(name: "report.txt", isFolder: false)]))
+    }
+
+    @Test func aGuestThatReportsWhatItCopiedBeforeGetsTheFilesCopiedOnTheMacSince() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await startMachine()
+        let clipboard = TestClipboard()
+        let copier = TestCopier()
+        // No look of its own: only the guest's report tells the Mac's copy is news to it.
+        let sharing = ClipboardSharing(
+            clipboard: clipboard, staging: directory.appending(path: "Staging"), lookInterval: .seconds(3600), copier: copier
+        )
+        let peer = try await connectAgent(to: machine, features: [GuestFeature.clipboard, GuestFeature.clipboardFiles])
+        defer {
+            machine.agent.stop()
+            sharing.update(machine)
+        }
+        sharing.update(machine)
+        try #require(try await clipboardText(from: peer) == clipboard.contents)
+        let report = try makeReport()
+
+        clipboard.copy([report], names: "report.txt")
+        sharing.guest(machine, didCopy: "copied before a pause")
+        let message = try await clipboardMessage(from: peer)
+        let copy = try #require(copier.copiesIn.last?.copy)
+        #expect(message == .clipboardFiles(copy: copy, items: [DroppedItem(name: "report.txt", isFolder: false)]))
+        #expect(clipboard.files == [report])
+    }
+
+    @Test func filesFromAGuestThatStoppedSharingMeanwhileDontCome() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let machine = try await startMachine()
+        let clipboard = TestClipboard()
+        let copier = TestCopier()
+        let sharing = ClipboardSharing(
+            clipboard: clipboard, staging: directory.appending(path: "Staging"), lookInterval: .milliseconds(10), copier: copier
+        )
+        let features = [GuestFeature.clipboard, GuestFeature.clipboardFiles]
+        let peer = try await connectAgent(to: machine, features: features)
+        defer {
+            machine.agent.stop()
+            sharing.update(machine)
+        }
+        sharing.update(machine)
+        try #require(try await clipboardText(from: peer) == clipboard.contents)
+
+        copier.holdsCopiesOut = true
+        sharing.guest(machine, didCopyFiles: ["/Users/username/Desktop/notes.txt"])
+        try #require(try await eventually { copier.copiesOut.count == 1 })
+        machine.agent.stop()
+        sharing.update(machine)
+        _ = try await connectAgent(to: machine, features: features)
+        sharing.update(machine)
+        let count = clipboard.changeCount
+        copier.holdsCopiesOut = false
+
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(clipboard.changeCount == count)
+        #expect(clipboard.files == nil)
+    }
+
+    /// A file of the Mac's to copy.
+    private func makeReport() throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let report = directory.appending(path: "report.txt")
+        try Data("report".utf8).write(to: report)
+        return report
     }
 
     @Test func aMacCopyMadeWhileAGuestsFilesAreComingWins() async throws {
