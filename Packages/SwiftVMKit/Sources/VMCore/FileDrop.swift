@@ -184,9 +184,14 @@ public final class FileDrop {
         reportProgress()
         let filesToSize = files
         sizing = Task { [weak self] in
-            let size = await Task.detached(priority: .utility) {
+            let estimate = Task.detached(priority: .utility) {
                 GuestFileCopy.estimatedArchiveSize(of: filesToSize)
-            }.value
+            }
+            let size = await withTaskCancellationHandler {
+                await estimate.value
+            } onCancel: {
+                estimate.cancel()
+            }
             guard let self, let size, self.isCopying else { return }
             self.totalBytes = size
             self.reportProgress()

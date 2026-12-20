@@ -1397,6 +1397,7 @@ public final class VirtualMachine: Identifiable {
     /// Updates or clears the progress of one drag-and-drop file transfer.
     public func setFileTransfer(_ progress: FileTransferProgress?, id: UUID) {
         if let progress {
+            guard state.isActive else { return }
             if let index = fileTransfers.firstIndex(where: { $0.id == id }) {
                 fileTransfers[index].progress = progress
             } else {
