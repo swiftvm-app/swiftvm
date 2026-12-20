@@ -5,6 +5,7 @@
 //   node build.mjs --serve    builds, serves the site on this Mac, and builds again when a page changes
 
 import { spawn } from 'node:child_process'
+import { hash } from 'node:crypto'
 import { watch } from 'node:fs'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -70,8 +71,17 @@ async function renderSite() {
     const files = new Map()
     const problems = []
 
+    for (const name of await filesIn(path.join(website, 'src/static'))) {
+        files.set(name, await readFile(path.join(website, 'src/static', name)))
+    }
+
+    // Link previews cache images by URL. Keep /og.jpg for old links and give each image its own address.
+    const image = files.get('og.jpg')
+    const preview = `og-${hash('sha256', image).slice(0, 12)}.jpg`
+    files.set(preview, image)
+
     const [docs, stars] = await Promise.all([loadDocs(docsDirectory), githubStars(site.repository)])
-    const github = githubLink(stars)
+    const shared = { github: githubLink(stars), preview: `${site.url}/${preview}` }
     const attachments = new Set()
     const context = { ...docs, repositoryRoot, docsDirectory, site, problems, attachments }
 
@@ -81,14 +91,14 @@ async function renderSite() {
         const { html, hasDiagram } = renderPage(page, context)
         page.hasDiagram = hasDiagram
         if (files.has(page.file)) problems.push(`docs/${page.source} would be at ${page.url}, where another page already is`)
-        files.set(page.file, docsPage({ page, html, github, ...docs }))
+        files.set(page.file, docsPage({ page, html, shared, ...docs }))
     }
     for (const page of docs.pages.values()) files.set(`docs/${page.source}`, page.text)
     for (const source of attachments) files.set(`docs/${source}`, await readFile(path.join(docsDirectory, ...source.split('/'))))
-    files.set('docs/index.html', docsIndex({ ...docs, github }))
+    files.set('docs/index.html', docsIndex({ ...docs, shared }))
 
-    files.set('index.html', homePage(fillHome(await readFile(path.join(website, 'src/home.html'), 'utf8'), context), github))
-    files.set('404.html', notFoundPage(github))
+    files.set('index.html', homePage(fillHome(await readFile(path.join(website, 'src/home.html'), 'utf8'), context), shared))
+    files.set('404.html', notFoundPage(shared))
     files.set('llms.txt', llmsIndex(docs))
     files.set('llms-full.txt', llmsFull(docs))
 
@@ -104,9 +114,6 @@ async function renderSite() {
     // What the pages are drawn with.
     for (const name of await filesIn(path.join(website, 'src/assets'))) {
         files.set(`assets/${name}`, await readFile(path.join(website, 'src/assets', name)))
-    }
-    for (const name of await filesIn(path.join(website, 'src/static'))) {
-        files.set(name, await readFile(path.join(website, 'src/static', name)))
     }
     files.set('assets/logo.svg', await readFile(path.join(repositoryRoot, 'assets/logo.svg')))
     if (docs.ordered.some((page) => page.hasDiagram)) {

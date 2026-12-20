@@ -45,7 +45,7 @@ const moduleScript = (name) => `<script type="module" src="/assets/${name}.js"><
  * @param styles The stylesheets it needs besides the one every page has, by name.
  * @param scripts The scripts it needs, by name.
  */
-export function layout({ title, description, path, body, github, styles = [], scripts = [] }) {
+export function layout({ title, description, path, body, github, preview, styles = [], scripts = [] }) {
     const fullTitle = title ? `${title} · ${site.name}` : `${site.name}: ${site.tagline}`
     const address = site.url + path
     return `<!doctype html>
@@ -61,7 +61,8 @@ export function layout({ title, description, path, body, github, styles = [], sc
 <meta property="og:title" content="${escapeHTML(title ?? `${site.name}: ${site.tagline}`)}">
 <meta property="og:description" content="${escapeHTML(description)}">
 <meta property="og:url" content="${address}">
-<meta property="og:image" content="${site.url}/og.jpg">
+<meta property="og:image" content="${preview}">
+<meta name="twitter:image" content="${preview}">
 <meta name="twitter:card" content="summary_large_image">${path === '/' ? '\n<meta name="theme-color" content="#000000">' : ''}
 <link rel="icon" href="/favicon.png" sizes="64x64" type="image/png">
 <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
@@ -173,7 +174,7 @@ ${main}
  * @param html What it says, from `renderPage`.
  * @param ordered Every page in the order of the navigation, for the links to the ones before and after.
  */
-export function docsPage({ page, html, sections, ordered, github }) {
+export function docsPage({ page, html, sections, ordered, shared }) {
     const index = ordered.indexOf(page)
     const neighbour = (other, direction) =>
         other
@@ -195,7 +196,7 @@ ${html}        </article>
         title: page.title,
         description: page.lead ?? `${page.title}, in the documentation of ${site.name}.`,
         path: page.url,
-        github,
+        ...shared,
         body: docsFrame({ sections, current: page, main, side: outline(page.headings) }),
         styles: ['docs'],
         scripts: ['docs'],
@@ -203,7 +204,7 @@ ${html}        </article>
 }
 
 /** The first page of the documentation: every page, by section, with what it is about. */
-export function docsIndex({ sections, pages, github }) {
+export function docsIndex({ sections, pages, shared }) {
     // A page that doesn't open with a sentence about itself is described by its sections.
     const about = (page) =>
         page.lead ??
@@ -234,7 +235,7 @@ ${groups.join('\n')}`
         title: 'Documentation',
         description: `The documentation of ${site.name}: how to install it, what it does, and how it is built.`,
         path: '/docs/',
-        github,
+        ...shared,
         body: docsFrame({ sections, current: null, main }),
         styles: ['docs'],
         scripts: ['docs'],
@@ -242,23 +243,23 @@ ${groups.join('\n')}`
 }
 
 /** The landing page, around what src/home.html says. */
-export function homePage(body, github) {
+export function homePage(body, shared) {
     return layout({
         description: site.description,
         path: '/',
-        github,
+        ...shared,
         body,
         styles: ['home'],
         scripts: ['home'],
     })
 }
 
-export function notFoundPage(github) {
+export function notFoundPage(shared) {
     return layout({
         title: 'Page not found',
         description: 'This page does not exist.',
         path: '/404.html',
-        github,
+        ...shared,
         body: `<main class="not-found" id="content">
     <h1>Page not found</h1>
     <p>There is nothing at this address.</p>

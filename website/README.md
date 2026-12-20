@@ -63,7 +63,9 @@ The guide search matches words in the section, title and description of
 each link on the documentation index. It runs in the browser.
 
 `src/static/og.jpg` is the 1200 × 630 preview for shared links. It shows
-the landing page without its navigation or install buttons.
+the landing page without its navigation or install buttons. The build gives
+the preview a new URL whenever the image changes so sites fetch the new
+artwork. Existing links to `/og.jpg` still work.
 
 ## Deploying
 
