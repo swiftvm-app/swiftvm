@@ -20,6 +20,7 @@ the tree of what is on the screen takes more: the system's own accessibility, wh
 brings it.
 """
 
+import fcntl
 import glob
 import json
 import os
@@ -37,7 +38,7 @@ import sys
 import threading
 import time
 
-AGENT_VERSION = "1.12"
+AGENT_VERSION = "1.13"
 PROTOCOL_VERSION = 1
 # Below 1024, where only root may listen: the app has to know who answers.
 PORT = 717
@@ -47,6 +48,11 @@ JOB_PORT = 718
 FEATURES = ["exec", "input", "accessibility", "display-size"]
 MAX_LINE = 256 * 1024
 MAX_INTERFACES = 64
+# The mouse's left, right and middle buttons, and the A key, as the kernel numbers them.
+POINTER_BUTTONS = (0x110, 0x111, 0x112)
+KEY_A = 30
+# Asks an input device which of its keys and buttons are held: 96 bytes hold them all.
+EVIOCGKEY = (2 << 30) | (96 << 16) | (ord("E") << 8) | 0x18
 # A clock that is this close to the Mac's is left to the system's time service.
 CLOCK_TOLERANCE_NS = 20 * 1000 * 1000
 # An app that doesn't take a message in this time has stopped listening.
@@ -1272,6 +1278,26 @@ def file_paths(data):
     return paths
 
 
+def pointer_devices():
+    """The input devices with mouse buttons, open to be asked which are held. One with letter keys is
+    left out: what is typed isn't the catcher's to read."""
+    devices = []
+    for capabilities in sorted(glob.glob("/sys/class/input/event*/device/capabilities/key")):
+        try:
+            with open(capabilities) as file:
+                # Words of the machine's size, the highest first.
+                keys = int("".join(word.zfill(16) for word in file.read().split()) or "0", 16)
+        except (OSError, ValueError):
+            continue
+        if not any(keys >> button & 1 for button in POINTER_BUTTONS) or keys >> KEY_A & 1:
+            continue
+        try:
+            devices.append(os.open("/dev/input/" + capabilities.split("/")[4], os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC))
+        except OSError:
+            continue
+    return devices
+
+
 class FileDrops:
     """Readies drags of files from the Mac, calls them off, and catches drags going the other way.
     A helper does each drag as the desktop's user. Its answers come as lines."""
@@ -1312,12 +1338,18 @@ class FileDrops:
         environment = self.agent.system.environment(account) if account else {}
         if not environment.get("DISPLAY"):
             raise AgentError("Nobody is logged in at the screen with a desktop that has X11 or XWayland for a drag to begin in.")
-        arguments = ["--drop-x11", drop] if drop else ["--catch-x11"]
-        helper = subprocess.Popen(
-            [sys.executable, "-I", os.path.abspath(__file__), *arguments],
-            stdin=subprocess.PIPE if drop else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=environment, **self.agent.system.identity(account),
-        )
+        # The helper can't open the mouse as the desktop's user, and is handed it.
+        buttons = [] if drop else pointer_devices()
+        arguments = ["--drop-x11", drop] if drop else ["--catch-x11", *map(str, buttons)]
+        try:
+            helper = subprocess.Popen(
+                [sys.executable, "-I", os.path.abspath(__file__), *arguments],
+                stdin=subprocess.PIPE if drop else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                env=environment, pass_fds=buttons, **self.agent.system.identity(account),
+            )
+        finally:
+            for device in buttons:
+                os.close(device)
         os.set_blocking(helper.stdout.fileno(), False)
         self.agent.selector.register(helper.stdout, selectors.EVENT_READ, self.said)
         self.helper, self.drop = helper, drop
@@ -2158,8 +2190,10 @@ class X11DragCatcher(X11DragWindow):
 
     BUTTON1_MASK = 1 << 8
 
-    def __init__(self):
+    def __init__(self, buttons):
+        """`buttons` are the mouse's input devices, open: the kernel says whether a button is held."""
         super().__init__(0)
+        self.buttons = buttons
         self.type_list = self.xlib.XInternAtom(self.display, b"XdndTypeList", 0)
         # A source can look as soon as a strip is up.
         version = self.ctypes.c_ulong(self.XDND_VERSION)
@@ -2173,6 +2207,10 @@ class X11DragCatcher(X11DragWindow):
         return [(0, 0, width, 2), (0, height - 2, width, 2), (0, 0, 2, height), (width - 2, 0, 2, height)]
 
     def button_down(self):
+        # XWayland doesn't see the button held in a Wayland app's drag: the kernel does. X is asked
+        # only when no mouse could be opened.
+        if self.buttons:
+            return any(self.held(device) for device in self.buttons)
         ctypes = self.ctypes
         root, child, mask = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
         root_x, root_y, x, y = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
@@ -2181,6 +2219,15 @@ class X11DragCatcher(X11DragWindow):
             ctypes.byref(root_x), ctypes.byref(root_y), ctypes.byref(x), ctypes.byref(y), ctypes.byref(mask),
         )
         return mask.value & self.BUTTON1_MASK
+
+    @staticmethod
+    def held(device):
+        state = bytearray(96)
+        try:
+            fcntl.ioctl(device, EVIOCGKEY, state)
+        except OSError:
+            return False
+        return any(state[button // 8] >> button % 8 & 1 for button in POINTER_BUTTONS)
 
     def offers_files(self, event):
         # XdndEnter has room for three types. A source with more puts the list on its window.
@@ -2235,14 +2282,14 @@ class X11DragCatcher(X11DragWindow):
                 self.send_to(sender, self.finished, [strip, 0, 0, 0, 0])
 
 
-def catch_x11():
+def catch_x11(buttons):
     """Catches a drag out of the guest as the desktop's user."""
     if not end_with_parent():
         return 1
     # Take the strips down even if the X server stops answering.
     signal.alarm(60)
     try:
-        catcher = X11DragCatcher()
+        catcher = X11DragCatcher(buttons)
     except OSError as problem:
         print("error " + (str(problem) or type(problem).__name__).replace("\n", " ")[:500], flush=True)
         return 1
@@ -3310,8 +3357,8 @@ def main(arguments):
         return clipboard_copy_files(arguments[1])
     elif len(arguments) == 2 and arguments[0] == "--drop-x11":
         return drop_x11(arguments[1])
-    elif arguments == ["--catch-x11"]:
-        return catch_x11()
+    elif arguments[:1] == ["--catch-x11"] and all(argument.isdigit() for argument in arguments[1:]):
+        return catch_x11([int(argument) for argument in arguments[1:]])
     elif arguments == ["--version"]:
         print(AGENT_VERSION)
         return 0

@@ -157,7 +157,7 @@ you drop on your Mac are copies.
 | Guest | Needs |
 | --- | --- |
 | macOS | Guest tools 1.11 or newer, and someone logged in at the guest's screen |
-| Linux | Guest tools 1.12 or newer, Python 3.9 or newer, and a desktop with X11 or XWayland |
+| Linux | Guest tools 1.12 or newer in an X11 desktop, or 1.13 or newer in a Wayland desktop with XWayland, and Python 3.9 or newer |
 | Windows | Guest tools 1.13 or newer, and someone logged in at the guest's screen |
 
 - Each file is copied out of the guest as soon as the drag leaves its window,
