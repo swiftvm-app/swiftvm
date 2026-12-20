@@ -30,3 +30,8 @@ mesa-GPL-1.0-or-later	8ff76f1528e6e4e9400c0f6b1f2d19d4979aaac3bcc44bb707a5538913
 mesa-GPL-2.0-only	6667ad4063569cd53b13500550d93fcd3dc11bcf82c5514296af013a0b720ba5	https://raw.githubusercontent.com/osy/virtio-win-mesa/694ea5e21c9b9461c59301727bca889a5e17e972/licenses/GPL-2.0-only	direct3d
 mesa-MIT	323c587d0ccf10e376f8bf9a7f31fb4ca6078105194b42e0b1e0ee2bc9bde71f	https://raw.githubusercontent.com/osy/virtio-win-mesa/694ea5e21c9b9461c59301727bca889a5e17e972/licenses/MIT	direct3d
 mesa-SGI-B-2.0	686bf035a1fd22076416fd3b90370ac67771e884bf57f55693d51f8ce7c710a7	https://raw.githubusercontent.com/osy/virtio-win-mesa/694ea5e21c9b9461c59301727bca889a5e17e972/licenses/SGI-B-2.0	direct3d
+gettext-1.0.tar.gz	85d99b79c981a404874c02e0342176cf75c7698e2b51fe41031cf6526d974f1a	https://ftp.gnu.org/gnu/gettext/gettext-1.0.tar.gz	all
+pcre2-10.49.tar.bz2	53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384	https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2	all
+openssl-3.5.10.tar.gz	809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03	https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz	all
+pixman-0.46.4.tar.gz	d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c	https://cairographics.org/releases/pixman-0.46.4.tar.gz	all
+glib-2.90.3.tar.xz	03210c169b2e5f122fd7e12070c7423f4fbf9139cecdeb9c6a11ef4d46773574	https://download.gnome.org/sources/glib/2.90/glib-2.90.3.tar.xz	all

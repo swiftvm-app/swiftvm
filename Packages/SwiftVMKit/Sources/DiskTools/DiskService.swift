@@ -1,4 +1,3 @@
-import DiskImageKit
 import Foundation
 import SwiftVMProtocol
 import os
@@ -33,8 +32,9 @@ public enum DiskService {
         guard capacity >= 1 << 20 else { throw DiskError.capacityTooSmall }
         switch format {
         case .asif:
-            let blockCount = Int(capacity / UInt64(blockSize))
-            _ = try DiskImage(creating: .asif(url: url, blockCount: blockCount, blockSize: .bytes512))
+            try ProcessRunner.run(
+                "/usr/sbin/diskutil", ["image", "create", "blank", "--fs", "none", "--format", "ASIF", "--size", String(roundedToBlocks(capacity)), url.path]
+            )
         case .compressed:
             try CompressedDisk.create(at: url, capacity: roundedToBlocks(capacity))
         case .raw:
@@ -74,14 +74,15 @@ public enum DiskService {
             }
             try disk.close()
         case .asif:
-            let image = try DiskImage(opening: .open(url: url, mode: .readWrite))
-            let current = UInt64(image.size)
+            let current = try asifCapacity(of: url)
             guard capacity >= current else {
                 throw DiskError.cannotShrink(current: current, requested: capacity)
             }
-            guard capacity > current, image.blockCount > 0 else { return }
-            let bytesPerBlock = current / UInt64(image.blockCount)
-            try image.truncate(blockCount: Int((capacity + bytesPerBlock - 1) / bytesPerBlock))
+            guard capacity > current else { return }
+            // Only the image: what the guest has on it is the guest's to grow.
+            try ProcessRunner.run(
+                "/usr/sbin/diskutil", ["image", "resize", "--image-only", "--size", String(roundedToBlocks(capacity)), url.path]
+            )
         }
     }
 
@@ -89,13 +90,22 @@ public enum DiskService {
     public static func capacity(of url: URL, format: DiskConfiguration.Format) throws -> UInt64 {
         switch format {
         case .asif:
-            let image = try DiskImage(opening: .open(url: url, mode: .readOnly))
-            return UInt64(image.size)
+            return try asifCapacity(of: url)
         case .compressed:
             return try CompressedDisk.capacity(of: url)
         case .raw:
             return try fileSize(of: url)
         }
+    }
+
+    /// Only the system reads an ASIF image, so it is asked for its size.
+    private static func asifCapacity(of url: URL) throws -> UInt64 {
+        let output = try ProcessRunner.run("/usr/sbin/diskutil", ["image", "info", "--plist", url.path])
+        let plist = try? PropertyListSerialization.propertyList(from: Data(output.standardOutput.utf8), format: nil) as? [String: Any]
+        guard let size = ((plist?["Size Info"] as? [String: Any])?["Total Bytes"] as? NSNumber)?.uint64Value else {
+            throw DiskError.io("Couldn't read the size of \(url.lastPathComponent).")
+        }
+        return size
     }
 
     // MARK: Converting

@@ -9,7 +9,7 @@ import PackageDescription
 // `swiftvm` and `SwiftVM` would be one file.
 let package = Package(
     name: "SwiftVM",
-    platforms: [.macOS("27.0")],
+    platforms: [.macOS("26.0")],
     products: [
         .executable(name: "SwiftVM", targets: ["SwiftVM"]),
     ],

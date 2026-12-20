@@ -106,6 +106,7 @@ public enum MacOSInstaller {
 }
 
 extension GuestProvisioning {
+    @available(macOS 27, *)
     var macOptions: VZMacGuestProvisioningOptions {
         let options = VZMacGuestProvisioningOptions()
         options.fullName = fullName
@@ -119,6 +120,8 @@ extension GuestProvisioning {
     /// Throws if macOS wouldn't accept this account. Check before installing: the account is only handed
     /// over on the first start, when it is too late to change it.
     public func validateForMacOS() throws {
+        // Before macOS 27 this Mac installs no guest that would take the account.
+        guard #available(macOS 27, *) else { return }
         try macOptions.validate()
     }
 }

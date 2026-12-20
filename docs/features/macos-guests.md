@@ -65,6 +65,8 @@ macOS Recovery.
 
 ## Good to know
 
+- A Mac runs macOS guests up to its own version. On macOS 26, the latest it
+  installs is macOS 26, set up in the setup assistant.
 - Shared folders appear under **My Shared Files** in the Finder sidebar. See
   [Shared folders and clipboard](sharing.md).
 - The shared clipboard needs the [guest tools](guest-tools.md), which need

@@ -628,7 +628,10 @@ struct MachineSettingsView: View {
 
     private var linuxBootSection: some View {
         Section {
-            Toggle("Secure Boot", isOn: binding(configuration.boot.secureBoot, \.secureBoot))
+            // Secure Boot takes macOS 27. A machine that has it on can have it turned off on an older Mac.
+            if Self.isSecureBootSupported || configuration.boot.secureBoot {
+                Toggle("Secure Boot", isOn: binding(configuration.boot.secureBoot, \.secureBoot))
+            }
             Toggle("Rosetta for x86-64 Programs", isOn: binding(configuration.boot.rosetta, \.rosetta))
             // A machine copied from a Mac that has it can have it turned off on one that hasn't.
             if client.host?.isNestedVirtualizationSupported == true || configuration.boot.nestedVirtualization {
@@ -636,7 +639,12 @@ struct MachineSettingsView: View {
             }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Secure Boot only starts systems signed with Microsoft's UEFI keys, which most major distributions are.")
+                if Self.isSecureBootSupported {
+                    Text("Secure Boot only starts systems signed with Microsoft's UEFI keys, which most major distributions are.")
+                } else if configuration.boot.secureBoot {
+                    Text("Secure Boot takes macOS 27 or later on this Mac. Turn this off to start the machine here.")
+                        .foregroundStyle(.red)
+                }
                 if client.host?.isNestedVirtualizationSupported == true {
                     Text("Nested Virtualization gives the guest KVM, so that it can run virtual machines of its own.")
                 } else if configuration.boot.nestedVirtualization {
@@ -646,6 +654,10 @@ struct MachineSettingsView: View {
             }
         }
         .disabled(isActive)
+    }
+
+    private static var isSecureBootSupported: Bool {
+        if #available(macOS 27, *) { true } else { false }
     }
 
     // MARK: Editing

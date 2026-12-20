@@ -168,7 +168,7 @@ without nested virtualization doesn't start until the setting is turned off.
 
 **Secure Boot**, in the machine's settings, only starts systems signed with
 Microsoft's UEFI keys, which most major distributions are. It is off by
-default.
+default, and needs macOS 27 or newer on the Mac.
 
 ## Serial console
 

@@ -1,4 +1,3 @@
-import DiskImageKit
 import DiskTools
 import Foundation
 import SwiftVMProtocol
@@ -16,6 +15,7 @@ public struct VZConfigurationBuilder {
         case invalidMACAddress(String)
         case rosettaNotInstalled
         case nestedVirtualizationUnsupported
+        case secureBootUnsupported
 
         public var errorDescription: String? {
             switch self {
@@ -33,6 +33,8 @@ public struct VZConfigurationBuilder {
                 "Rosetta isn't installed on this Mac."
             case .nestedVirtualizationUnsupported:
                 "This Mac can't run virtual machines inside a virtual machine: that takes an M3 or later. Turn off Nested Virtualization in the machine's settings."
+            case .secureBootUnsupported:
+                "Secure Boot takes macOS 27 or later on this Mac. Turn off Secure Boot in the machine's settings."
             }
         }
     }
@@ -75,7 +77,9 @@ public struct VZConfigurationBuilder {
         let vz = VZVirtualMachineConfiguration()
         vz.cpuCount = Self.clampedCPUCount(configuration.cpuCount)
         vz.memorySize = Self.clampedMemorySize(configuration.memorySize)
-        vz.label = Self.label(from: configuration.name)
+        if #available(macOS 27, *) {
+            vz.label = Self.label(from: configuration.name)
+        }
 
         switch configuration.os.family {
         case .linux:
@@ -205,6 +209,10 @@ public struct VZConfigurationBuilder {
             store = try VZEFIVariableStore(creatingVariableStoreAt: url)
         }
 
+        guard #available(macOS 27, *) else {
+            if configuration.boot.secureBoot { throw BuildError.secureBootUnsupported }
+            return store
+        }
         let secureBootEnabled = try store.isSecureBootEnabled
         if configuration.boot.secureBoot, !secureBootEnabled {
             try store.enrollDefaultSecureBootSignatures()
@@ -234,10 +242,7 @@ public struct VZConfigurationBuilder {
                 attachment = try VZNetworkBlockDeviceStorageDeviceAttachment(
                     url: export.url, timeout: 60, isForcedReadOnly: disk.readOnly, synchronizationMode: .full
                 )
-            case .asif:
-                let image = try DiskImage(opening: .open(url: url, mode: disk.readOnly ? .readOnly : .readWrite))
-                attachment = try VZDiskImageStorageDeviceAttachment(diskImage: image)
-            case .raw:
+            case .asif, .raw:
                 attachment = try VZDiskImageStorageDeviceAttachment(
                     url: url, readOnly: disk.readOnly, cachingMode: .automatic, synchronizationMode: .full
                 )
@@ -268,13 +273,7 @@ public struct VZConfigurationBuilder {
         guard FileManager.default.fileExists(atPath: image.path) else {
             throw BuildError.missingImage(image.name)
         }
-        let attachment: VZDiskImageStorageDeviceAttachment
-        if image.url.pathExtension.lowercased() == "asif" {
-            let diskImage = try DiskImage(opening: .open(url: image.url, mode: image.readOnly ? .readOnly : .readWrite))
-            attachment = try VZDiskImageStorageDeviceAttachment(diskImage: diskImage)
-        } else {
-            attachment = try VZDiskImageStorageDeviceAttachment(url: image.url, readOnly: image.readOnly)
-        }
+        let attachment = try VZDiskImageStorageDeviceAttachment(url: image.url, readOnly: image.readOnly)
         let drive = VZUSBMassStorageDeviceConfiguration(attachment: attachment)
         drive.uuid = image.id
         return drive

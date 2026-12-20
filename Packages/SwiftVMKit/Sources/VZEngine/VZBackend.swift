@@ -1,4 +1,3 @@
-import AccessoryAccess
 import DiskTools
 import Foundation
 import GuestChannel
@@ -23,10 +22,10 @@ public final class VZBackend: NSObject, VMBackend {
     private var automationUsers = 0
     /// The interfaces whose cable is out because the user pulled it.
     private var unpluggedInterfaces: Set<UUID>
-    /// Finds what the system knows a USB device of this Mac by, which is what the guest is handed.
-    private let usbAccessory: @MainActor (USBDevice.ID) -> AAUSBAccessory?
+    /// Knows what the system calls each USB device of this Mac, which is what the guest is handed.
+    private weak var usbAccessories: USBAccessoryService?
     /// The USB devices of this Mac that the guest has.
-    private var passthroughDevices: [USBDevice.ID: VZUSBPassthroughDevice] = [:]
+    private var passthroughDevices: [USBDevice.ID: any VZUSBDevice] = [:]
     /// The compressed disks of the machine, which the app serves to it for as long as it is there.
     private var diskExports: [CompressedDiskExport]
     /// The machine's bundle, whose files the framework's process for it holds open.
@@ -41,21 +40,23 @@ public final class VZBackend: NSObject, VMBackend {
         ownership: PackageOwnership,
         diskExports: [CompressedDiskExport] = [],
         attachmentProvider: @escaping @MainActor (NetworkInterfaceConfiguration) throws -> VZNetworkDeviceAttachment,
-        usbAccessory: @escaping @MainActor (USBDevice.ID) -> AAUSBAccessory? = { _ in nil }
+        usbAccessories: USBAccessoryService? = nil
     ) {
         self.vzConfiguration = vzConfiguration
         self.machineConfiguration = machineConfiguration
         self.ownership = ownership
         self.unpluggedInterfaces = Set(machineConfiguration.networkInterfaces.filter { !$0.isConnected }.map(\.id))
         self.attachmentProvider = attachmentProvider
-        self.usbAccessory = usbAccessory
+        self.usbAccessories = usbAccessories
         self.diskExports = diskExports
         self.bundleURL = bundleURL
         // Without an explicit queue the machine uses the main queue, matching this class's isolation.
         self.virtualMachine = VZVirtualMachine(configuration: vzConfiguration)
         super.init()
         virtualMachine.delegate = self
-        virtualMachine.usbControllers.first?.delegate = self
+        if #available(macOS 27, *) {
+            virtualMachine.usbControllers.first?.delegate = self
+        }
     }
 
     // MARK: Display
@@ -126,7 +127,8 @@ public final class VZBackend: NSObject, VMBackend {
         } else if machineConfiguration.os.family == .macOS {
             let startOptions = VZMacOSVirtualMachineStartOptions()
             startOptions.startUpFromMacOSRecovery = options.startsInRecovery
-            if let provisioning = options.provisioning {
+            // Only macOS 27 and later set themselves up, and a Mac runs no guest newer than itself.
+            if let provisioning = options.provisioning, #available(macOS 27, *) {
                 try startOptions.setGuestProvisioning(provisioning.macOptions)
             }
             try await perform { self.virtualMachine.start(options: startOptions, completionHandler: $0) }
@@ -198,7 +200,9 @@ public final class VZBackend: NSObject, VMBackend {
     /// frees the network right away.
     public func invalidate() {
         virtualMachine.delegate = nil
-        virtualMachine.usbControllers.first?.delegate = nil
+        if #available(macOS 27, *) {
+            virtualMachine.usbControllers.first?.delegate = nil
+        }
         passthroughDevices = [:]
         for device in virtualMachine.networkDevices {
             device.attachment = nil
@@ -243,7 +247,7 @@ public final class VZBackend: NSObject, VMBackend {
         guard let controller = virtualMachine.usbControllers.first else {
             throw VMError.invalidConfiguration("This virtual machine has no USB controller.")
         }
-        guard let accessory = usbAccessory(device.id) else {
+        guard #available(macOS 27, *), let accessory = usbAccessories?.accessory(for: device.id) else {
             throw VMError.invalidConfiguration("“\(device.name)” isn't with this app any more. It was pulled out, or given back to this Mac.")
         }
         do {
@@ -311,6 +315,7 @@ extension VZBackend: @preconcurrency VZVirtualMachineDelegate {
     }
 }
 
+@available(macOS 27, *)
 extension VZBackend: VZUSBController.Delegate {
     /// A device the guest had was pulled out. The framework has taken it off the controller already.
     ///

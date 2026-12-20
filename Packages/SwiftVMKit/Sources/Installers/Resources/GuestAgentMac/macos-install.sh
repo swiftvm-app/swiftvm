@@ -72,6 +72,10 @@ if [ "${1:-}" = "--remove" ]; then
     exit 0
 fi
 
+# The program starts on any macOS the app runs on, but it is made for macOS 27 and later.
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 27 ] \
+    || fail "the guest agent doesn't run on this version of macOS ($(sw_vers -productVersion))"
+
 mkdir -p "$directory"
 chmod 755 "$directory"
 

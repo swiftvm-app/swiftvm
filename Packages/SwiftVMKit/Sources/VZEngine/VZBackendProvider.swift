@@ -66,7 +66,7 @@ public final class VZBackendProvider: VMBackendProvider {
                 attachmentProvider: { [weak self] interface in
                     try Self.attachment(for: interface, sharedNetwork: self?.networkManager.liveDefaultNetwork)
                 },
-                usbAccessory: { [weak usbAccessories] id in usbAccessories?.accessory(for: id) }
+                usbAccessories: usbAccessories
             )
         } catch {
             networkManager.release(user: machineID)

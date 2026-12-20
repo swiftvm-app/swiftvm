@@ -19,14 +19,14 @@
 # processors, so the render server has an Intel half for it, which Rosetta runs. Set
 # SWIFTVM_QEMU_DIRECT3D=0 to leave Direct3D out while keeping Linux graphics acceleration.
 #
-# Every source is pinned in Native/QEMU/sources.tsv by its checksum. The libraries the build doesn't
-# make itself are Homebrew's, and so are the tools to build with:
-#   brew install cmake ninja meson pkgconf glib pixman openssl@3 python autoconf automake libtool libtasn1
+# Every source is pinned in Native/QEMU/sources.tsv by its checksum, and every library that goes in is
+# built from them, for the macOS the app runs on. The tools to build with are Homebrew's:
+#   brew install cmake ninja meson pkgconf gettext python autoconf automake libtool libtasn1
 # and Xcode's Metal toolchain: xcodebuild -downloadComponent MetalToolchain
 #
 # QEMU is GPL. What goes into the app carries the licences and says where the source is, which is also
 # what the README in the result is for. The result is kept in .build/qemu and used again until this
-# script, what is in Native/QEMU or Homebrew's libraries change.
+# script or what is in Native/QEMU change.
 set -euo pipefail
 script=${0:A}
 root=${script:h:h}
@@ -36,8 +36,8 @@ qemu_version=11.1.2
 native=$root/Native/QEMU
 bridge=$root/Packages/SwiftVMKit/Sources/GuestDisplayBridge/include
 direct3d=$([[ ${SWIFTVM_QEMU_DIRECT3D:-1} == 1 ]] && print yes || print no)
-# The app runs on macOS 27 and later, as its packages say, and so has what it brings.
-export MACOSX_DEPLOYMENT_TARGET=27.0
+# The app runs on macOS 26 and later, as its packages say, and so has what it brings.
+export MACOSX_DEPLOYMENT_TARGET=26.0
 # Everything that isn't asked for here is left out.
 configure_options=(
     --target-list=aarch64-softmmu --without-default-features
@@ -48,13 +48,10 @@ configure_options=(
 
 brew_prefix=${HOMEBREW_PREFIX:-/opt/homebrew}
 for tool in cmake ninja meson pkg-config clang xcrun autoreconf glibtoolize; do
-    (( $+commands[$tool] )) || fail "Building QEMU takes $tool, which isn't installed: brew install cmake ninja meson pkgconf glib pixman openssl@3 python autoconf automake libtool libtasn1"
+    (( $+commands[$tool] )) || fail "Building QEMU takes $tool, which isn't installed: brew install cmake ninja meson pkgconf gettext python autoconf automake libtool libtasn1"
 done
-export PKG_CONFIG_PATH=$brew_prefix/opt/openssl@3/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 # swtpm's configure asks for libtasn1, which only its certificate tools link, and those aren't built.
-for library in glib-2.0 pixman-1 openssl libtasn1; do
-    pkg-config --exists $library || fail "Building QEMU takes $library, which isn't installed: brew install glib pixman openssl@3 libtasn1"
-done
+pkg-config --exists libtasn1 || fail "Building QEMU takes libtasn1, which isn't installed: brew install libtasn1"
 xcrun -sdk macosx metal --version > /dev/null 2>&1 || fail "Building QEMU's display takes Xcode's Metal toolchain: xcodebuild -downloadComponent MetalToolchain"
 # QEMU's build reads TOML, which Python's own library does from 3.11 on, and the sources are unpacked
 # with tarfile's safe filter, from 3.11.4 on.
@@ -67,9 +64,9 @@ for candidate in $brew_prefix/bin/python3 /usr/bin/python3 ${commands[python3]:-
 done
 [[ -n $python ]] || fail "Building QEMU takes Python 3.11.4 or newer: brew install python"
 
-# What the result depends on: this script, Native/QEMU, the display's interface, whether Direct3D is
-# in, and Homebrew's libraries.
-key=$( { cat "$script" "$native"/* "$bridge"/*; print -r -- "$direct3d"; pkg-config --modversion glib-2.0 pixman-1 openssl; } | shasum -a 256 | cut -c1-12)
+# What the result depends on: this script, Native/QEMU, the display's interface, and whether Direct3D
+# is in.
+key=$( { cat "$script" "$native"/* "$bridge"/*; print -r -- "$direct3d"; } | shasum -a 256 | cut -c1-12)
 cache=$root/.build/qemu
 result=$cache/$qemu_version-$key/QEMU
 if [[ -x $result/bin/qemu-system-aarch64 && -f $result/lib/libSwiftVMDisplay.dylib ]]; then
@@ -106,11 +103,12 @@ fetch_sources() {
 }
 
 # Unpacks the archive $1 into the sources, as $2, with the patches after it applied. A source whose
-# archive or patches have changed since it was unpacked is unpacked again.
+# archive, patches or macOS have changed since it was unpacked is unpacked again: its build, which is
+# kept with it, wouldn't see a new macOS and would keep what it compiled for the old one.
 unpack() {
     local archive=$sources/$1 directory=$sources/$2 stamp
     shift 2
-    stamp=$( { shasum -a 256 "$archive"; (( $# == 0 )) || cat "$@"; } | shasum -a 256 | cut -d' ' -f1)
+    stamp=$( { print -r -- "$MACOSX_DEPLOYMENT_TARGET"; shasum -a 256 "$archive"; (( $# == 0 )) || cat "$@"; } | shasum -a 256 | cut -d' ' -f1)
     [[ -f $directory/.swiftvm-stamp && $(<"$directory/.swiftvm-stamp") == $stamp ]] && return 0
     rm -rf "$directory" "$sources/.unpacking"
     mkdir "$sources/.unpacking"
@@ -173,7 +171,7 @@ provide_directx_native() {
 
 # Configures the autotools project in $1, in its own folder, with the options after it. Its scripts are
 # made once, as its releases come without them. They look for OpenSSL where the compiler does, which
-# Homebrew's isn't.
+# the one built here isn't.
 autotools_configure() {
     local directory=$1
     shift
@@ -205,8 +203,41 @@ build_libraries() {
     "$cache/tools/bin/python3" -m pip install --quiet PyYAML==6.0.3 pyparsing==3.2.3 six==1.17.0
     # Some of the projects run their generators with Meson's own Python, which needs these too.
     export PYTHONPATH=$("$cache/tools/bin/python3" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
-    export PKG_CONFIG_PATH=$prefix/lib/pkgconfig:$prefix/share/pkgconfig:$PKG_CONFIG_PATH
+    export PKG_CONFIG_PATH=$prefix/lib/pkgconfig:$prefix/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
     export PATH=$cache/tools/bin:$brew_prefix/opt/gettext/bin:$PATH
+    local jobs=$(sysctl -n hw.ncpu)
+
+    # What glib and the rest stand on. The system's libffi, zlib and libiconv do for the others.
+    unpack gettext-1.0.tar.gz gettext
+    (
+        # Only libintl, which is all glib takes of gettext. configure finds that macOS's iconv fails its
+        # test, which Homebrew also overrides: libintl uses it the way macOS supports.
+        cd "$sources/gettext/gettext-runtime"
+        [[ -f Makefile ]] || am_cv_func_iconv_works=yes ./configure --prefix="$prefix" --libdir="$prefix/lib" --disable-static \
+            --disable-dependency-tracking --disable-java --disable-csharp --disable-libasprintf
+        make -C intl -j"$jobs"
+        make -C intl install
+    )
+    unpack pcre2-10.49.tar.bz2 pcre2
+    (
+        cd "$sources/pcre2"
+        [[ -f Makefile ]] || ./configure --prefix="$prefix" --libdir="$prefix/lib" --disable-static --disable-dependency-tracking --enable-jit
+        make -j"$jobs"
+        make install
+    )
+    unpack openssl-3.5.10.tar.gz openssl
+    (
+        cd "$sources/openssl"
+        [[ -f Makefile ]] || ./Configure darwin64-arm64-cc enable-ec_nistp_64_gcc_128 no-ssl3 no-ssl3-method no-zlib no-tests no-docs \
+            shared --prefix="$prefix" --libdir=lib
+        make -j"$jobs"
+        make install_sw
+    )
+    unpack pixman-0.46.4.tar.gz pixman
+    meson_build "$sources/pixman" -Da64-neon=enabled -Dtests=disabled -Ddemos=disabled
+    unpack glib-2.90.3.tar.xz glib
+    meson_build "$sources/glib" -Dtests=false -Dintrospection=disabled -Ddtrace=disabled -Dbsymbolic_functions=false \
+        "-Dc_args=-I$prefix/include" "-Dc_link_args=-L$prefix/lib"
 
     unpack spice-protocol-0.14.5.tar.xz spice-protocol
     meson_build "$sources/spice-protocol"
@@ -428,7 +459,8 @@ package() {
         if otool -L "$file" | awk '!/:$/ { print $1 }' | grep -q -e "^$brew_prefix" -e "^$cache"; then
             fail "${file:t} still looks for a library in Homebrew's folder or the build's."
         fi
-        # Homebrew builds its libraries for the macOS it runs on, which may be later than the app's.
+        # A library built for a later macOS than the app's, as Homebrew builds its own for the one it
+        # runs on, keeps the app's QEMU from starting on the earlier one.
         minimum=$(vtool -show-build "$file" | awk '$1 == "minos" { print $2; exit }')
         [[ $(printf '%s\n%s\n' "$minimum" "$MACOSX_DEPLOYMENT_TARGET" | sort -V | tail -1) == "$MACOSX_DEPLOYMENT_TARGET" ]] \
             || fail "${file:t} needs macOS $minimum, and the app runs on $MACOSX_DEPLOYMENT_TARGET."
@@ -488,13 +520,9 @@ if direct3d:
     shutil.copy2(source / 'llvm-project/llvm/LICENSE.TXT', target / 'LLVM-LICENSE.TXT')
     shutil.copy2(source / 'dxmt/src/util/dxvk.LICENSE', target / 'DXVK-LICENSE')
 PY
-    local license
     # gettext's own licence is the GPL of its tools. Its libintl is under the LGPL 2.1 or later, as glib is.
     # glib's libffi is the system's.
-    for license in glib/LGPL-2.1-or-later.txt pixman/COPYING pcre2/LICENCE.md openssl@3/LICENSE.txt gettext/COPYING; do
-        [[ -f $brew_prefix/opt/$license ]] || fail "The licence of ${license%%/*} isn't at $brew_prefix/opt/$license."
-        cp "$brew_prefix/opt/$license" "$out/licenses/${license%%/*}-${license:t}"
-    done
+    cp "$sources/gettext/gettext-runtime/intl/COPYING.LIB" "$out/licenses/gettext/libintl-COPYING.LIB"
     cat > "$out/README.txt" <<EOF
 QEMU $qemu_version, built for SwiftVM to run Windows guests and Linux guests with graphics
 acceleration.
@@ -513,9 +541,9 @@ refresh timing for a local display.
 
 bin/swtpm is swtpm (BSD 3-Clause), the TPM 2.0 of Windows guests, on libtpms (BSD 3-Clause).
 
-The libraries in lib/ are SPICE, GStreamer, json-glib, libjpeg-turbo, libepoxy,
-virglrenderer (with directx-native's headers, Apache 2.0), ANGLE, libtpms and swtpm's own, built from those sources, and Homebrew's builds of glib $(pkg-config --modversion glib-2.0),
-pixman $(pkg-config --modversion pixman-1), OpenSSL, PCRE2 and gettext's libintl. SPICE, GStreamer, glib and
+The libraries in lib/ are glib, pixman, OpenSSL, PCRE2, gettext's libintl, SPICE, GStreamer,
+json-glib, libjpeg-turbo, libepoxy, virglrenderer (with directx-native's headers, Apache 2.0),
+ANGLE, libtpms and swtpm's own, all built from those sources. SPICE, GStreamer, glib and
 libintl are under the GNU Lesser General Public License 2.1 or later. libSwiftVMDisplay is
 CocoaSpice (Apache 2.0) with SwiftVM's display code. The firmware in share/ is EDK II, as it
 comes with QEMU's source. The licences are in licenses/.
