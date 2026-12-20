@@ -139,6 +139,35 @@ enum GuestFileCopy {
         file.lastPathComponent.precomposedStringWithCanonicalMapping
     }
 
+    /// Throws if `copy`, or anything in it when it is a folder, is a link that leads outside it. A link in a
+    /// guest's archive keeps its target, which on this Mac is this Mac's file of that name: an app that
+    /// reads the copy would read it. A link that leads nowhere is refused too, as what it names may come.
+    static func refuseLinksOut(of copy: URL) throws {
+        // Where the copy itself is, without following it should it be a link.
+        guard let folder = realPath(copy.deletingLastPathComponent().path) else { throw CocoaError(.fileReadNoSuchFile) }
+        let root = folder + "/" + copy.lastPathComponent
+        var links: [URL] = []
+        if (try copy.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == true {
+            links.append(copy)
+        } else if let items = FileManager.default.enumerator(at: copy, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
+            for case let item as URL in items where (try item.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == true {
+                links.append(item)
+            }
+        }
+        for link in links {
+            guard let target = realPath(link.path), target == root || target.hasPrefix(root + "/") else {
+                throw GuestJobError.refused("“\(link.lastPathComponent)” is a link to something outside what was dragged, which this Mac doesn't take from a guest.")
+            }
+        }
+    }
+
+    /// `path` with every link in it followed, or nil when it leads nowhere.
+    private static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
     /// Where `path` in a guest of `family` is: the folder it is in, and its name there. `nil` for what isn't
     /// the full path of something in a folder.
     static func place(of path: String, on family: GuestFamily) -> (folder: String, name: String)? {

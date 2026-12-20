@@ -1,6 +1,7 @@
 import Foundation
 import GuestChannel
 import Observation
+import Synchronization
 import SwiftVMProtocol
 
 /// The app's end of the line to the agent in a machine's guest.
@@ -91,6 +92,14 @@ public final class GuestAgent {
     /// Those waiting to hear whether a point is on a window's title bar, by the number of their question.
     @ObservationIgnored private var hitTests: [Int: CheckedContinuation<Bool, Never>] = [:]
     @ObservationIgnored private var lastHitTest = 0
+    /// The catch of a drag that the agent watches for: its connection and request, which the agent's word
+    /// names, and who is told what the drag drags.
+    @ObservationIgnored private var dragCatch: (
+        connection: GuestAgentConnection, id: Int, caught: @MainActor ([String]) -> Void
+    )?
+    /// What the agent last said a drag drags that no catch was known for yet, as it may say so before its
+    /// answer to the catch has arrived.
+    @ObservationIgnored private var draggedFiles: (connection: GuestAgentConnection, id: Int, paths: [String])?
     /// How long a question about a point is given before the answer is taken to be no. A click waits on
     /// it, and so is passed on as it is if the agent takes longer.
     @ObservationIgnored public var hitTestTimeout: Duration = .milliseconds(250)
@@ -206,6 +215,44 @@ public final class GuestAgent {
     func cancelDrop(_ drop: String) async {
         guard offers(GuestFeature.fileDrop), let connection else { return }
         _ = await connection.request(timeout: requestTimeout) { .cancelDrop(id: $0, drop: drop) }
+    }
+
+    /// Has the guest watch the edges of its screen for a drag of files. `caught` is called once, with the
+    /// paths of the files, if one comes over them. `nil` when the agent wouldn't watch, with why, or didn't
+    /// answer.
+    func catchDrag(caught: @escaping @MainActor ([String]) -> Void) async -> Result<Void, GuestJobError>? {
+        guard offers(GuestFeature.fileDragOut), let connection else { return nil }
+        // The agent watches for one drag at a time: a new catch takes the place of the one before.
+        dragCatch = nil
+        draggedFiles = nil
+        let asked = Mutex<Int?>(nil)
+        let answer = await connection.request(timeout: requestTimeout) { id in
+            asked.withLock { $0 = id }
+            return .catchDrag(id: id)
+        }
+        guard let answer, let id = asked.withLock({ $0 }), self.connection === connection else { return nil }
+        guard answer.ok else {
+            let reason = answer.error.map { ShownText.line($0, limit: GuestJobError.longestReason) } ?? ""
+            return .failure(.refused(reason))
+        }
+        if let said = draggedFiles, said.connection === connection, said.id == id {
+            draggedFiles = nil
+            caught(said.paths)
+        } else {
+            dragCatch = (connection, id, caught)
+        }
+        return .success(())
+    }
+
+    /// The agent on `connection` said what the drag it watched for with request `id` drags.
+    private func caughtDrag(_ id: Int, paths: [String], on connection: GuestAgentConnection) {
+        guard !paths.isEmpty else { return }
+        guard let watching = dragCatch, watching.connection === connection, watching.id == id else {
+            draggedFiles = (connection, id, paths)
+            return
+        }
+        dragCatch = nil
+        watching.caught(paths)
     }
 
     /// Tells the guest that `text` was copied on this Mac. Returns `false` when there is no agent that
@@ -394,6 +441,10 @@ public final class GuestAgent {
                 if hasSaidHello, sharesClipboard {
                     onClipboardRequest?()
                 }
+            case .draggedFiles(let id, let paths):
+                if hasSaidHello {
+                    caughtDrag(id, paths: paths, on: connection)
+                }
             case .setup(let status):
                 if hasSaidHello, status != setup {
                     setup = status
@@ -442,6 +493,8 @@ public final class GuestAgent {
         for request in Array(hitTests.keys) {
             answerHitTest(request, isTitleBar: false)
         }
+        dragCatch = nil
+        draggedFiles = nil
         if !interfaces.isEmpty {
             interfaces = []
             onAddressesChange?()

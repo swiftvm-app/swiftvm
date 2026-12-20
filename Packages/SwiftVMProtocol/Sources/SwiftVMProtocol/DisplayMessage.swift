@@ -117,6 +117,25 @@ public enum DisplayMessage {
     public static let paths = "paths"
     /// From the daemon: the guest won't take the files being dragged over it.
     public static let dropRefused = "drop-refused"
+    /// A drag in the guest that may leave it for the Mac, with an action. Catch, with a signed integer
+    /// request number, has the guest watch for a drag of files as the button is held and moves. Hand-over
+    /// says that the Mac's drag has taken over, and adds x and y, the guest's pixel to let go of its button
+    /// at. Cancel says that the button was let go of without it, and abandon that the Mac's drag ended with
+    /// nothing taking the files. Copy adds a request number and path, one of the paths dragged.
+    public static let dragOut = "drag-out"
+    /// From the daemon, when a drag of files that a catch watched for comes to an edge of the guest's
+    /// screen: the paths in the guest, the names of the files there, and the paths on this Mac that their
+    /// copies will be at, three arrays of strings. They are empty when the guest won't watch. It echoes the
+    /// catch's request number.
+    public static let draggedOut = "dragged-out"
+    /// Where on this Mac the copies of files dragged out of a guest will be, once copied.
+    public static let copies = "copies"
+    public static let names = "names"
+    /// From the daemon: a copy that drag-out asked for is done. It echoes the request number, and adds
+    /// path, where the file is on this Mac, or error, why it isn't.
+    public static let draggedOutCopy = "dragged-out-copy"
+    public static let path = "path"
+    public static let error = "error"
 
     public static func attach(machineID: UUID, hello: ProtocolHello) -> xpc_object_t? {
         guard hello.offers("display") else { return nil }

@@ -22,6 +22,8 @@ final class MachineDisplayView: NSView {
     private var resizesGuest = false
     /// The guest won't take the files being dragged over it.
     private var refusesDrop = false
+    /// Files that the guest drags off the display.
+    private(set) lazy var dragOut = GuestDragOut(view: self, client: client)
 
     var region: CGRect? {
         didSet { if region != oldValue { show() } }
@@ -176,19 +178,33 @@ final class MachineDisplayView: NSView {
     override func mouseEntered(with event: NSEvent) { pointer(event, "enter") }
     override func mouseExited(with event: NSEvent) { pointer(event, "exit") }
     override func mouseMoved(with event: NSEvent) { pointer(event, "move") }
-    override func mouseDragged(with event: NSEvent) { pointer(event, "drag", button: 1) }
+    override func mouseDragged(with event: NSEvent) {
+        guard let mapping else { return }
+        // A drag on its way out of the guest takes the guest's pointer to an edge, and the Mac's drag may
+        // take over from it there.
+        guard let pixel = dragOut.dragged(event, at: mapping.pixel(at: convert(event.locationInWindow, from: nil))) else { return }
+        pointer(event, "drag", button: 1, at: pixel)
+    }
     override func otherMouseDragged(with event: NSEvent) { pointer(event, "drag", button: 2) }
     override func rightMouseDragged(with event: NSEvent) { pointer(event, "drag", button: 4) }
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self); pointer(event, "down", button: 1) }
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        pointer(event, "down", button: 1)
+        dragOut.pressed(event)
+    }
     override func otherMouseDown(with event: NSEvent) { pointer(event, "down", button: 2) }
     override func rightMouseDown(with event: NSEvent) { pointer(event, "down", button: 4) }
-    override func mouseUp(with event: NSEvent) { pointer(event, "up", button: 1) }
+    override func mouseUp(with event: NSEvent) {
+        dragOut.released()
+        pointer(event, "up", button: 1)
+    }
     override func otherMouseUp(with event: NSEvent) { pointer(event, "up", button: 2) }
     override func rightMouseUp(with event: NSEvent) { pointer(event, "up", button: 4) }
 
-    private func pointer(_ event: NSEvent, _ action: String, button: Int = 0) {
+    /// - Parameter pixel: Where the guest's pointer goes, if not where the Mac's is.
+    private func pointer(_ event: NSEvent, _ action: String, button: Int = 0, at pixel: CGPoint? = nil) {
         guard let mapping else { return }
-        let point = mapping.pixel(at: convert(event.locationInWindow, from: nil))
+        let point = pixel ?? mapping.pixel(at: convert(event.locationInWindow, from: nil))
         if !inside && action != "exit" {
             inside = true
             sendPointer("enter", at: point, flags: event.modifierFlags)
@@ -243,6 +259,8 @@ final class MachineDisplayView: NSView {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         refusesDrop = false
+        // Files dragged out of a guest are copies still being made, which no display takes.
+        guard !(sender.draggingSource is GuestDragOut) else { return [] }
         let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         guard !files.isEmpty, mapping != nil else { return [] }
         sendDrop("enter", sender) { message in
@@ -254,7 +272,7 @@ final class MachineDisplayView: NSView {
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        guard !refusesDrop, mapping != nil else { return [] }
+        guard !refusesDrop, mapping != nil, !(sender.draggingSource is GuestDragOut) else { return [] }
         sendDrop("move", sender)
         return .copy
     }
@@ -278,6 +296,12 @@ final class MachineDisplayView: NSView {
 
     func refuseDrop() {
         refusesDrop = true
+    }
+
+    /// The Mac's drag of files that the guest dragged off the display has taken over: the left button is
+    /// let go of over the guest, and the view hears nothing more of it.
+    func handedOverDrag() {
+        buttons &= ~1
     }
 
     private func sendDrop(_ action: String, _ sender: any NSDraggingInfo, fill: (xpc_object_t) -> Void = { _ in }) {

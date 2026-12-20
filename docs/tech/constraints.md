@@ -73,8 +73,12 @@ See [Networking](../features/networking.md) for addresses and port forwarding.
 - Dropping files from the Mac needs **Allow Automation**, a logged-in desktop and
   guest tools 1.9 on macOS, 1.10 on Linux and 1.11 on Windows. Linux drags with
   X11's drag and drop, in X11 or XWayland: a Wayland app gets the drag only where
-  the desktop passes it on, as GNOME does. Files dragged out of a guest are not
-  supported.
+  the desktop passes it on, as GNOME does.
+- Dragging files out of a guest needs **Allow Automation**, a logged-in desktop
+  and guest tools 1.11 on macOS, 1.12 on Linux and 1.13 on Windows. Files are
+  copied out as the drag leaves the guest; apps other than the Finder take a
+  file only once its copy is there. Linux catches the drag with X11's drag and
+  drop, in X11 or XWayland.
 - The accessibility tree requires a logged-in desktop session. Linux needs
   `python3-gi` and `gir1.2-atspi-2.0`; macOS requires permission in the guest.
   Windows does not support this feature.

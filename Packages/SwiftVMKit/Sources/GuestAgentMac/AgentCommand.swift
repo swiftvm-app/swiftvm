@@ -36,7 +36,7 @@ public enum AgentCommand {
             MainActor.assumeIsolated {
                 let application = NSApplication.shared
                 application.setActivationPolicy(.accessory)
-                let session = SessionAgent(pasteboard: SystemPasteboard(), queue: .main, desktop: MacDesktop(), drops: DropSource())
+                let session = SessionAgent(pasteboard: SystemPasteboard(), queue: .main, desktop: MacDesktop(), drops: DropSource(), catcher: DragCatcher())
                 session.start()
                 withExtendedLifetime(session) { application.run() }
             }

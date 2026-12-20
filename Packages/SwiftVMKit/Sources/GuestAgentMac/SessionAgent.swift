@@ -56,6 +56,7 @@ final class SessionAgent: @unchecked Sendable {
     private let desktop: (any AgentDesktop)?
     /// What begins drags of files from the Mac, on the main queue. Without one, this half takes none.
     private let drops: DropSource?
+    private let catcher: DragCatcher?
     /// Where the files copied on the Mac arrive, a folder for each copy.
     private let clipboardFolders: URL
     private let connectForJob: @Sendable () -> Int32?
@@ -72,6 +73,7 @@ final class SessionAgent: @unchecked Sendable {
     ///   - connectForJob: Opens another one, for a job that half has announced.
     init(
         pasteboard: any AgentPasteboard, queue: DispatchQueue, desktop: (any AgentDesktop)? = nil, drops: DropSource? = nil,
+        catcher: DragCatcher? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         lookInterval: TimeInterval = 0.5,
         retryInterval: TimeInterval = 2,
@@ -82,6 +84,7 @@ final class SessionAgent: @unchecked Sendable {
         self.queue = queue
         self.desktop = desktop
         self.drops = drops
+        self.catcher = catcher
         clipboardFolders = home.appending(path: GuestClipboardFolder.macOS, directoryHint: .isDirectory)
         self.connect = connect
         self.connectForJob = connectForJob
@@ -167,9 +170,27 @@ final class SessionAgent: @unchecked Sendable {
                 MainActor.assumeIsolated { drops.cancel(drop) }
             }
             answer(id, error: nil)
+        case .catchDrag(let id):
+            guard let catcher else {
+                answer(id, error: "Files can't be dragged out of this session.")
+                return
+            }
+            MainActor.assumeIsolated {
+                catcher.catchDrag { [queue] paths in
+                    queue.async { self.sendDragged(paths, for: id) }
+                }
+            }
+            answer(id, error: nil)
         default:
             break
         }
+    }
+
+    /// Says what the drag that was caught for request `id` drags. Too many files to name in a message go
+    /// unsaid: the drag stays here, as a drag of anything else would.
+    private func sendDragged(_ paths: [String], for id: Int) {
+        guard let line = GuestMessageCoding.boundedLine(for: AgentMessage.draggedFiles(id: id, paths: paths)) else { return }
+        daemon?.send(line)
     }
 
     /// Answers a request that the other half passed on from the app.

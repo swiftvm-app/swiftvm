@@ -37,7 +37,7 @@ import sys
 import threading
 import time
 
-AGENT_VERSION = "1.11"
+AGENT_VERSION = "1.12"
 PROTOCOL_VERSION = 1
 # Below 1024, where only root may listen: the app has to know who answers.
 PORT = 717
@@ -1239,9 +1239,9 @@ def clipboard_message(value):
     return {"type": "clipboard", "text": value}
 
 
-def fits_in_a_line(value):
-    """Whether the message that says `value` was copied fits in a line to the Mac."""
-    return len(json.dumps(clipboard_message(value), separators=(",", ":")).encode("utf-8")) + 1 <= MAX_LINE
+def fits_in_a_line(message):
+    """Whether `message` fits in a line to the Mac."""
+    return len(json.dumps(message, separators=(",", ":")).encode("utf-8")) + 1 <= MAX_LINE
 
 
 def file_uris(paths):
@@ -1267,15 +1267,14 @@ def file_paths(data):
             if parts.scheme != "file" or parts.netloc not in ("", "localhost") or not path.startswith("/") or "\0" in path:
                 return []
             paths.append(path)
-    except UnicodeDecodeError:
+    except ValueError:
         return []
     return paths
 
 
 class FileDrops:
-    """Readies drags of files that the Mac is putting in the desktop's session, for them to be dropped
-    wherever the drag ends, and calls them off. A helper does each drag, as the desktop's user
-    (drop_x11). Its answers come as lines, which the requests that wait for them are answered with."""
+    """Readies drags of files from the Mac, calls them off, and catches drags going the other way.
+    A helper does each drag as the desktop's user. Its answers come as lines."""
 
     def __init__(self, agent):
         self.agent = agent
@@ -1283,12 +1282,27 @@ class FileDrops:
         self.drop = None
         # Requests the helper has yet to answer: their id, what answers them, and the connection.
         self.waiting = []
+        # Once the strips are up, the helper may still say what files came over them.
+        self.catching = None
         self.received = b""
 
     def ready(self, message):
         drop, items = message.get("drop"), message.get("items")
         if not is_drop(drop, items):
             raise AgentError("That isn't a drop of files.")
+        self.start(drop)
+        self.tell(json.dumps([{"name": item["name"], "folder": item.get("folder", False)} for item in items]))
+        return self.wait(message, "ready")
+
+    def catch(self, message):
+        if type(message.get("id")) is not int:
+            return
+        if self.drop is not None:
+            raise AgentError("A drop of files from the Mac is still under way.")
+        self.start()
+        return self.wait(message, "ready")
+
+    def start(self, drop=None):
         self.end()
         user = self.agent.system.session_user(active_only=True)
         try:
@@ -1298,20 +1312,19 @@ class FileDrops:
         environment = self.agent.system.environment(account) if account else {}
         if not environment.get("DISPLAY"):
             raise AgentError("Nobody is logged in at the screen with a desktop that has X11 or XWayland for a drag to begin in.")
+        arguments = ["--drop-x11", drop] if drop else ["--catch-x11"]
         helper = subprocess.Popen(
-            [sys.executable, "-I", os.path.abspath(__file__), "--drop-x11", drop],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            [sys.executable, "-I", os.path.abspath(__file__), *arguments],
+            stdin=subprocess.PIPE if drop else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env=environment, **self.agent.system.identity(account),
         )
         os.set_blocking(helper.stdout.fileno(), False)
         self.agent.selector.register(helper.stdout, selectors.EVENT_READ, self.said)
         self.helper, self.drop = helper, drop
-        self.tell(json.dumps([{"name": item["name"], "folder": item.get("folder", False)} for item in items]))
-        return self.wait(message, "ready")
 
     def cancel(self, message):
         drop = message.get("drop")
-        if self.helper is None or drop != self.drop:
+        if self.drop is None or drop != self.drop:
             # Its helper has ended, and taken its folder along, or dropped the files.
             return None
         self.tell("cancel")
@@ -1334,7 +1347,7 @@ class FileDrops:
         if self.helper is None or source is not self.helper.stdout:
             return
         try:
-            data = os.read(source.fileno(), 4096)
+            data = os.read(source.fileno(), 64 * 1024)
         except BlockingIOError:
             return
         except OSError:
@@ -1345,12 +1358,39 @@ class FileDrops:
         self.received += data
         while b"\n" in self.received:
             line, _, self.received = self.received.partition(b"\n")
+            if len(line) >= MAX_LINE:
+                self.end()
+                return
+            if self.catching:
+                self.dragged(line)
+                continue
             word, _, why = line.decode("utf-8", "replace").partition(" ")
             for entry in self.waiting:
                 if entry[1] == "ready" and word in ("ready", "error") or entry[1] == "cancelled" and word == "cancelled":
                     self.waiting.remove(entry)
+                    if word == "ready" and self.drop is None:
+                        self.catching = entry
                     self.answer(entry, None if word != "error" else why or "The drag couldn't begin.")
                     break
+        if len(self.received) >= MAX_LINE:
+            self.end()
+
+    def dragged(self, line):
+        """Tells the Mac once what was caught, only if the whole list can go."""
+        identifier, _, connection = self.catching
+        self.catching = None
+        if connection is not self.agent.connection:
+            return
+        try:
+            paths = json.loads(line)
+        except (ValueError, RecursionError):
+            return
+        message = {"type": "dragged-files", "id": identifier, "paths": paths}
+        if (not isinstance(paths, list) or not paths
+                or not all(isinstance(path, str) and path.startswith("/") and "\0" not in path for path in paths)
+                or not fits_in_a_line(message)):
+            return
+        self.agent.send(message)
 
     def answer(self, entry, error):
         identifier, _, connection = entry
@@ -1371,16 +1411,22 @@ class FileDrops:
             except (KeyError, ValueError):
                 pass
             self.helper.stdout.close()
-            try:
-                self.helper.stdin.close()
-            except OSError:
-                pass
+            if self.drop is None:
+                # The strips must come down even if the helper is waiting on the X server.
+                self.helper.terminate()
+            else:
+                try:
+                    self.helper.stdin.close()
+                except OSError:
+                    pass
             # Reaped once it has ended, by a thread that only waits.
             threading.Thread(target=self.helper.wait, daemon=True).start()
-        for entry in self.waiting:
+        waiting = self.waiting
+        self.catching = None
+        self.helper, self.drop, self.waiting, self.received = None, None, [], b""
+        for entry in waiting:
             # A drag that was called off has nothing left to call off.
             self.answer(entry, None if entry[1] == "cancelled" else "The drag ended before it began.")
-        self.helper, self.drop, self.waiting, self.received = None, None, [], b""
 
 
 def clipboard_watch(text_only):
@@ -1409,7 +1455,7 @@ def clipboard_event(text_only):
                     value = data.decode("utf-8")
                 except UnicodeDecodeError:
                     pass
-    if not fits_in_a_line(value):
+    if not fits_in_a_line(clipboard_message(value)):
         value = ""
     print(json.dumps(value), flush=True)
     return 0
@@ -1715,7 +1761,7 @@ def clipboard_x11_watch(text_only):
     limit = MAX_LINE - 64
     while True:
         value, changed = clipboard.current(limit, files=not text_only)
-        if not fits_in_a_line(value):
+        if not fits_in_a_line(clipboard_message(value)):
             value = ""
         print(json.dumps(value), flush=True)
         while not changed:
@@ -1821,24 +1867,15 @@ def is_drop(drop, items):
                     for item in items))
 
 
-class X11Drag(X11Clipboard):
-    """Drags files with X11's drag and drop (XDND), which XWayland passes on to Wayland's own apps.
-
-    The drag begins with the press the Mac makes as the files come onto the screen. What takes that
-    press is a window over the whole screen that shows nothing, put up for it here. It then steps aside
-    for whatever the files are dropped on. Runs as the desktop's user, in a process of its own."""
+class X11DragWindow(X11Clipboard):
+    """Windows that show nothing, for either end of an X11 drag (XDND).
+    Runs as the desktop's user, in a process of its own."""
 
     BUTTON_PRESS, BUTTON_RELEASE, MOTION_NOTIFY, CLIENT_MESSAGE = 4, 5, 6, 33
     BUTTON_PRESS_MASK, BUTTON_RELEASE_MASK, POINTER_MOTION_MASK = 1 << 2, 1 << 3, 1 << 6
     XDND_VERSION = 5
-    # How long the window waits for the press. The Mac presses as soon as it is told that the window is
-    # up: one that waits longer has gone, and would leave the screen covered.
-    PRESS_TIMEOUT = 5.0
-    # How long an app that the files were dropped on gets to say whether it took them, and to take them.
-    STATUS_TIMEOUT = 1.0
-    FINISH_TIMEOUT = 10.0
 
-    def __init__(self, paths):
+    def __init__(self, events):
         super().__init__()
         ctypes = self.ctypes
         c_ulong, c_int, c_uint, c_void_p = ctypes.c_ulong, ctypes.c_int, ctypes.c_uint, ctypes.c_void_p
@@ -1854,6 +1891,10 @@ class X11Drag(X11Clipboard):
             ("XMoveResizeWindow", c_int, [c_void_p, c_ulong, c_int, c_int, c_uint, c_uint]),
             ("XGrabPointer", c_int, [c_void_p, c_ulong, c_int, c_uint, c_int, c_int, c_ulong, c_ulong, c_ulong]),
             ("XUngrabPointer", c_int, [c_void_p, c_ulong]),
+            ("XQueryPointer", c_int, [
+                c_void_p, c_ulong, ctypes.POINTER(c_ulong), ctypes.POINTER(c_ulong), ctypes.POINTER(c_int),
+                ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_uint),
+            ]),
             ("XTranslateCoordinates", c_int, [
                 c_void_p, c_ulong, c_ulong, c_int, c_int, ctypes.POINTER(c_int), ctypes.POINTER(c_int), ctypes.POINTER(c_ulong),
             ]),
@@ -1865,41 +1906,94 @@ class X11Drag(X11Clipboard):
         self.aware, self.proxy, self.selection = atom("XdndAware"), atom("XdndProxy"), atom("XdndSelection")
         self.enter, self.position, self.status = atom("XdndEnter"), atom("XdndPosition"), atom("XdndStatus")
         self.leave, self.drop, self.finished = atom("XdndLeave"), atom("XdndDrop"), atom("XdndFinished")
-        self.copy = atom("XdndActionCopy")
-        self.data = "".join(uri + "\r\n" for uri in file_uris(paths)).encode("utf-8")
         self.root = x.XDefaultRootWindow(self.display)
-        self.catcher = self.cover()
-        self.target = self.target_proxy = None
-        self.cancelled = False
-        # Once the button is let go of, the drop is the app's to finish, and nothing calls it off.
-        self.released = False
-        self.received = b""
+        self.windows = self.cover(events)
 
-    def cover(self):
-        """Puts up the window over the whole screen, which shows nothing and takes the press."""
+    def cover(self, events):
         ctypes, x, display = self.ctypes, self.xlib, self.display
         screen = x.XDefaultScreen(display)
         width, height = x.XDisplayWidth(display, screen), x.XDisplayHeight(display, screen)
         # XSetWindowAttributes, of which only these are set: the event mask and override_redirect.
         attributes = ctypes.create_string_buffer(112)
-        struct.pack_into("=q", attributes, 72, self.BUTTON_PRESS_MASK | self.BUTTON_RELEASE_MASK | self.POINTER_MOTION_MASK)
+        struct.pack_into("=q", attributes, 72, events)
         struct.pack_into("=i", attributes, 88, 1)
         mask = (1 << 9) | (1 << 11)
         visual = ctypes.create_string_buffer(64)
         composited = os.environ.get("WAYLAND_DISPLAY") or x.XGetSelectionOwner(display, x.XInternAtom(display, b"_NET_WM_CM_S%d" % screen, 0))
         if composited and x.XMatchVisualInfo(display, screen, 32, 4, visual):
             # A compositor shows a window with an alpha channel as clear as its pixels are.
-            chosen = struct.unpack_from("=Q", visual, 0)[0]
+            depth, chosen = 32, struct.unpack_from("=Q", visual, 0)[0]
             struct.pack_into("=Q", attributes, 96, x.XCreateColormap(display, self.root, chosen, 0))
             mask |= (1 << 1) | (1 << 3) | (1 << 13)
-            window = x.XCreateWindow(display, self.root, 0, 0, width, height, 0, 32, 1, chosen, mask, attributes)
         else:
             # Without one, a window without a background goes on showing what was on the screen.
+            depth, chosen = 0, None
             mask |= 1 << 0
-            window = x.XCreateWindow(display, self.root, 0, 0, width, height, 0, 0, 1, None, mask, attributes)
-        x.XMapRaised(display, window)
-        x.XSync(display, 0)
-        return window
+        return [
+            x.XCreateWindow(display, self.root, left, top, w, h, 0, depth, 1, chosen, mask, attributes)
+            for left, top, w, h in self.areas(width, height)
+        ]
+
+    def show(self):
+        for window in self.windows:
+            self.xlib.XMapRaised(self.display, window)
+        self.xlib.XSync(self.display, 0)
+
+    def window_property(self, window, name, kind, limit=8):
+        """A property of 32-bit values, as a list, empty when the window has none of that kind."""
+        ctypes = self.ctypes
+        found, format, count, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        if self.xlib.XGetWindowProperty(
+            self.display, window, name, 0, limit, 0, kind,
+            ctypes.byref(found), ctypes.byref(format), ctypes.byref(count), ctypes.byref(after), ctypes.byref(data),
+        ) != 0:
+            return []
+        try:
+            if found.value != kind or format.value != 32 or not data.value:
+                return []
+            return list(struct.unpack("=%dQ" % count.value, ctypes.string_at(data.value, 8 * count.value)))
+        finally:
+            if data.value:
+                self.xlib.XFree(data)
+
+    def send_to(self, window, kind, values, proxy=None):
+        """Sends an XDND message to a window, by way of its proxy if it has one."""
+        message = self.ctypes.create_string_buffer(self.EVENT_SIZE)
+        struct.pack_into("=i", message, 0, self.CLIENT_MESSAGE)
+        struct.pack_into("=QQ", message, 32, window, kind)
+        struct.pack_into("=i", message, 48, 32)
+        struct.pack_into("=5Q", message, 56, *values)
+        self.xlib.XSendEvent(self.display, proxy or window, 0, 0, message)
+        self.xlib.XFlush(self.display)
+
+
+class X11Drag(X11DragWindow):
+    """Drags files from the Mac with XDND, which XWayland passes on to Wayland's own apps.
+    The window takes the press the Mac makes as the files come onto the screen, then steps aside
+    for whatever the files are dropped on."""
+
+    # How long the window waits for the press. The Mac presses as soon as it is told that the window is
+    # up: one that waits longer has gone, and would leave the screen covered.
+    PRESS_TIMEOUT = 5.0
+    # How long an app that the files were dropped on gets to say whether it took them, and to take them.
+    STATUS_TIMEOUT = 1.0
+    FINISH_TIMEOUT = 10.0
+
+    def __init__(self, paths):
+        super().__init__(self.BUTTON_PRESS_MASK | self.BUTTON_RELEASE_MASK | self.POINTER_MOTION_MASK)
+        self.catcher = self.windows[0]
+        self.copy = self.xlib.XInternAtom(self.display, b"XdndActionCopy", 0)
+        self.data = "".join(uri + "\r\n" for uri in file_uris(paths)).encode("utf-8")
+        self.target = self.target_proxy = None
+        self.cancelled = False
+        # Once the button is let go of, the drop is the app's to finish, and nothing calls it off.
+        self.released = False
+        self.received = b""
+        self.show()
+
+    def areas(self, width, height):
+        return [(0, 0, width, height)]
 
     def next(self, timeout=None):
         """The next event, or "cancel" when the agent calls the drag off, or None if neither comes within
@@ -2034,33 +2128,8 @@ class X11Drag(X11Clipboard):
                 return window, proxy[0] if proxy else None
         return None
 
-    def window_property(self, window, name, kind):
-        """A property of 32-bit values, as a list, empty when the window has none of that kind."""
-        ctypes = self.ctypes
-        found, format, count, after = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong()
-        data = ctypes.c_void_p()
-        if self.xlib.XGetWindowProperty(
-            self.display, window, name, 0, 8, 0, kind,
-            ctypes.byref(found), ctypes.byref(format), ctypes.byref(count), ctypes.byref(after), ctypes.byref(data),
-        ) != 0:
-            return []
-        try:
-            if found.value != kind or format.value != 32 or not data.value:
-                return []
-            return list(struct.unpack("=%dQ" % count.value, ctypes.string_at(data.value, 8 * count.value)))
-        finally:
-            if data.value:
-                self.xlib.XFree(data)
-
     def send(self, kind, values):
-        """Sends an XDND message to the target, by way of its proxy if it has one."""
-        message = self.ctypes.create_string_buffer(self.EVENT_SIZE)
-        struct.pack_into("=i", message, 0, self.CLIENT_MESSAGE)
-        struct.pack_into("=QQ", message, 32, self.target, kind)
-        struct.pack_into("=i", message, 48, 32)
-        struct.pack_into("=5Q", message, 56, *values)
-        self.xlib.XSendEvent(self.display, self.target_proxy or self.target, 0, 0, message)
-        self.xlib.XFlush(self.display)
+        self.send_to(self.target, kind, values, self.target_proxy)
 
     def answer(self, event):
         """Gives the files' names to the app they are dropped on."""
@@ -2082,6 +2151,104 @@ class X11Drag(X11Clipboard):
         struct.pack_into("=QQQQQQ", reply, 24, self.display, requestor, selection, target, property, self.field(event, 72))
         self.xlib.XSendEvent(self.display, requestor, 0, 0, reply)
         self.xlib.XFlush(self.display)
+
+
+class X11DragCatcher(X11DragWindow):
+    """Asks what a drag brings to an edge and refuses the drop, so nothing moves in the guest."""
+
+    BUTTON1_MASK = 1 << 8
+
+    def __init__(self):
+        super().__init__(0)
+        self.type_list = self.xlib.XInternAtom(self.display, b"XdndTypeList", 0)
+        # A source can look as soon as a strip is up.
+        version = self.ctypes.c_ulong(self.XDND_VERSION)
+        for strip in self.windows:
+            self.xlib.XChangeProperty(self.display, strip, self.aware, self.atom, 32, 0, self.ctypes.byref(version), 1)
+        self.show()
+        if not all(self.window_property(strip, self.aware, self.atom) for strip in self.windows):
+            raise OSError("The desktop couldn't put up the strips to catch the drag.")
+
+    def areas(self, width, height):
+        return [(0, 0, width, 2), (0, height - 2, width, 2), (0, 0, 2, height), (width - 2, 0, 2, height)]
+
+    def button_down(self):
+        ctypes = self.ctypes
+        root, child, mask = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+        root_x, root_y, x, y = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        self.xlib.XQueryPointer(
+            self.display, self.root, ctypes.byref(root), ctypes.byref(child),
+            ctypes.byref(root_x), ctypes.byref(root_y), ctypes.byref(x), ctypes.byref(y), ctypes.byref(mask),
+        )
+        return mask.value & self.BUTTON1_MASK
+
+    def offers_files(self, event):
+        # XdndEnter has room for three types. A source with more puts the list on its window.
+        if self.uri_list in struct.unpack_from("=3Q", event, 72):
+            return True
+        if self.field(event, 64) & 1:
+            return self.uri_list in self.window_property(self.field(event, 56), self.type_list, self.atom, limit=MAX_LINE // 8)
+        return False
+
+    def run(self):
+        """Says the paths once, as a line of JSON. Ending without a line says no files came."""
+        source = None
+        requested = reported = False
+        # The source holds the pointer grab and gets the release. Ask X once every 100 ms while
+        # the strips are up, even when a stream of positions keeps the event queue full.
+        check = 0
+        while True:
+            remaining = check - time.monotonic()
+            event = self.next_event(remaining) if remaining > 0 else None
+            if event is None:
+                if not self.button_down():
+                    return
+                check = time.monotonic() + 0.1
+                continue
+            kind = self.field(event, 0, "i")
+            if kind == self.SELECTION_NOTIFY and requested and not reported:
+                if (self.field(event, 32) != self.window or self.field(event, 40) != self.selection
+                        or self.field(event, 48) != self.uri_list or self.field(event, 56) != self.property):
+                    continue
+                paths = file_paths(self.take_property(MAX_LINE) or b"")
+                if paths:
+                    line = json.dumps(paths, separators=(",", ":"))
+                    if len(line) < MAX_LINE:
+                        print(line, flush=True)
+                reported = True
+                continue
+            if kind != self.CLIENT_MESSAGE or self.field(event, 48, "i") != 32:
+                continue
+            strip = self.field(event, 32)
+            if strip not in self.windows:
+                continue
+            message, sender = self.field(event, 40), self.field(event, 56)
+            if message == self.enter and not requested:
+                source = sender if self.offers_files(event) else None
+            elif message == self.position:
+                if sender == source and not requested:
+                    when = self.field(event, 80, "I")
+                    self.xlib.XConvertSelection(self.display, self.selection, self.uri_list, self.property, self.window, when)
+                    requested = True
+                self.send_to(sender, self.status, [strip, 0, 0, 0, 0])
+            elif message == self.drop:
+                self.send_to(sender, self.finished, [strip, 0, 0, 0, 0])
+
+
+def catch_x11():
+    """Catches a drag out of the guest as the desktop's user."""
+    if not end_with_parent():
+        return 1
+    # Take the strips down even if the X server stops answering.
+    signal.alarm(60)
+    try:
+        catcher = X11DragCatcher()
+    except OSError as problem:
+        print("error " + (str(problem) or type(problem).__name__).replace("\n", " ")[:500], flush=True)
+        return 1
+    print("ready", flush=True)
+    catcher.run()
+    return 0
 
 
 def desktop_folder():
@@ -2204,7 +2371,7 @@ class Agent:
             "clipboard-files": self.copy_files,
         }
         if self.drops:
-            self.requests.update({"drop-files": self.drops.ready, "cancel-drop": self.drops.cancel})
+            self.requests.update({"drop-files": self.drops.ready, "cancel-drop": self.drops.cancel, "catch-drag": self.drops.catch})
 
     def run(self):
         self.selector.register(self.listener, selectors.EVENT_READ, self.accept)
@@ -2252,7 +2419,7 @@ class Agent:
             "hostName": self.system.host_name(),
             "features": (FEATURES if self.jobs else []) + (["clipboard"] if self.clipboard else [])
             # The files arrive by a job.
-            + (["clipboard-files"] if self.clipboard and self.jobs else []) + (["file-drop"] if self.drops else []),
+            + (["clipboard-files"] if self.clipboard and self.jobs else []) + (["file-drop", "file-drag-out"] if self.drops else []),
         })
         self.report_addresses(always=True)
         self.report_setup(always=True)
@@ -2279,6 +2446,8 @@ class Agent:
             pass
         self.connection.close()
         self.connection = None
+        if self.drops and self.drops.drop is None:
+            self.drops.end()
         self.received = b""
         self.reported = None
         self.setup_reported = None
@@ -3141,6 +3310,8 @@ def main(arguments):
         return clipboard_copy_files(arguments[1])
     elif len(arguments) == 2 and arguments[0] == "--drop-x11":
         return drop_x11(arguments[1])
+    elif arguments == ["--catch-x11"]:
+        return catch_x11()
     elif arguments == ["--version"]:
         print(AGENT_VERSION)
         return 0

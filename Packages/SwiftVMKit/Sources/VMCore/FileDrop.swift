@@ -44,7 +44,7 @@ public final class FileDrop {
     public var onFailure: ((String) -> Void)?
 
     /// How long a guest is given to see one thing that the pointer does before the next.
-    private static let pause: Duration = .milliseconds(25)
+    static let pause: Duration = .milliseconds(25)
 
     private enum Stage {
         /// The guest is readying its drag.
