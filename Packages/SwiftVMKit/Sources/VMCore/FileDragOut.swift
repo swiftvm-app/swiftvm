@@ -26,8 +26,8 @@ public final class FileDragOut {
     /// How long a copy that an app was given stays in the staging folder: long enough for the app to have
     /// read it.
     nonisolated static let keptFor: TimeInterval = 60 * 60
-    /// The staging folder's folders that copies are being made into, which no sweep deletes however long
-    /// they take.
+    /// The staging folder's folders that copies are being made into, or wait to be, which no sweep deletes
+    /// however long they take.
     private static var filling: Set<URL> = []
     /// How many files are copied out of the guest at once: each is a job of its own in the guest, and a
     /// drag may drag hundreds.
@@ -147,10 +147,21 @@ public final class FileDragOut {
         stage = .over
     }
 
-    /// The Mac's drag ended with nothing taking the files: the copies still being made are called off.
+    /// The Mac's drag ended with nothing taking the files: the copies still being made are called off, and
+    /// all are deleted once they have stopped.
     public func abandon() {
+        guard !isAbandoned else { return }
         isAbandoned = true
-        for copy in copies.values { copy.cancel() }
+        let copying = Array(copies.values)
+        let folders = items.map { $0.copy.deletingLastPathComponent() }
+        for copy in copying { copy.cancel() }
+        Task {
+            for copy in copying { _ = await copy.result }
+            // They may be large.
+            Task.detached(priority: .utility) {
+                for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            }
+        }
     }
 
     /// Copies the file or folder at `path`, one of ``items``, out of the guest to its place in a folder of
@@ -159,10 +170,13 @@ public final class FileDragOut {
     public func copy(_ path: String) async throws -> URL {
         guard let item = items.first(where: { $0.path == path }) else { throw DropError("That isn't one of the files being dragged.") }
         if let copying = copies[path] { return try await copying.value }
+        let folder = item.copy.deletingLastPathComponent()
+        // No sweep deletes it while it waits its turn either.
+        Self.filling.insert(folder)
         let copying = Task {
+            defer { Self.filling.remove(folder) }
             await turn()
             defer { done() }
-            try Task.checkCancellation()
             return try await place(item.path, at: item.copy)
         }
         copies[path] = copying
@@ -192,9 +206,9 @@ public final class FileDragOut {
         // Apps were told where the copy would be as the drag began. It arrives beside that place, under a
         // name the guest can't give a file, and takes the place of what holds it in one step.
         let arriving = folder.appending(path: ".\(UUID().uuidString)", directoryHint: .isDirectory)
-        Self.filling.insert(folder)
-        defer { Self.filling.remove(folder) }
         do {
+            // A copy called off while it waited its turn isn't made.
+            try Task.checkCancellation()
             try FileManager.default.createDirectory(at: arriving, withIntermediateDirectories: true)
             let copied = try await source.copy(path, into: arriving)
             if rename(copied.path, place.path) != 0 {

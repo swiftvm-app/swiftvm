@@ -27,10 +27,10 @@ final class GuestDragOut: NSObject, NSDraggingSource {
     private enum Stage {
         /// The button was pressed over the display at this place in its window, and hasn't moved far.
         case pressed(CGPoint)
-        /// The guest watches for a drag of files, asked by this request, and the files it caught if it has.
-        /// The last event of the drag begins the Mac's. Where the guest's pointer is held while the Mac's
-        /// is outside the guest's display, or nil while it is over it.
-        case watching(request: Int64, files: Files?, last: NSEvent, edge: CGPoint?)
+        /// The guest watches for a drag of files, asked by this request at `since`, and the files it caught
+        /// if it has. The last event of the drag begins the Mac's. Where the guest's pointer is held while
+        /// the Mac's is outside the guest's display, or nil while it is over it.
+        case watching(request: Int64, files: Files?, last: NSEvent, edge: CGPoint?, since: ContinuousClock.Instant)
         /// Nothing more to do until the button is pressed again.
         case done
     }
@@ -38,6 +38,10 @@ final class GuestDragOut: NSObject, NSDraggingSource {
     /// How far the pointer moves with the button held before the guest is asked to watch: a click that
     /// trembles is no drag.
     private static let dragDistance: CGFloat = 4
+    /// How long the guest is trusted to watch: it stops a minute after it was asked, even with the button
+    /// still held, and then nothing at its edges refuses the drop that hands a drag over. It is asked anew
+    /// before then, on the next move.
+    private static let watchFor: Duration = .seconds(45)
 
     /// Weak, as a Seamless window can close while its drag goes on.
     private weak var view: MachineDisplayView?
@@ -45,8 +49,6 @@ final class GuestDragOut: NSObject, NSDraggingSource {
     private var stage = Stage.done
     /// The Mac's drag of the files, while it lasts, and the files it drags.
     private var session: (drag: NSDraggingSession, files: [GuestFilePromise])?
-    /// The number of the last catch the daemon was asked for: its answer says which it answers.
-    private var lastCatch: Int64 = 0
 
     init(view: MachineDisplayView, client: DisplayClient) {
         self.view = view
@@ -68,26 +70,33 @@ final class GuestDragOut: NSObject, NSDraggingSource {
         switch stage {
         case .pressed(let start):
             guard hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= Self.dragDistance else { return point }
-            lastCatch += 1
-            let request = lastCatch
-            stage = .watching(request: request, files: nil, last: event, edge: nil)
-            client.send(Key.dragOut) { message in
-                xpc_dictionary_set_string(message, Key.action, "catch")
-                xpc_dictionary_set_int64(message, Key.request, request)
-            }
-        case .watching(let request, let files, _, _):
-            let outside = view?.window.map { !client.shows($0.convertPoint(toScreen: event.locationInWindow)) } ?? false
-            let edge = outside ? nearestEdge(to: point) : nil
-            stage = .watching(request: request, files: files, last: event, edge: edge)
-            if let files, let edge {
-                begin(files, with: event, guestAt: edge)
-                return nil
-            }
-            return edge ?? point
-        case .done:
+            watch(from: event)
+        case .watching(_, _, _, _, let since) where ContinuousClock.now - since > Self.watchFor:
+            watch(from: event)
+        case .watching:
             break
+        case .done:
+            return point
         }
-        return point
+        guard case .watching(let request, let files, _, _, let since) = stage else { return point }
+        let outside = view?.window.map { !client.shows($0.convertPoint(toScreen: event.locationInWindow)) } ?? false
+        let edge = outside ? nearestEdge(to: point) : nil
+        stage = .watching(request: request, files: files, last: event, edge: edge, since: since)
+        if let files, let edge {
+            begin(files, with: event, guestAt: edge)
+            return nil
+        }
+        return edge ?? point
+    }
+
+    /// Has the guest watch for a drag of files, in place of what it watched for before, from `event` on.
+    private func watch(from event: NSEvent) {
+        let request = client.nextDragCatch()
+        stage = .watching(request: request, files: nil, last: event, edge: nil, since: .now)
+        client.send(Key.dragOut) { message in
+            xpc_dictionary_set_string(message, Key.action, "catch")
+            xpc_dictionary_set_int64(message, Key.request, request)
+        }
     }
 
     /// The left button was let go of over no Mac drag.
@@ -100,13 +109,13 @@ final class GuestDragOut: NSObject, NSDraggingSource {
     /// named `names`, whose copies will be at `copies`.
     /// No files say that the guest won't watch: its pointer is the Mac's to the end of the drag.
     func caught(_ request: Int64, paths: [String], names: [String], copies: [URL]) {
-        guard case .watching(let asked, nil, let last, let edge) = stage, asked == request else { return }
+        guard case .watching(let asked, nil, let last, let edge, let since) = stage, asked == request else { return }
         guard !paths.isEmpty, paths.count == names.count, paths.count == copies.count else {
             stage = .done
             return
         }
         let files = Files(paths: paths, names: names, copies: copies)
-        stage = .watching(request: request, files: files, last: last, edge: edge)
+        stage = .watching(request: request, files: files, last: last, edge: edge, since: since)
         // The Mac's pointer left before the guest had said: the Mac's drag takes over now.
         if let edge, NSEvent.pressedMouseButtons & 1 != 0 { begin(files, with: last, guestAt: edge) }
     }

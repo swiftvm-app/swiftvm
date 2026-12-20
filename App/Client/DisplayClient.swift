@@ -44,6 +44,9 @@ final class DisplayClient {
     /// Copies out of the guest that the daemon hasn't finished, by request, and who waits for each.
     private var copies: [Int64: (Result<URL, any Error>) -> Void] = [:]
     private var lastCopy: Int64 = 0
+    /// The number of the last catch of a drag out of the guest, by any of the views: the answer says which
+    /// it answers.
+    private var lastDragCatch: Int64 = 0
     private(set) var renderer: DisplayRenderer?
     private(set) var size = CGSize.zero
     private(set) var cursor: DisplayCursor?
@@ -114,6 +117,12 @@ final class DisplayClient {
             guard let window = view.window, window.isVisible else { return false }
             return window.convertToScreen(view.convert(view.visibleRect, to: nil)).contains(point)
         }
+    }
+
+    /// The number for a new catch of a drag out of the guest.
+    func nextDragCatch() -> Int64 {
+        lastDragCatch += 1
+        return lastDragCatch
     }
 
     /// Has the daemon copy the file or folder at `path` in the guest, one that a drag out of it drags,

@@ -139,33 +139,61 @@ enum GuestFileCopy {
         file.lastPathComponent.precomposedStringWithCanonicalMapping
     }
 
-    /// Throws if `copy`, or anything in it when it is a folder, is a link that leads outside it. A link in a
-    /// guest's archive keeps its target, which on this Mac is this Mac's file of that name: an app that
-    /// reads the copy would read it. A link that leads nowhere is refused too, as what it names may come.
+    /// Throws if `copy`, or anything in it when it is a folder, is a link that leads outside it at any step.
+    /// A link in a guest's archive keeps its target, which on this Mac is this Mac's file of that name: an
+    /// app that reads the copy would read it. Links are followed within the copy only, so that where they
+    /// lead stays the same wherever the copy is moved, under whatever name.
     static func refuseLinksOut(of copy: URL) throws {
-        // Where the copy itself is, without following it should it be a link.
-        guard let folder = realPath(copy.deletingLastPathComponent().path) else { throw CocoaError(.fileReadNoSuchFile) }
-        let root = folder + "/" + copy.lastPathComponent
-        var links: [URL] = []
-        if (try copy.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == true {
-            links.append(copy)
-        } else if let items = FileManager.default.enumerator(at: copy, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
-            for case let item as URL in items where (try item.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == true {
-                links.append(item)
+        var links: [[String]] = []
+        if try copy.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true {
+            links.append([])
+        } else if let items = FileManager.default.enumerator(atPath: copy.path) {
+            while let item = items.nextObject() as? String {
+                if items.fileAttributes?[.type] as? FileAttributeType == .typeSymbolicLink {
+                    links.append(item.split(separator: "/").map(String.init))
+                }
             }
         }
-        for link in links {
-            guard let target = realPath(link.path), target == root || target.hasPrefix(root + "/") else {
-                throw GuestJobError.refused("“\(link.lastPathComponent)” is a link to something outside what was dragged, which this Mac doesn't take from a guest.")
-            }
+        for link in links where !leadsInside(link, of: copy) {
+            let name = link.last ?? copy.lastPathComponent
+            throw GuestJobError.refused("“\(name)” is a link to something outside what was dragged, which this Mac doesn't take from a guest.")
         }
     }
 
-    /// `path` with every link in it followed, or nil when it leads nowhere.
-    private static func realPath(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+    /// Whether the link at `link`, the names that lead to it from `root`, leads somewhere in `root` without
+    /// stepping out of it on the way. What it leads to need not be there.
+    private static func leadsInside(_ link: [String], of root: URL) -> Bool {
+        // The copy itself as a link leads out of it.
+        guard !link.isEmpty else { return false }
+        var folder = Array(link.dropLast())
+        var ahead = [String]()
+        var followed = 0
+        var next: [String]? = link
+        while true {
+            if let path = next {
+                // The link's target, read from the folder the link is in.
+                followed += 1
+                guard followed <= 32,
+                      let target = try? FileManager.default.destinationOfSymbolicLink(atPath: root.appending(path: path.joined(separator: "/")).path),
+                      !target.hasPrefix("/")
+                else { return false }
+                ahead = target.split(separator: "/").map(String.init) + ahead
+                next = nil
+            }
+            guard !ahead.isEmpty else { return true }
+            let name = ahead.removeFirst()
+            switch name {
+            case ".", "":
+                continue
+            case "..":
+                guard !folder.isEmpty else { return false }
+                folder.removeLast()
+            default:
+                let path = folder + [name]
+                let isLink = (try? FileManager.default.attributesOfItem(atPath: root.appending(path: path.joined(separator: "/")).path)[.type]) as? FileAttributeType == .typeSymbolicLink
+                if isLink { next = path } else { folder = path }
+            }
+        }
     }
 
     /// Where `path` in a guest of `family` is: the folder it is in, and its name there. `nil` for what isn't

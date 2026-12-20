@@ -176,6 +176,7 @@ final class DisplayAttachment {
         cursor.stop()
         windows?.stop()
         windows = nil
+        dragsOut.end()
         if let drop, drop.holdsPointer {
             // Files that were let go of are dropped once they are there, and the guest's button is let
             // go of then, not before: the drop goes on pressing it through the display.

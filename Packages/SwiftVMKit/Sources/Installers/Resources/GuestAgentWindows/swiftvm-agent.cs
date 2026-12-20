@@ -872,6 +872,9 @@ namespace SwiftVM
         bool handsPointer;
         string lastAddresses;
         string lastSetup;
+        /// The order the Mac's catches came in, over every line it has had: each is handled on a thread of
+        /// its own, which may run after a later one's.
+        static long catchOrder;
 
         public AgentLine(Connection connection, Agent agent)
         {
@@ -986,7 +989,8 @@ namespace SwiftVM
                         ThreadPool.QueueUserWorkItem(delegate { Answer(id, agent.Session.Drop(type, message)); });
                         break;
                     case "catch-drag":
-                        ThreadPool.QueueUserWorkItem(delegate { CatchDrag(id); });
+                        long order = Interlocked.Increment(ref catchOrder);
+                        ThreadPool.QueueUserWorkItem(delegate { CatchDrag(id, order); });
                         break;
                     default:
                         if (id != 0) Answer(id, "The guest tools don't know “" + type + "”.");
@@ -1001,11 +1005,11 @@ namespace SwiftVM
         }
 
         /// Answers once the strips that catch a drag are up. What they catch is passed on when it comes.
-        void CatchDrag(long id)
+        void CatchDrag(long id, long order)
         {
             try
             {
-                Answer(id, agent.Session.CatchDrag(delegate(object[] paths)
+                Answer(id, agent.Session.CatchDrag(order, delegate(object[] paths)
                 {
                     var message = new Dictionary<string, object>();
                     message["type"] = "dragged-files";
@@ -1975,6 +1979,10 @@ namespace SwiftVM
         long lastCatch;
         Action<object[]> whenCaught;
         long nextRequest = 1;
+        /// Held while a catch is registered and sent, so that the one the session half watches for is the
+        /// one registered. The order of the newest catch that was.
+        readonly object catchGate = new object();
+        long newestCatch;
 
         public SessionLink(Agent agent)
         {
@@ -2255,21 +2263,28 @@ namespace SwiftVM
         }
 
         /// Has the session half catch a drag of files that leaves the screen, and `caught` told the paths
-        /// of the files if one comes. Says why it can't, or null once it is ready to.
-        public string CatchDrag(Action<object[]> caught)
+        /// of the files if one comes. `order` is the catch's place among the Mac's: one that comes after a
+        /// later one is refused. Says why it can't, or null once it is ready to.
+        public string CatchDrag(long order, Action<object[]> caught)
         {
             if (!IsConnected) return "Nobody is logged in at the screen to drag files.";
             var message = new Dictionary<string, object>();
             message["type"] = "catch-drag";
-            lock (gate)
+            // Not `gate`, which the answer is taken in with.
+            lock (catchGate)
             {
-                lastCatch = nextRequest++;
-                whenCaught = caught;
-                message["catch"] = lastCatch;
+                if (order < newestCatch) return "The Mac asked for another catch since.";
+                newestCatch = order;
+                lock (gate)
+                {
+                    lastCatch = nextRequest++;
+                    whenCaught = caught;
+                    message["catch"] = lastCatch;
+                }
+                string error;
+                if (Ask(message, TimeSpan.FromSeconds(4), out error)) return null;
+                return error ?? "The desktop couldn't catch the drag.";
             }
-            string error;
-            if (Ask(message, TimeSpan.FromSeconds(4), out error)) return null;
-            return error ?? "The desktop couldn't catch the drag.";
         }
 
         public bool ResizeDisplay(int width, int height)
@@ -2534,6 +2549,8 @@ namespace SwiftVM
                 // was updated or restarted meanwhile may never say that it doesn't.
                 WindowWatcher.SetEnabled(false);
                 PointerWatcher.SetEnabled(false);
+                // Nobody hears what a catch catches any more.
+                DragCatcher.End(windows);
                 Thread.Sleep(2000);
             }
         }
@@ -3035,6 +3052,12 @@ namespace SwiftVM
             handles = strips.Select(strip => strip.Handle).ToArray();
             shown.Restart();
             timer.Start();
+        }
+
+        /// Takes the strips down, from a thread other than the windows' own.
+        public static void End(SynchronizationContext windows)
+        {
+            if (windows != null) windows.Post(delegate { Down(); }, null);
         }
 
         static void Down()

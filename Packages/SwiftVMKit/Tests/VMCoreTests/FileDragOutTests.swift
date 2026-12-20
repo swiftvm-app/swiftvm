@@ -188,7 +188,8 @@ import Testing
         guest.paths = (1...10).map { "/home/username/\($0).txt" }
         guest.holdsCopies = true
         let drag = drag(guest)
-        #expect(await caught(by: drag, guest).count == 10)
+        let items = await caught(by: drag, guest)
+        #expect(items.count == 10)
         drag.handOver(at: CGPoint(x: 0, y: 20))
 
         let copies = guest.paths.map { path in Task { try await drag.copy(path) } }
@@ -199,6 +200,8 @@ import Testing
 
         #expect(guest.mostCopying == 4)
         #expect(guest.copies.count == 4)
+        // Nothing is left of any of them.
+        #expect(await eventually { items.allSatisfy { !FileManager.default.fileExists(atPath: $0.copy.deletingLastPathComponent().path) } })
     }
 
     @Test func aSweepDeletesOnlyCopiesLeftLongAgoThatAreNoLongerBeingMade() throws {
@@ -221,16 +224,18 @@ import Testing
     private let folder = FileManager.default.temporaryDirectory.appending(path: "swiftvm-links-\(UUID())", directoryHint: .isDirectory)
 
     @Test(arguments: [
-        ("../outside.txt", false), ("/etc/hosts", false), ("missing.txt", false),
-        ("notes.txt", true), ("Inner/../notes.txt", true),
+        ("../../outside.txt", false), ("/etc/hosts", false), ("../../Folder/notes.txt", false), ("up/../Folder/notes.txt", false),
+        ("notes.txt", true), ("Inner/../notes.txt", true), ("up/notes.txt", true), ("missing.txt", true),
     ])
-    func aLinkInACopiedFolderIsTakenOnlyIfItLeadsInsideIt(_ target: String, _ isTaken: Bool) throws {
+    func aLinkInACopiedFolderIsTakenOnlyIfItStaysInsideIt(_ target: String, _ isTaken: Bool) throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let copy = folder.appending(path: "Folder", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: copy.appending(path: "Inner"), withIntermediateDirectories: true)
         try Data().write(to: copy.appending(path: "notes.txt"))
         try Data().write(to: folder.appending(path: "outside.txt"))
-        try FileManager.default.createSymbolicLink(atPath: copy.appending(path: "link").path, withDestinationPath: target)
+        // A link to the copy itself, which another link may go through.
+        try FileManager.default.createSymbolicLink(atPath: copy.appending(path: "Inner/up").path, withDestinationPath: "..")
+        try FileManager.default.createSymbolicLink(atPath: copy.appending(path: "Inner/link").path, withDestinationPath: target)
 
         if isTaken {
             try GuestFileCopy.refuseLinksOut(of: copy)

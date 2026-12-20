@@ -69,6 +69,13 @@ final class DisplayDragOut {
         }
     }
 
+    /// The app that the drags were for is gone: nothing takes their files, and nothing deletes copies
+    /// made after this.
+    func end() {
+        current?.cancel()
+        handedOver?.abandon()
+    }
+
     private static func dragged(_ items: [(path: String, name: String, copy: URL)], for request: Int64) -> xpc_object_t {
         let answer = displayMessage(Key.draggedOut)
         xpc_dictionary_set_int64(answer, Key.request, request)
