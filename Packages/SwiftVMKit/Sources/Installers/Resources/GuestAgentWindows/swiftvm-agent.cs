@@ -9,8 +9,8 @@
 // line on port 717, and a job each on port 718. As "--session", in the session of whoever is logged
 // in, it shares that person's clipboard, which belongs to their session, makes the display follow the
 // Mac's window, reports the windows on the screen for the Mac to show one by one, says what is on the
-// screen as a tree of its parts, types text, begins drags of files from the Mac, and talks to the
-// service over a named pipe.
+// screen as a tree of its parts, types text, begins drags of files from the Mac and catches those on
+// their way to it, and talks to the service over a named pipe.
 
 using System;
 using System.Collections.Generic;
@@ -39,7 +39,7 @@ namespace SwiftVM
 {
     static class Program
     {
-        public const string Version = "1.12";
+        public const string Version = "1.13";
         public const string ServiceName = "SwiftVMAgent";
         public const string PortName = @"\\.\Global\org.swiftvm.agent";
         public const string SessionPipe = "swiftvm-agent-session";
@@ -872,6 +872,9 @@ namespace SwiftVM
         bool handsPointer;
         string lastAddresses;
         string lastSetup;
+        /// The order the Mac's catches came in, over every line it has had: each is handled on a thread of
+        /// its own, which may run after a later one's.
+        static long catchOrder;
 
         public AgentLine(Connection connection, Agent agent)
         {
@@ -985,6 +988,10 @@ namespace SwiftVM
                         // meanwhile.
                         ThreadPool.QueueUserWorkItem(delegate { Answer(id, agent.Session.Drop(type, message)); });
                         break;
+                    case "catch-drag":
+                        long order = Interlocked.Increment(ref catchOrder);
+                        ThreadPool.QueueUserWorkItem(delegate { CatchDrag(id, order); });
+                        break;
                     default:
                         if (id != 0) Answer(id, "The guest tools don't know “" + type + "”.");
                         break;
@@ -994,6 +1001,27 @@ namespace SwiftVM
             {
                 Log.Write("{0}: {1}", type, error.Message);
                 if (id != 0) Answer(id, error.Message);
+            }
+        }
+
+        /// Answers once the strips that catch a drag are up. What they catch is passed on when it comes.
+        void CatchDrag(long id, long order)
+        {
+            try
+            {
+                Answer(id, agent.Session.CatchDrag(order, delegate(object[] paths)
+                {
+                    var message = new Dictionary<string, object>();
+                    message["type"] = "dragged-files";
+                    message["id"] = id;
+                    message["paths"] = paths;
+                    // The session link's reader calls this, and a line that is gone must not end that link.
+                    try { Send(message); } catch (Exception) { }
+                }));
+            }
+            catch (Exception error)
+            {
+                Log.Write("catch-drag: {0}", error.Message);
             }
         }
 
@@ -1121,7 +1149,7 @@ namespace SwiftVM
             string architecture = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE");
             if (architecture != null) system["architecture"] = architecture.ToLowerInvariant();
 
-            var features = new List<object> { "clipboard", "time-zone", "exec", "input", "accessibility", "display-size", "seamless", "native-pointer", "file-drop", "clipboard-files" };
+            var features = new List<object> { "clipboard", "time-zone", "exec", "input", "accessibility", "display-size", "seamless", "native-pointer", "file-drop", "file-drag-out", "clipboard-files" };
             if (HasResizableDisplayDriver()) features.Add("resizable-display");
             if (HasDisplayDriver("viogpu3d.inf_*")) features.Add("accelerated-display");
             if (HasLiveDisplayResize()) features.Add("live-display-resize");
@@ -1946,7 +1974,15 @@ namespace SwiftVM
         readonly Dictionary<long, bool> answers = new Dictionary<long, bool>();
         readonly Dictionary<long, string> refusals = new Dictionary<long, string>();
         readonly Dictionary<long, Dictionary<string, object>> jobAnswers = new Dictionary<long, Dictionary<string, object>>();
+        /// The number of the last catch the session half was asked for, and who is told what it catches,
+        /// until it has been.
+        long lastCatch;
+        Action<object[]> whenCaught;
         long nextRequest = 1;
+        /// Held while a catch is registered and sent, so that the one the session half watches for is the
+        /// one registered. The order of the newest catch that was.
+        readonly object catchGate = new object();
+        long newestCatch;
 
         public SessionLink(Agent agent)
         {
@@ -2073,6 +2109,20 @@ namespace SwiftVM
                     break;
                 case "cursor":
                     agent.PointerChanged(message);
+                    break;
+                case "dragged-files":
+                    var dragged = message.ContainsKey("paths") ? message["paths"] as object[] : null;
+                    if (dragged == null || dragged.Length == 0 || !dragged.All(path => path is string)) break;
+                    Action<object[]> caught = null;
+                    lock (gate)
+                    {
+                        if (Json.Number(message, "id") == lastCatch)
+                        {
+                            caught = whenCaught;
+                            whenCaught = null;
+                        }
+                    }
+                    if (caught != null) caught(dragged);
                     break;
                 case "result":
                     long id = Json.Number(message, "id") ?? 0;
@@ -2212,6 +2262,31 @@ namespace SwiftVM
             return error ?? "The desktop didn't take the files.";
         }
 
+        /// Has the session half catch a drag of files that leaves the screen, and `caught` told the paths
+        /// of the files if one comes. `order` is the catch's place among the Mac's: one that comes after a
+        /// later one is refused. Says why it can't, or null once it is ready to.
+        public string CatchDrag(long order, Action<object[]> caught)
+        {
+            if (!IsConnected) return "Nobody is logged in at the screen to drag files.";
+            var message = new Dictionary<string, object>();
+            message["type"] = "catch-drag";
+            // Not `gate`, which the answer is taken in with.
+            lock (catchGate)
+            {
+                if (order < newestCatch) return "The Mac asked for another catch since.";
+                newestCatch = order;
+                lock (gate)
+                {
+                    lastCatch = nextRequest++;
+                    whenCaught = caught;
+                    message["catch"] = lastCatch;
+                }
+                string error;
+                if (Ask(message, TimeSpan.FromSeconds(4), out error)) return null;
+                return error ?? "The desktop couldn't catch the drag.";
+            }
+        }
+
         public bool ResizeDisplay(int width, int height)
         {
             var message = new Dictionary<string, object>();
@@ -2327,6 +2402,8 @@ namespace SwiftVM
     {
         static StreamWriter writer;
         static FileDrops drops;
+        /// The thread of the session's windows.
+        static SynchronizationContext windows;
         static readonly object writeGate = new object();
         static string lastFromMac;
         /// The paths of the files from the Mac last put on the clipboard, one to a line.
@@ -2343,6 +2420,7 @@ namespace SwiftVM
                 try { WindowWatcher.Restore(); } catch (Exception) { }
                 var window = new ClipboardWindow();
                 drops = new FileDrops();
+                windows = new WindowsFormsSynchronizationContext();
                 var thread = new Thread(delegate() { Talk(window); });
                 thread.IsBackground = true;
                 thread.Start();
@@ -2442,6 +2520,15 @@ namespace SwiftVM
                                     if (why != null) dropped["error"] = why;
                                     Send(dropped);
                                     break;
+                                case "catch-drag":
+                                    var ready = new Dictionary<string, object>();
+                                    ready["type"] = "result";
+                                    ready["id"] = Json.Number(message, "id") ?? 0;
+                                    string failure = DragCatcher.Catch(windows, Json.Number(message, "catch") ?? 0);
+                                    ready["ok"] = failure == null;
+                                    if (failure != null) ready["error"] = failure;
+                                    Send(ready);
+                                    break;
                                 case "resize-display":
                                     var resized = new Dictionary<string, object>();
                                     resized["type"] = "result";
@@ -2462,6 +2549,8 @@ namespace SwiftVM
                 // was updated or restarted meanwhile may never say that it doesn't.
                 WindowWatcher.SetEnabled(false);
                 PointerWatcher.SetEnabled(false);
+                // Nobody hears what a catch catches any more.
+                DragCatcher.End(windows);
                 Thread.Sleep(2000);
             }
         }
@@ -2871,6 +2960,190 @@ namespace SwiftVM
         {
             base.OnMouseDown(e);
             if (e.Button == MouseButtons.Left) drops.Begin();
+        }
+    }
+
+    /// What catches a drag of files on its way to the Mac: a strip along each outer edge of the screen,
+    /// all but transparent, up while the button that drags is held. It says which files a drag brings over
+    /// a strip and takes none of them, so that letting go there calls the drag off: whatever the files are
+    /// dragged from leaves them where they are. Only the edges are covered, as this is up for every drag in
+    /// the guest, which goes on as usual everywhere else.
+    static class DragCatcher
+    {
+        /// How thick a strip is, in pixels.
+        const int Thickness = 2;
+        /// How often it looks at the mouse button, in milliseconds, only while the strips are up.
+        const int Every = 100;
+        /// The longest they stay up, in milliseconds.
+        const int Longest = 60000;
+        /// How many looks in a row must find the button up before the strips go. The drag has to see it
+        /// let go of over a strip: gone too soon, the files drop on what is underneath.
+        const int LooksUp = 3;
+        /// Made for the first catch, and hidden between catches. Only the thread of the session's windows
+        /// touches them, the timer and what follows.
+        static Strip[] strips;
+        static System.Windows.Forms.Timer timer;
+        static readonly Stopwatch shown = new Stopwatch();
+        static long catching;
+        static int looksUp;
+        static bool hasSaid;
+        /// The strips' windows, for the thread that reports windows to the Mac, which leaves them out. The
+        /// array is replaced, never changed, so that thread reads a whole one.
+        static volatile IntPtr[] handles = new IntPtr[0];
+
+        public static bool Covers(IntPtr window)
+        {
+            return Array.IndexOf(handles, window) >= 0;
+        }
+
+        /// Puts the strips up, from a thread other than the windows' own, in place of a catch that is still
+        /// there. Says why it couldn't, or null once they are up.
+        public static string Catch(SynchronizationContext windows, long id)
+        {
+            string error = null;
+            windows.Send(delegate
+            {
+                try
+                {
+                    Up(id);
+                }
+                catch (Exception problem)
+                {
+                    Down();
+                    error = problem.Message;
+                }
+            }, null);
+            return error;
+        }
+
+        static void Up(long id)
+        {
+            if (timer == null)
+            {
+                timer = new System.Windows.Forms.Timer();
+                timer.Interval = Every;
+                timer.Tick += delegate { Look(); };
+            }
+            if (strips == null || strips.Any(strip => strip.IsDisposed))
+                strips = new[] { new Strip(), new Strip(), new Strip(), new Strip() };
+            catching = id;
+            looksUp = 0;
+            hasSaid = false;
+            // Every screen's, in pixels, and asked each time: the display follows the Mac's window.
+            int x = Native.GetSystemMetrics(76), y = Native.GetSystemMetrics(77);
+            int width = Native.GetSystemMetrics(78), height = Native.GetSystemMetrics(79);
+            var edges = new[]
+            {
+                new System.Drawing.Rectangle(x, y, width, Thickness),
+                new System.Drawing.Rectangle(x, y + height - Thickness, width, Thickness),
+                new System.Drawing.Rectangle(x, y, Thickness, height),
+                new System.Drawing.Rectangle(x + width - Thickness, y, Thickness, height),
+            };
+            for (int index = 0; index < strips.Length; index++)
+            {
+                var strip = strips[index];
+                var edge = edges[index];
+                strip.Bounds = edge;
+                strip.Show();
+                // Above the taskbar and whatever else has come on top since the strip was last up, without
+                // taking the keyboard from the program that drags.
+                Native.SetWindowPos(strip.Handle, new IntPtr(-1), edge.X, edge.Y, edge.Width, edge.Height, 0x10 | 0x40);
+            }
+            handles = strips.Select(strip => strip.Handle).ToArray();
+            shown.Restart();
+            timer.Start();
+        }
+
+        /// Takes the strips down, from a thread other than the windows' own.
+        public static void End(SynchronizationContext windows)
+        {
+            if (windows != null) windows.Post(delegate { Down(); }, null);
+        }
+
+        static void Down()
+        {
+            if (timer != null) timer.Stop();
+            if (strips == null) return;
+            foreach (var strip in strips)
+                if (!strip.IsDisposed) strip.Hide();
+        }
+
+        static void Look()
+        {
+            // Either button can drag, and which is the left one can be swapped. Asked of the system: this
+            // thread's own idea of the buttons is of the input that came to it.
+            bool isHeld = Native.GetAsyncKeyState(1) < 0 || Native.GetAsyncKeyState(2) < 0;
+            looksUp = isHeld ? 0 : looksUp + 1;
+            if (looksUp >= LooksUp || shown.ElapsedMilliseconds >= Longest) Down();
+        }
+
+        /// Says what the drag drags, once.
+        static void Say(string[] paths)
+        {
+            if (hasSaid) return;
+            hasSaid = true;
+            var message = new Dictionary<string, object>();
+            message["type"] = "dragged-files";
+            message["id"] = catching;
+            message["paths"] = paths;
+            SessionHalf.Send(message);
+        }
+
+        class Strip : Form
+        {
+            public Strip()
+            {
+                FormBorderStyle = FormBorderStyle.None;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.Manual;
+                TopMost = true;
+                AllowDrop = true;
+                // Windows passes the mouse, and drags with it, through what is entirely transparent.
+                Opacity = 0.01;
+            }
+
+            protected override void OnDragEnter(DragEventArgs e)
+            {
+                Take(e);
+            }
+
+            /// A drag that was over the strip already as another catch came doesn't enter it again.
+            protected override void OnDragOver(DragEventArgs e)
+            {
+                Take(e);
+            }
+
+            static void Take(DragEventArgs e)
+            {
+                e.Effect = DragDropEffects.None;
+                if (hasSaid || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+                var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (paths != null && paths.Length > 0) Say(paths);
+            }
+
+            protected override void OnDragDrop(DragEventArgs e)
+            {
+                e.Effect = DragDropEffects.None;
+            }
+
+            protected override bool ShowWithoutActivation
+            {
+                get { return true; }
+            }
+
+            protected override CreateParams CreateParams
+            {
+                get
+                {
+                    var parameters = base.CreateParams;
+                    // A popup: Windows makes a window with a title bar, even one not drawn, no smaller
+                    // than its buttons need.
+                    parameters.Style |= unchecked((int)0x80000000);
+                    // On top, out of the taskbar and Alt-Tab, and never given the keyboard.
+                    parameters.ExStyle |= 0x8 | 0x80 | 0x08000000;
+                    return parameters;
+                }
+            }
         }
     }
 
@@ -3843,10 +4116,11 @@ namespace SwiftVM
             }
         }
 
-        /// The backdrop, and what finds a panel's edges.
+        /// The backdrop, what finds a panel's edges, and what catches a drag on its way to the Mac.
         static bool IsOwn(IntPtr window)
         {
-            return (backdrop != null && window == backdrop.Handle) || (probe != null && window == probe.Handle);
+            return (backdrop != null && window == backdrop.Handle) || (probe != null && window == probe.Handle)
+                || DragCatcher.Covers(window);
         }
 
         static string ClassOf(IntPtr window)
@@ -5299,6 +5573,9 @@ namespace SwiftVM
 
         [DllImport("user32.dll")]
         public static extern int GetSystemMetrics(int index);
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int key);
 
         [DllImport("shell32.dll")]
         public static extern IntPtr SHAppBarMessage(uint message, ref AppBarData data);

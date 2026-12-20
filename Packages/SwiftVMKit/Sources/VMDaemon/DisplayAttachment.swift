@@ -23,6 +23,7 @@ final class DisplayAttachment {
     private var observation: Task<Void, Never>?
     /// Files being dragged over the display, or the last that were.
     private var drop: FileDrop?
+    private let dragsOut = DisplayDragOut()
 
     init(peer: xpc_connection_t, host: MachineHost) {
         self.peer = peer
@@ -122,6 +123,15 @@ final class DisplayAttachment {
             windows?.receive(what, message)
         case Key.drop:
             receiveDrop(message, for: machine)
+        case Key.dragOut:
+            let (qemu, display) = (qemu, display)
+            dragsOut.receive(message, for: machine, isDropping: drop?.holdsPointer == true) { [weak self] input in
+                if !Self.press(input, qemu: qemu, display: display) { self?.detach() }
+            } reply: { [weak self] answer in
+                // The app that asked, unless it has detached since.
+                guard let peer = self?.peer else { return }
+                xpc_connection_send_message(peer, answer)
+            }
         default:
             do { try input(what, message) }
             catch { detach() }
@@ -166,6 +176,7 @@ final class DisplayAttachment {
         cursor.stop()
         windows?.stop()
         windows = nil
+        dragsOut.end()
         if let drop, drop.holdsPointer {
             // Files that were let go of are dropped once they are there, and the guest's button is let
             // go of then, not before: the drop goes on pressing it through the display.

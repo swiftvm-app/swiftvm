@@ -143,5 +143,41 @@ as if the drag had begun in the guest.
   the guest's Desktop folder.
 - Dropping files needs **Allow Automation**, as commands do. Turn it off for a
   guest that shouldn't take files from your Mac.
-- Only dragging from your Mac into a guest is supported, not out of it. To
-  bring files out, [copy them](#files) in the guest and paste them on your Mac.
+- To bring files out of a guest, [drag them out](#dragging-files-out) of its
+  window, or [copy them](#files) in the guest and paste them on your Mac.
+
+## Dragging files out
+
+Drag files or folders in a guest, in its window or in a Seamless window, and
+carry on out of the window onto your Mac: the Finder, the Desktop, or an app.
+As the pointer leaves the guest, your Mac takes over the drag and shows the
+files under the pointer, each with its name. The guest keeps its files: what
+you drop on your Mac are copies.
+
+| Guest | Needs |
+| --- | --- |
+| macOS | Guest tools 1.11 or newer, and someone logged in at the guest's screen |
+| Linux | Guest tools 1.12 or newer, Python 3.9 or newer, and a desktop with X11 or XWayland |
+| Windows | Guest tools 1.13 or newer, and someone logged in at the guest's screen |
+
+- Each file is copied out of the guest as soon as the drag leaves its window,
+  whatever its size, four at a time. A drag that ends with nothing dropped
+  stops its copies and deletes them.
+- A file or folder that is, or holds, a link to something outside what you
+  dragged isn't copied: on your Mac, the link would lead to your Mac's own
+  files.
+- The Finder, the Desktop and web pages in Safari take a file however far its
+  copy has got: it appears once it has all arrived. Other apps read the file
+  where its copy arrives, so drop there once it has: until then its name under
+  the pointer says "copying…", and such an app gets an empty file.
+- While you drag in a guest, it watches the very edges of its screen. A drag
+  of files that reaches an edge as the pointer leaves the window becomes your
+  Mac's at once, and the drag in the guest ends as if you had let go over a
+  place that takes nothing. Going back into the window before that keeps the
+  drag in the guest.
+- Letting go on the outermost pixel of a guest's screen drops nothing there,
+  while the button is held for a drag.
+- Linux guests catch the drag with X11's drag and drop, which GNOME passes
+  their Wayland apps' drags on to.
+- Dragging files out needs **Allow Automation**, as commands do. Without it,
+  the drag stays in the guest.

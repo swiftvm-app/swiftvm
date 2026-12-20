@@ -205,7 +205,7 @@ final class AgentDaemon: @unchecked Sendable {
             features: [
                 GuestFeature.clipboard, GuestFeature.timeZone, GuestFeature.exec, GuestFeature.input,
                 GuestFeature.accessibility, GuestFeature.permission, GuestFeature.lock, GuestFeature.fileDrop,
-                GuestFeature.clipboardFiles,
+                GuestFeature.clipboardFiles, GuestFeature.fileDragOut,
             ],
             locked: system.isLocked()
         )))
@@ -329,6 +329,12 @@ final class AgentDaemon: @unchecked Sendable {
                 return
             }
             dropRequests.insert(id)
+        case .catchDrag(let id):
+            guard let session, session.send(GuestMessageCoding.line(for: message)) else {
+                send(.result(GuestRequestResult(id: id, ok: false, error: "Nobody is logged in at the screen to drag files from.")))
+                return
+            }
+            dropRequests.insert(id)
         case .displaySize, .seamless, .activateWindow, .hitTest, .moveWindow, .resizeWindow, .pointerHandoff:
             // macOS fits its display to the window by itself, its windows aren't shown one by one, and
             // its pointer is the Mac's own. The app sends these only to an agent that offers them, which
@@ -365,6 +371,9 @@ final class AgentDaemon: @unchecked Sendable {
             app?.send(line)
         case .clipboardFiles(let paths):
             guard let line = GuestMessageCoding.boundedLine(for: AgentMessage.clipboardFiles(paths: paths)) else { return }
+            app?.send(line)
+        case .draggedFiles(let id, let paths):
+            guard let line = GuestMessageCoding.boundedLine(for: AgentMessage.draggedFiles(id: id, paths: paths)) else { return }
             app?.send(line)
         case .result(let result):
             guard dropRequests.remove(result.id) != nil else { return }

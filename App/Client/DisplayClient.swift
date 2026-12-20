@@ -7,6 +7,17 @@ extension DisplayMessage {
         xpc_dictionary_get_string(message, key).map { String(cString: $0) }
     }
 
+    /// The strings in the array under `key`: none when it is missing or holds anything else.
+    static func strings(_ message: xpc_object_t, _ key: String) -> [String] {
+        guard let array = xpc_dictionary_get_array(message, key) else { return [] }
+        var strings: [String] = []
+        for index in 0..<xpc_array_get_count(array) {
+            guard let string = xpc_array_get_string(array, index) else { return [] }
+            strings.append(String(cString: string))
+        }
+        return strings
+    }
+
     static func rect(_ message: xpc_object_t) -> CGRect {
         CGRect(
             x: xpc_dictionary_get_double(message, x), y: xpc_dictionary_get_double(message, y),
@@ -30,6 +41,12 @@ final class DisplayClient {
     private var slots: [Int64: DisplaySurface] = [:]
     private var fittingSize: DisplayPixels?
     private let views = NSHashTable<MachineDisplayView>.weakObjects()
+    /// Copies out of the guest that the daemon hasn't finished, by request, and who waits for each.
+    private var copies: [Int64: (Result<URL, any Error>) -> Void] = [:]
+    private var lastCopy: Int64 = 0
+    /// The number of the last catch of a drag out of the guest, by any of the views: the answer says which
+    /// it answers.
+    private var lastDragCatch: Int64 = 0
     private(set) var renderer: DisplayRenderer?
     private(set) var size = CGSize.zero
     private(set) var cursor: DisplayCursor?
@@ -87,7 +104,39 @@ final class DisplayClient {
         size = .zero
         cursor = nil
         for view in views.allObjects { view.disconnected() }
+        // The daemon that was copying them has gone, and won't say.
+        let unfinished = copies.values
+        copies = [:]
+        for waiting in unfinished { waiting(.failure(CocoaError(.fileWriteUnknown))) }
         onDisconnect?()
+    }
+
+    /// Whether this point of the screen is over the guest's display, in any window that shows it.
+    func shows(_ point: CGPoint) -> Bool {
+        views.allObjects.contains { view in
+            guard let window = view.window, window.isVisible else { return false }
+            return window.convertToScreen(view.convert(view.visibleRect, to: nil)).contains(point)
+        }
+    }
+
+    /// The number for a new catch of a drag out of the guest.
+    func nextDragCatch() -> Int64 {
+        lastDragCatch += 1
+        return lastDragCatch
+    }
+
+    /// Has the daemon copy the file or folder at `path` in the guest, one that a drag out of it drags,
+    /// to this Mac. `completion` gets where it is, in a folder of its own that it then belongs to.
+    func copyOut(_ path: String, completion: @escaping (Result<URL, any Error>) -> Void) {
+        guard peer != nil else { return completion(.failure(CocoaError(.fileWriteUnknown))) }
+        lastCopy += 1
+        let request = lastCopy
+        copies[request] = completion
+        send(Key.dragOut) { message in
+            xpc_dictionary_set_string(message, Key.action, "copy")
+            xpc_dictionary_set_int64(message, Key.request, request)
+            xpc_dictionary_set_string(message, Key.path, path)
+        }
     }
 
     /// Only a broken connection retries. A detach ends this run.
@@ -192,6 +241,22 @@ final class DisplayClient {
             onWindowMessage?(what, message)
         case Key.dropRefused:
             for view in views.allObjects { view.refuseDrop() }
+        case Key.draggedOut:
+            let paths = Key.strings(message, Key.paths)
+            let names = Key.strings(message, Key.names)
+            let copies = Key.strings(message, Key.copies).map { URL(fileURLWithPath: $0) }
+            let request = xpc_dictionary_get_int64(message, Key.request)
+            for view in views.allObjects where view.dragOut.isWatching {
+                view.dragOut.caught(request, paths: paths, names: names, copies: copies)
+            }
+        case Key.draggedOutCopy:
+            guard let waiting = copies.removeValue(forKey: xpc_dictionary_get_int64(message, Key.request)) else { return }
+            if let path = Key.string(message, Key.path) {
+                waiting(.success(URL(fileURLWithPath: path)))
+            } else {
+                let reason = Key.string(message, Key.error) ?? "The file didn't come out of the guest."
+                waiting(.failure(CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: reason])))
+            }
         default: break
         }
     }

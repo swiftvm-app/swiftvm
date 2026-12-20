@@ -20,7 +20,7 @@ public enum GuestProtocol {
     public static let maximumLineLength = 256 * 1024
     /// The version of the agent for macOS guests that is built from these sources, as it reports it
     /// when it connects. The agent for Linux keeps its own, in its script.
-    public static let macAgentVersion = "1.10"
+    public static let macAgentVersion = "1.11"
 
     /// The time on this Mac, in nanoseconds since 1970, as the agent takes it for setting the guest's clock.
     public static func currentTimeInNanoseconds() -> Int64 {
@@ -63,6 +63,10 @@ public enum GuestFeature {
     /// ``HostMessage/dropFiles(id:drop:items:)``, and calls it off on ``HostMessage/cancelDrop(id:drop:)``.
     /// The files arrive by a ``GuestJob/exec(_:)``, in the drop's folder under ``GuestDropFolder``.
     public static let fileDrop = "file-drop"
+    /// Catches a drag of files that leaves the guest's screen for the Mac, on ``HostMessage/catchDrag(id:)``,
+    /// and says what it drags with ``AgentMessage/draggedFiles(id:paths:)``. The Mac copies the files out
+    /// by a ``GuestJob/exec(_:)``.
+    public static let fileDragOut = "file-drag-out"
 
     /// The guest has a driver for a display whose size can change with the window. Said by agents in
     /// guests whose engine gives them a choice of display: Windows guests on QEMU.
@@ -465,6 +469,10 @@ public enum AgentMessage: Sendable, Hashable {
     /// the agent asks for what is on the Mac's. Nothing is kept in the guest for them in the meantime,
     /// so that what they get is what is on the Mac now, or nothing if it isn't shared any more.
     case clipboardRequest
+    /// What a drag that came over the strips ``HostMessage/catchDrag(id:)`` put up drags: the full paths
+    /// of the files and folders. Sent once for a catch, and only when a drag of files came. Only from an
+    /// agent that offers ``GuestFeature/fileDragOut``.
+    case draggedFiles(id: Int, paths: [String])
     /// How the guest's setup script is doing: once after `hello` in a guest that has one, and again
     /// whenever that changes.
     case setup(GuestSetupStatus)
@@ -546,6 +554,15 @@ public enum HostMessage: Sendable, Hashable {
     /// take down what was put up for it. Delete the drop's folder. Only to an agent that offers
     /// ``GuestFeature/fileDrop``.
     case cancelDrop(id: Int, drop: String)
+    /// The guest's left mouse button is held and the pointer has moved: a drag may be on its way out of the
+    /// guest, past an edge of its screen. Put up along each outer edge of the screen a strip a point or two
+    /// wide that takes drags of files and shows nothing, and answer once the strips are up. The first time
+    /// a drag of files comes over a strip, send ``AgentMessage/draggedFiles(id:paths:)`` with their paths;
+    /// send nothing if none comes. Whatever is let go of over a strip is refused, so that the drag ends in
+    /// the guest with nothing moved: the Mac lets go of the guest's button there once its own drag has
+    /// taken over. Take the strips down once the button is let go of, at the latest a minute after
+    /// answering, and when another catch comes. Only to an agent that offers ``GuestFeature/fileDragOut``.
+    case catchDrag(id: Int)
     /// A kind of message this build doesn't know.
     case unknown(type: String)
 }
@@ -631,6 +648,8 @@ extension AgentMessage: Codable {
             self = .clipboard(text: try container.decode(String.self, forKey: .text))
         case "clipboard-files":
             self = .clipboardFiles(paths: try container.decode([String].self, forKey: .paths))
+        case "dragged-files":
+            self = .draggedFiles(id: try container.decode(Int.self, forKey: .id), paths: try container.decode([String].self, forKey: .paths))
         case "clipboard-request":
             self = .clipboardRequest
         case "setup":
@@ -663,6 +682,10 @@ extension AgentMessage: Codable {
         case .clipboard(let text):
             try container.encode("clipboard", forKey: .type)
             try container.encode(text, forKey: .text)
+        case .draggedFiles(let id, let paths):
+            try container.encode("dragged-files", forKey: .type)
+            try container.encode(id, forKey: .id)
+            try container.encode(paths, forKey: .paths)
         case .clipboardFiles(let paths):
             try container.encode("clipboard-files", forKey: .type)
             try container.encode(paths, forKey: .paths)
@@ -763,6 +786,8 @@ extension HostMessage: Codable {
             )
         case "cancel-drop":
             self = .cancelDrop(id: try container.decode(Int.self, forKey: .id), drop: try container.decode(String.self, forKey: .drop))
+        case "catch-drag":
+            self = .catchDrag(id: try container.decode(Int.self, forKey: .id))
         default:
             self = .unknown(type: type)
         }
@@ -848,6 +873,9 @@ extension HostMessage: Codable {
             try container.encode("cancel-drop", forKey: .type)
             try container.encode(id, forKey: .id)
             try container.encode(drop, forKey: .drop)
+        case .catchDrag(let id):
+            try container.encode("catch-drag", forKey: .type)
+            try container.encode(id, forKey: .id)
         case .unknown(let type):
             try container.encode(type, forKey: .type)
         }
@@ -859,7 +887,7 @@ extension HostMessage {
     public var requestID: Int? {
         switch self {
         case .setClock(let id, _), .mountSharedFolders(let id, _, _, _), .shutDown(let id), .setTimeZone(let id, _),
-             .lock(let id), .unlock(let id, _, _), .dropFiles(let id, _, _), .cancelDrop(let id, _):
+             .lock(let id), .unlock(let id, _, _), .dropFiles(let id, _, _), .cancelDrop(let id, _), .catchDrag(let id):
             id
         case .hello, .clipboard, .clipboardFiles, .displaySize, .seamless, .activateWindow, .hitTest, .pointerHandoff,
              .moveWindow, .resizeWindow, .unknown:
