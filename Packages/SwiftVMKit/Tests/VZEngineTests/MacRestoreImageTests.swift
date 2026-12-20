@@ -61,6 +61,8 @@ import VMCore
 
     @Test func checksAccountsTheWayMacOSDoes() throws {
         try GuestProvisioning(fullName: "Test User", userName: "tester", password: "correct horse").validateForMacOS()
+        // Before macOS 27 this Mac installs no guest that would take the account, so nothing is checked.
+        guard #available(macOS 27, *) else { return }
         #expect(throws: (any Error).self) {
             try GuestProvisioning(fullName: "Test User", userName: "", password: "correct horse").validateForMacOS()
         }

@@ -4,7 +4,8 @@
 
 | Part | Requirement |
 | --- | --- |
-| SwiftVM and `swiftvm` | macOS 27 or newer on Apple silicon |
+| SwiftVM and `swiftvm` | macOS 26 or newer on Apple silicon |
+| USB devices and Secure Boot | macOS 27 or newer on the Mac |
 | macOS guest setup and tools | macOS 27 or newer in the guest |
 | Linux guests | ARM64; Quick Create offers Ubuntu 26.04, Ubuntu 24.04, Debian 13, Fedora 45, and Arch Linux ARM |
 | Nested virtualization | An M3 or later, for Linux guests on Apple's virtualization (not with graphics acceleration) |

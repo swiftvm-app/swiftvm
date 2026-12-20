@@ -14,17 +14,31 @@ struct WindowSpaces: NSViewRepresentable {
 
         // A window can become key before the menu closes and AppKit moves it. Stop following
         // as soon as it appears, so switching apps leaves it on the desktop the person chose.
-        let center = NotificationCenter.default
-        var observer: NotificationCenter.ObservationToken?
-        func stopFollowing() {
-            guard let token = observer else { return }
-            observer = nil
-            center.removeObserver(token)
+        let following = Following(window: window)
+        following.observer = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { following.stop() }
+        }
+        // A window opened in the background by the command-line tool can stay entirely covered.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { following.stop() }
+    }
+
+    /// A window that follows the person to the current desktop until it first appears there.
+    private final class Following {
+        let window: NSWindow
+        var observer: (any NSObjectProtocol)?
+
+        init(window: NSWindow) {
+            self.window = window
+        }
+
+        func stop() {
+            guard let observer else { return }
+            self.observer = nil
+            NotificationCenter.default.removeObserver(observer)
             window.collectionBehavior.remove(.moveToActiveSpace)
         }
-        observer = center.addObserver(of: window, for: .didChangeOcclusionState) { _ in stopFollowing() }
-        // A window opened in the background by the command-line tool can stay entirely covered.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { stopFollowing() }
     }
 
     static func window(id: String, machineID: UUID?) -> NSWindow? {

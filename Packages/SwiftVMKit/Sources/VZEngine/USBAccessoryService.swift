@@ -27,13 +27,16 @@ public final class USBAccessoryService {
     public var onConnect: (@MainActor (USBDevice) -> Void)?
     public var onDisconnect: (@MainActor (USBDevice.ID) -> Void)?
 
-    private var accessories: [USBDevice.ID: AAUSBAccessory] = [:]
-    private var listener: Listener?
+    /// The framework's objects for the devices, and what it reports them to. Stored as `NSObject`
+    /// because a stored property can't be of a type that macOS 26 lacks.
+    private var accessories: [USBDevice.ID: NSObject] = [:]
+    private var listener: NSObject?
 
     public init() {}
 
     /// Starts listening. Returns once macOS has agreed, and throws what it answers when it won't have
     /// the app listen. The devices the app has already are reported like those that come later.
+    @available(macOS 27, *)
     public func start() async throws {
         guard listener == nil else { return }
         let listener = Listener { [weak self] accessory, isConnected in
@@ -62,10 +65,12 @@ public final class USBAccessoryService {
     }
 
     /// The framework's own object for a device, which is what the Virtualization framework takes.
+    @available(macOS 27, *)
     func accessory(for id: USBDevice.ID) -> AAUSBAccessory? {
-        accessories[id]
+        accessories[id] as? AAUSBAccessory
     }
 
+    @available(macOS 27, *)
     private func add(_ accessory: AAUSBAccessory) {
         let id = accessory.registryID
         // A device that was there when listening began may be reported a second time as it comes.
@@ -73,6 +78,7 @@ public final class USBAccessoryService {
         onConnect?(Self.device(for: accessory))
     }
 
+    @available(macOS 27, *)
     private func remove(_ accessory: AAUSBAccessory) {
         guard accessories.removeValue(forKey: accessory.registryID) != nil else { return }
         onDisconnect?(accessory.registryID)
@@ -80,6 +86,7 @@ public final class USBAccessoryService {
 
     /// What there is to know of a device: its numbers from the descriptor it handed over, and what it
     /// calls itself from the I/O registry, where macOS has written down the strings it read from it.
+    @available(macOS 27, *)
     private static func device(for accessory: AAUSBAccessory) -> USBDevice {
         let descriptor = USBDeviceDescriptor(accessory.deviceDescriptorData)
         var strings: [String: String] = [:]
@@ -103,6 +110,7 @@ public final class USBAccessoryService {
 
 /// What the framework calls, on a queue of its own, when a device comes or goes. It passes each on to
 /// the main queue, one after the other as they came.
+@available(macOS 27, *)
 private final class Listener: NSObject, AAUSBAccessoryListener, Sendable {
     private let report: @MainActor @Sendable (AAUSBAccessory, _ isConnected: Bool) -> Void
 

@@ -62,10 +62,10 @@ jobs:
             echo "::warning::No QEMU is kept for this commit yet, so it is built here, which takes far longer. The Build QEMU workflow keeps one."
           fi
 
-      - name: Install QEMU's build tools and libraries
+      - name: Install QEMU's build tools
         if: steps.qemu.outputs.found != 'true'
         run: |
-          brew install cmake ninja meson pkgconf glib pixman openssl@3 python autoconf automake libtool libtasn1
+          brew install cmake ninja meson pkgconf gettext python autoconf automake libtool libtasn1
           xcodebuild -downloadComponent MetalToolchain
 
       # Its sources and the libraries made from them, which take most of its first build. The script

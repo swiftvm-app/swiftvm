@@ -206,9 +206,12 @@ extension MachineHost {
                     return .failure("Couldn't read the restore image: \(error.localizedDescription)")
                 }
             }
-            // Without an image the latest macOS is installed, which sets up the account by itself.
+            // Without an image the latest macOS this Mac runs is installed, which sets up the account by
+            // itself if the Mac has macOS 27 or later.
+            let installsProvisionableMacOS = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+                >= GuestProvisioning.minimumMacOSMajorVersion
             var account: GuestProvisioning?
-            if image?.supportsProvisioning ?? true {
+            if image?.supportsProvisioning ?? installsProvisionableMacOS {
                 let userName = parameters.user ?? NSUserName()
                 if let problem = GuestProvisioning.problem(withUserName: userName) {
                     return .failure("“\(userName)” can't be the account name. \(problem)")

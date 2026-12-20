@@ -14,7 +14,7 @@ For Windows guests and Linux
 install QEMU's build dependencies and Xcode's Metal toolchain:
 
 ```bash
-brew install cmake ninja meson pkgconf glib pixman openssl@3 python autoconf automake libtool libtasn1
+brew install cmake ninja meson pkgconf gettext python autoconf automake libtool libtasn1
 xcodebuild -downloadComponent MetalToolchain
 ```
 

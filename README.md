@@ -32,7 +32,7 @@
 
 ## Install
 
-SwiftVM runs on macOS 27 or newer, on Apple silicon.
+SwiftVM runs on macOS 26 or newer, on Apple silicon.
 
 ```bash
 brew install --cask swiftvm-app/tap/swiftvm

@@ -46,10 +46,10 @@ jobs:
             echo "$ASSET is kept already."
           fi
 
-      - name: Install QEMU's build tools and libraries
+      - name: Install QEMU's build tools
         if: steps.kept.outputs.found != 'true'
         run: |
-          brew install cmake ninja meson pkgconf glib pixman openssl@3 python autoconf automake libtool libtasn1
+          brew install cmake ninja meson pkgconf gettext python autoconf automake libtool libtasn1
           xcodebuild -downloadComponent MetalToolchain
 
       # Its sources and the libraries made from them, so that a change compiles only what it touches.

@@ -12,7 +12,7 @@ Start with [Building](docs/tech/building.md) and [Architecture](docs/tech/archit
 - Xcode 27 or newer
 - For the QEMU that runs Windows guests and Linux guests with graphics
   acceleration, which the build scripts build the first time:
-  `brew install cmake ninja meson pkgconf glib pixman openssl@3 python`, plus
+  `brew install cmake ninja meson pkgconf gettext python autoconf automake libtool libtasn1`, plus
   Xcode's Metal toolchain. Without them, `SWIFTVM_QEMU=-` builds the app
   without it
 

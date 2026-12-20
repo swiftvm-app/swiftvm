@@ -126,7 +126,7 @@ if [[ ! -f $assets/Assets.car || ! -f $assets/AppIcon.icns
     || -n $(find "$root/App/Assets.xcassets" "$root/App/AppIcon.icon" "${0:A}" -newer "$assets/Assets.car" -print -quit) ]]; then
     mkdir "$stage/assets"
     report=$(xcrun actool "$root/App/Assets.xcassets" "$root/App/AppIcon.icon" --compile "$stage/assets" \
-        --app-icon AppIcon --accent-color AccentColor --platform macosx --minimum-deployment-target 27.0 \
+        --app-icon AppIcon --accent-color AccentColor --platform macosx --minimum-deployment-target 26.0 \
         --output-partial-info-plist "$stage/assets/partial.plist" --output-format human-readable-text 2>&1) \
         || fail "The icon and the assets couldn't be compiled:"$'\n'"$report"
     [[ -f $stage/assets/Assets.car && -f $stage/assets/AppIcon.icns ]] \

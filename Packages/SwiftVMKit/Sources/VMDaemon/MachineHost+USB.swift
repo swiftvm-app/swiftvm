@@ -8,6 +8,10 @@ extension MachineHost {
             usb.availability = .notSigned
             return
         }
+        guard #available(macOS 27, *) else {
+            usb.availability = .failed("handing a USB device to a virtual machine takes macOS 27 or later.")
+            return
+        }
         Task {
             do {
                 try await usbAccessories.start()
