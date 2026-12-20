@@ -34,6 +34,14 @@ struct MachinePanelRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .monospacedDigit()
+                if showsInlineProgress {
+                    ProgressView(value: inlineProgressFraction)
+                        .progressViewStyle(.linear)
+                        .controlSize(.small)
+                        .padding(.top, 2)
+                        .accessibilityHidden(true)
+                }
             }
 
             Spacer(minLength: 8)
@@ -81,6 +89,15 @@ struct MachinePanelRow: View {
         .accessibilityAddTraits(isHighlighted ? .isSelected : [])
         // What a click on the row does, for someone who doesn't use the pointer.
         .accessibilityAction(named: "Open Window", open)
+    }
+
+    private var showsInlineProgress: Bool {
+        machine.activity == nil && machine.state == .running && (machine.fileTransfer != nil || machine.guestToolsProgress != nil)
+    }
+
+    private var inlineProgressFraction: Double? {
+        if let transfer = machine.fileTransfer { return transfer.fraction }
+        return machine.guestToolsProgress?.fraction
     }
 
     private var statusLine: String {

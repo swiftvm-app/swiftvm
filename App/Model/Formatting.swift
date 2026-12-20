@@ -40,6 +40,50 @@ enum Formatting {
         parts.append(configuration.os.summary)
         return parts.joined(separator: " · ")
     }
+
+    static func guestToolsDetail(_ progress: GuestToolsProgress) -> String {
+        guard let fraction = progress.fraction else { return progress.status }
+        return "\(progress.status) · \(Int((fraction * 100).rounded()))%"
+    }
+
+    static func guestToolsStatus(_ progress: GuestToolsProgress) -> String {
+        guard let fraction = progress.fraction else { return progress.status + "…" }
+        return "\(progress.status)… \(Int((fraction * 100).rounded()))%"
+    }
+
+    static func transferTitle(_ transfer: FileTransferProgress) -> String {
+        let direction = transfer.direction == .toGuest ? "to guest" : "from guest"
+        if transfer.itemCount == 1, let name = transfer.itemName {
+            return "Copying “\(name)” \(direction)"
+        }
+        return "Copying \(transfer.itemCount) \(transfer.itemCount == 1 ? "item" : "items") \(direction)"
+    }
+
+    static func transferDetail(_ transfer: FileTransferProgress) -> String? {
+        if let totalBytes = transfer.totalBytes, let fraction = transfer.fraction {
+            let sent = min(transfer.bytesTransferred, totalBytes)
+            return "\(bytes(sent)) of \(bytes(totalBytes)) · \(Int((fraction * 100).rounded()))%"
+        }
+        var parts: [String] = []
+        if transfer.itemCount > 1, transfer.completedItems > 0 {
+            parts.append("\(transfer.completedItems) of \(transfer.itemCount) items")
+        }
+        if transfer.bytesTransferred > 0 {
+            parts.append(bytes(transfer.bytesTransferred))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func transferStatus(_ transfer: FileTransferProgress) -> String {
+        let title = transferTitle(transfer)
+        if let fraction = transfer.fraction {
+            return "\(title)… \(Int((fraction * 100).rounded()))%"
+        }
+        if let detail = transferDetail(transfer) {
+            return "\(title)… · \(detail)"
+        }
+        return title + "…"
+    }
 }
 
 extension VMState {

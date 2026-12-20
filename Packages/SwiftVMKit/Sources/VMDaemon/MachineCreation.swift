@@ -547,23 +547,31 @@ extension MachineHost {
 
 /// Forwards progress from a background thread to the main actor, at most a few times per second.
 /// The lock protects the only mutable state, and the handler runs on the main actor.
-private nonisolated final class ProgressRelay: @unchecked Sendable {
+nonisolated final class ProgressRelay: @unchecked Sendable {
     private let handler: @MainActor (Double) -> Void
     private let lock = NSLock()
     private var lastReport = Date.distantPast
+    private var isStopped = false
 
     init(handler: @escaping @MainActor (Double) -> Void) {
         self.handler = handler
     }
 
+    func stop() {
+        lock.withLock { isStopped = true }
+    }
+
     func report(_ fraction: Double) {
         let now = Date()
         let shouldReport = lock.withLock {
-            guard fraction >= 1 || now.timeIntervalSince(lastReport) > 0.1 else { return false }
+            guard !isStopped, fraction >= 1 || now.timeIntervalSince(lastReport) > 0.1 else { return false }
             lastReport = now
             return true
         }
         guard shouldReport else { return }
-        Task { @MainActor in handler(fraction) }
+        Task { @MainActor [self] in
+            guard !lock.withLock({ isStopped }) else { return }
+            handler(fraction)
+        }
     }
 }

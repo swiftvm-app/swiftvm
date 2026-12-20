@@ -11,6 +11,7 @@ import VMCore
         var jobs: [GuestJob] = []
         var polls = 0
         var version: String? = "1.0"
+        var phases: [GuestToolsReinstallation.Phase] = []
         try await install.run(expectedVersion: "1.0", execute: { job, _ in
             jobs.append(job)
             guard job == install.status else { return Data() }
@@ -25,8 +26,9 @@ import VMCore
                 version = "1.0"
                 return Data("ok\n".utf8)
             }
-        }, isRunning: { true }, connectedVersion: { version }, pollInterval: .zero)
+        }, isRunning: { true }, connectedVersion: { version }, pollInterval: .zero, onPhase: { phases.append($0) })
         #expect(polls == 4)
+        #expect(phases == [.installing, .reconnecting])
         #expect(jobs.filter { $0 == install.launch }.count == 1)
         #expect(jobs.last == install.cleanup)
     }
@@ -118,6 +120,9 @@ import VMCore
         await #expect(throws: CancellationError.self) {
             try await installation.perform(for: id, named: "Guest") {
                 #expect(installation.machineIDs.contains(id))
+                #expect(installation.progress[id]?.status == "Preparing guest tools")
+                installation.update("Downloading drivers for Windows", fraction: 0.5, for: id)
+                #expect(installation.progress[id] == .init(status: "Downloading drivers for Windows", fraction: 0.5))
                 do {
                     _ = try await installation.perform(for: id, named: "Guest") {
                         Issue.record("A second installer was allowed to start.")
@@ -132,6 +137,9 @@ import VMCore
             }
         }
         #expect(installation.machineIDs.isEmpty)
+        #expect(installation.progress.isEmpty)
+        installation.update("Ignored", for: id)
+        #expect(installation.progress.isEmpty)
         try await installation.perform(for: id, named: "Guest") {}
     }
 }

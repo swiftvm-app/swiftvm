@@ -12,6 +12,51 @@ public struct ShutdownConfirmation: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Progress of installing or reinstalling guest tools in a running guest.
+public struct GuestToolsProgress: Codable, Sendable, Equatable {
+    public let status: String
+    public let fraction: Double?
+
+    public init(status: String, fraction: Double? = nil) {
+        self.status = status
+        self.fraction = fraction
+    }
+}
+
+/// Progress of files being dragged between this Mac and a guest.
+public struct FileTransferProgress: Codable, Sendable, Equatable {
+    public enum Direction: String, Codable, Sendable, Equatable {
+        case toGuest
+        case fromGuest
+    }
+
+    public let direction: Direction
+    public let itemCount: Int
+    public let completedItems: Int
+    /// The item's name when a single item is being transferred.
+    public let itemName: String?
+    public let bytesTransferred: UInt64
+    /// Total bytes to transfer when known ahead of time.
+    public let totalBytes: UInt64?
+
+    public var fraction: Double? {
+        guard let totalBytes, totalBytes > 0 else { return nil }
+        return min(max(Double(bytesTransferred) / Double(totalBytes), 0), 1)
+    }
+
+    public init(
+        direction: Direction, itemCount: Int, completedItems: Int = 0,
+        itemName: String? = nil, bytesTransferred: UInt64, totalBytes: UInt64? = nil
+    ) {
+        self.direction = direction
+        self.itemCount = itemCount
+        self.completedItems = completedItems
+        self.itemName = itemName
+        self.bytesTransferred = bytesTransferred
+        self.totalBytes = totalBytes
+    }
+}
+
 /// The state of one machine, including the host and guest facts its controls depend on.
 public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
@@ -45,8 +90,10 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
 
     public let offersGuestTools: Bool
     public let isInstallingGuestTools: Bool
+    public let guestToolsProgress: GuestToolsProgress?
     public let guestToolsActionTitle: String
     public let guestToolsVersion: String?
+    public let fileTransfer: FileTransferProgress?
     public let isLocked: Bool
     public let offersLock: Bool
     public let hasAgentMountedSharedFolders: Bool
@@ -60,7 +107,8 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
         case allocatedDiskSize, diskGrowthNote, setupTitle, setupActivity, address, sshCommand
         case message, lastError, notice, canSuspend, isRestartPending, shutdownConfirmation
         case hasDisplay, displaySize, wantedDisplaySize, hasStartingDisplaySize, startsAtDisplaySize, isDisplaySharp
-        case offersGuestTools, isInstallingGuestTools, guestToolsActionTitle, guestToolsVersion
+        case offersGuestTools, isInstallingGuestTools, guestToolsProgress, guestToolsActionTitle, guestToolsVersion
+        case fileTransfer
         case isLocked, offersLock, hasAgentMountedSharedFolders, canShowGuestWindows, usbDevices, portForwardStatuses
     }
 
@@ -72,7 +120,9 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
         canSuspend: Bool, isRestartPending: Bool, shutdownConfirmation: ShutdownConfirmation? = nil,
         hasDisplay: Bool, displaySize: DisplayPixels?,
         wantedDisplaySize: DisplayPixels?, hasStartingDisplaySize: Bool, startsAtDisplaySize: Bool, isDisplaySharp: Bool,
-        offersGuestTools: Bool, isInstallingGuestTools: Bool, guestToolsActionTitle: String, guestToolsVersion: String?,
+        offersGuestTools: Bool, isInstallingGuestTools: Bool, guestToolsProgress: GuestToolsProgress? = nil,
+        guestToolsActionTitle: String, guestToolsVersion: String?,
+        fileTransfer: FileTransferProgress? = nil,
         isLocked: Bool, offersLock: Bool, hasAgentMountedSharedFolders: Bool, canShowGuestWindows: Bool,
         usbDevices: [USBDevice], portForwardStatuses: [String: PortForwardStatus]
     ) {
@@ -104,8 +154,10 @@ public struct MachineSnapshot: Codable, Sendable, Equatable, Identifiable {
         self.isDisplaySharp = isDisplaySharp
         self.offersGuestTools = offersGuestTools
         self.isInstallingGuestTools = isInstallingGuestTools
+        self.guestToolsProgress = guestToolsProgress
         self.guestToolsActionTitle = guestToolsActionTitle
         self.guestToolsVersion = guestToolsVersion
+        self.fileTransfer = fileTransfer
         self.isLocked = isLocked
         self.offersLock = offersLock
         self.hasAgentMountedSharedFolders = hasAgentMountedSharedFolders

@@ -52,7 +52,13 @@ enum MachineListing {
         case .starting, .restoring, .suspending, .stopping:
             return state.label + "…"
         case .running:
-            // A desktop that is being installed says more about the machine than where it is reached.
+            // Active transfers, guest tools installation, and first-boot setup say more than where the guest is reached.
+            if let transfer = machine.fileTransfer {
+                return Formatting.transferStatus(transfer)
+            }
+            if let tools = machine.guestToolsProgress {
+                return Formatting.guestToolsStatus(tools)
+            }
             if let activity = machine.setupActivity {
                 return activity + "…"
             }

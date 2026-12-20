@@ -122,4 +122,18 @@ import Testing
         ]
         try checkFixture("StateEvent", events)
     }
+
+    @Test func progressTypesRoundTripAndClampFraction() throws {
+        let tools = GuestToolsProgress(status: "Downloading drivers for Windows", fraction: 0.4)
+        let transfer = FileTransferProgress(
+            direction: .toGuest, itemCount: 1, completedItems: 0,
+            itemName: "archive.zip", bytesTransferred: 1500, totalBytes: 1000
+        )
+        let decodedTools = try JSONDecoder().decode(GuestToolsProgress.self, from: JSONEncoder().encode(tools))
+        let decodedTransfer = try JSONDecoder().decode(FileTransferProgress.self, from: JSONEncoder().encode(transfer))
+        #expect(decodedTools == tools)
+        #expect(decodedTransfer == transfer)
+        #expect(decodedTransfer.fraction == 1.0)
+        #expect(FileTransferProgress(direction: .fromGuest, itemCount: 2, bytesTransferred: 500).fraction == nil)
+    }
 }

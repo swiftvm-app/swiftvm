@@ -112,9 +112,32 @@ struct MachineView: View {
                 action: { model.exitSeamlessMode(machine.id, reopeningWindow: false) }
             )
         case .running, .stopping:
-            if let title = machine.setupTitle {
-                setupBanner(title: title, activity: machine.setupActivity)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
+            if machine.fileTransfer != nil || machine.guestToolsProgress != nil || machine.setupTitle != nil {
+                VStack(spacing: 8) {
+                    if let transfer = machine.fileTransfer {
+                        progressBanner(
+                            title: Formatting.transferTitle(transfer),
+                            detail: Formatting.transferDetail(transfer),
+                            fraction: transfer.fraction
+                        )
+                    }
+                    if let tools = machine.guestToolsProgress {
+                        progressBanner(
+                            title: "Installing Guest Tools",
+                            detail: Formatting.guestToolsDetail(tools),
+                            fraction: tools.fraction
+                        )
+                    }
+                    if let title = machine.setupTitle {
+                        progressBanner(
+                            title: title,
+                            detail: machine.setupActivity == title ? nil : machine.setupActivity,
+                            fraction: nil
+                        )
+                    }
+                }
+                .padding(.bottom, 20)
+                .frame(maxHeight: .infinity, alignment: .bottom)
             }
         case .paused:
             Color.black.opacity(0.45)
@@ -157,31 +180,62 @@ struct MachineView: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// What the guest's setup script is doing, at the foot of the display. It runs for minutes, and
-    /// what is on the screen meanwhile stays there to be read and used.
-    private func setupBanner(title: String, activity: String?) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title + "…")
-                    .font(.headline)
-                if let activity, activity != title {
-                    Text(activity)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+    /// Background work in or for the guest, shown at the foot of the display so what is on the screen
+    /// stays visible and interactive.
+    @ViewBuilder
+    private func progressBanner(title: String, detail: String?, fraction: Double?) -> some View {
+        if let fraction {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title + "…")
+                        .font(.headline)
                         .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let detail {
+                        Text(detail)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: 260, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+            .transition(.opacity)
+            // What is under it belongs to the guest.
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+        } else {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title + "…")
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if let detail {
+                        Text(detail)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule)
+            .transition(.opacity)
+            // What is under it belongs to the guest.
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .capsule)
-        .padding(.bottom, 20)
-        .transition(.opacity)
-        // What is under it belongs to the guest.
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
     }
 
     private func placeholder(

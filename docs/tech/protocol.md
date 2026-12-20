@@ -436,7 +436,8 @@ field links a successful creation to the machine, which has its own ID.
 | `canSuspend bool`, `isRestartPending bool` | Available power actions and pending start |
 | `shutdownConfirmation ShutdownConfirmation?` | The guest is waiting for someone to confirm shutdown on its screen. |
 | `hasDisplay bool`, `displaySize DisplayPixels?`, `wantedDisplaySize DisplayPixels?`, `hasStartingDisplaySize bool`, `startsAtDisplaySize bool`, `isDisplaySharp bool` | Display presence, actual and requested sizes, startup sizing and sharpness |
-| `offersGuestTools bool`, `isInstallingGuestTools bool`, `guestToolsActionTitle string`, `guestToolsVersion string?` | Installation availability, progress, action label and connected version |
+| `offersGuestTools bool`, `isInstallingGuestTools bool`, `guestToolsProgress GuestToolsProgress?`, `guestToolsActionTitle string`, `guestToolsVersion string?` | Installation availability, progress (`status string`, `fraction double?`), action label and connected version |
+| `fileTransfer FileTransferProgress?` | Active drag-and-drop transfer (`direction` `toGuest` or `fromGuest`, `itemCount int`, `completedItems int`, `itemName string?`, `bytesTransferred u64`, `totalBytes u64?`) |
 | `isLocked bool`, `offersLock bool`, `hasAgentMountedSharedFolders bool`, `canShowGuestWindows bool` | Guest access, shared folders and Seamless availability |
 | `usbDevices [USBDevice]`, `portForwardStatuses map<Relay>` | Attached devices and relays keyed by forward UUID. Each Relay has `status string` (`starting`, `listening` or `failed`) and `reason string` on failure. |
 

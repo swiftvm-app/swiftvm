@@ -11,7 +11,7 @@ protocol DragOutSource: AnyObject {
     /// paths of the files, if one comes over them. Throws why the guest can't watch.
     func catchDrag(caught: @escaping @MainActor ([String]) -> Void) async throws
     /// Copies the file or folder at `path` in the guest into `folder` on this Mac, and returns where it is.
-    func copy(_ path: String, into folder: URL) async throws -> URL
+    func copy(_ path: String, into folder: URL, onProgress: @escaping @Sendable (UInt64) -> Void) async throws -> URL
 }
 
 /// A drag in a guest that may leave the guest for this Mac, which then drags its files on.
@@ -52,6 +52,11 @@ public final class FileDragOut {
     private var waiting: [CheckedContinuation<Void, Never>] = []
     /// Whether the Mac's drag ended with nothing taking the files.
     public private(set) var isAbandoned = false
+    /// Called as files are copied out of the guest, and with `nil` once all active copies end.
+    public var onProgress: ((FileTransferProgress?) -> Void)?
+    private var bytesByPath: [String: UInt64] = [:]
+    private var completedCount = 0
+    private var activeCopies = 0
     private let source: any DragOutSource
     private let input: (FileDrop.Input) -> Void
     private let staging: URL
@@ -152,6 +157,7 @@ public final class FileDragOut {
     public func abandon() {
         guard !isAbandoned else { return }
         isAbandoned = true
+        onProgress?(nil)
         let copying = Array(copies.values)
         let folders = items.map { $0.copy.deletingLastPathComponent() }
         for copy in copying { copy.cancel() }
@@ -175,14 +181,35 @@ public final class FileDragOut {
         let folder = item.copy.deletingLastPathComponent()
         // No sweep deletes it while it waits its turn either.
         Self.filling.insert(folder)
+        activeCopies += 1
+        reportProgress()
         let copying = Task {
-            defer { Self.filling.remove(folder) }
+            defer {
+                Self.filling.remove(folder)
+                activeCopies -= 1
+                reportProgress()
+            }
             await turn()
             defer { done() }
-            return try await place(item.path, at: item.copy)
+            let placed = try await place(item.path, at: item.copy)
+            completedCount += 1
+            return placed
         }
         copies[path] = copying
         return try await copying.value
+    }
+
+    private func reportProgress() {
+        guard !isAbandoned, activeCopies > 0 else {
+            onProgress?(nil)
+            return
+        }
+        let total = bytesByPath.values.reduce(0, +)
+        onProgress?(FileTransferProgress(
+            direction: .fromGuest, itemCount: items.count, completedItems: completedCount,
+            itemName: items.count == 1 ? ShownText.line(items[0].name, limit: 200) : nil,
+            bytesTransferred: total
+        ))
     }
 
     /// Waits until fewer than ``together`` copies are being made.
@@ -212,7 +239,13 @@ public final class FileDragOut {
             // A copy called off while it waited its turn isn't made.
             try Task.checkCancellation()
             try FileManager.default.createDirectory(at: arriving, withIntermediateDirectories: true)
-            let copied = try await source.copy(path, into: arriving)
+            let copied = try await source.copy(path, into: arriving) { [weak self] bytes in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isAbandoned, self.activeCopies > 0 else { return }
+                    self.bytesByPath[path] = bytes
+                    self.reportProgress()
+                }
+            }
             if rename(copied.path, place.path) != 0 {
                 // A folder can't take a file's place in one step.
                 try FileManager.default.removeItem(at: place)
@@ -254,9 +287,9 @@ extension VirtualMachine: DragOutSource {
         try watching.get()
     }
 
-    func copy(_ path: String, into folder: URL) async throws -> URL {
+    func copy(_ path: String, into folder: URL, onProgress: @escaping @Sendable (UInt64) -> Void) async throws -> URL {
         // A drag is a deliberate act: any size goes.
-        guard let copied = try await copyOutOfGuest([path], into: folder, limit: .max).first else {
+        guard let copied = try await copyOutOfGuest([path], into: folder, limit: .max, onProgress: onProgress).first else {
             throw DropError("“\(ShownText.line(path, limit: 200))” didn't come out of “\(name)”.")
         }
         // Any app can be given the copy, and reads what its links lead to. A folder may be large.

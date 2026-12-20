@@ -76,11 +76,19 @@ extension MachineHost {
                 try GuestToolsReinstallation(family: family, macProgram: program)
             }.value
             let disc = family == .macOS ? nil : try await attachGuestToolsDisc(to: machine)
+            let machineID = machine.id
             try await installation.run(
                 expectedVersion: version,
                 execute: { try await machine.collect($0, input: $1, patience: 20) },
                 isRunning: { machine.state == .running && machine.startCount == startCount },
-                connectedVersion: { machine.agent.version }
+                connectedVersion: { machine.agent.version },
+                onPhase: { [weak self] phase in
+                    let status = switch phase {
+                    case .installing: "Installing guest tools"
+                    case .reconnecting: "Waiting for guest tools to reconnect"
+                    }
+                    self?.guestToolsInstallation.update(status, for: machineID)
+                }
             )
             // Leave discs that were already there alone, and never eject unrelated media attached
             // while the installer ran. Windows keeps its drivers disc for a possible restart.
@@ -104,6 +112,7 @@ extension MachineHost {
         let configURL = sshWriter.generatedConfigURL
         let isMac = machine.configuration.os.family == .macOS
         let program = macGuestAgentURL
+        guestToolsInstallation.update("Installing guest tools", for: machine.id)
         try await Task.detached(priority: .userInitiated) {
             if isMac {
                 guard let program else { throw MacGuestAgent.AgentError.missingProgram }
@@ -114,6 +123,7 @@ extension MachineHost {
         }.value
 
         // The installer has started the agent; the app finds it at its next attempt, a second away at most.
+        guestToolsInstallation.update("Waiting for guest tools to connect", for: machine.id)
         let version = guestToolsVersion(for: machine)
         let deadline = ContinuousClock.now + .seconds(15)
         while machine.agent.version != version {
@@ -132,6 +142,7 @@ extension MachineHost {
     @discardableResult
     public func attachGuestToolsDisc(to machine: VirtualMachine) async throws -> RemovableImage {
         try requireRunningGuest(machine)
+        guestToolsInstallation.update("Preparing guest tools disc", for: machine.id)
         let directory = guestToolsDirectory
         // A disc of an earlier version may still be plugged into a machine, or into one of its snapshots,
         // which would not come back without it.
@@ -160,7 +171,23 @@ extension MachineHost {
         }
         // Windows has no drivers of its own for the machine's devices: they come from a disc of their own.
         if family == .windows {
-            let drivers = try await downloader.fetch(WindowsDownloads.drivers) { _ in }
+            let driversImage = WindowsDownloads.drivers
+            let isCached = downloader.isCached(driversImage)
+            let machineID = machine.id
+            guestToolsInstallation.update(
+                isCached ? "Preparing drivers for Windows" : "Downloading drivers for Windows",
+                fraction: isCached ? nil : 0,
+                for: machineID
+            )
+            let progress = ProgressRelay { [weak self] fraction in
+                self?.guestToolsInstallation.update("Downloading drivers for Windows", fraction: fraction, for: machineID)
+            }
+            defer { progress.stop() }
+            let drivers = try await downloader.fetch(driversImage) { update in
+                if let fraction = update.fraction {
+                    progress.report(fraction)
+                }
+            }
             if !machine.configuration.removableImages.contains(where: { $0.path == drivers.standardizedFileURL.path }) {
                 try await machine.attachImage(RemovableImage(url: drivers, readOnly: true))
             }

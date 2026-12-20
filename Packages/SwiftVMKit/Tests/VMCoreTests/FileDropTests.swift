@@ -23,8 +23,9 @@ import Testing
             if let refusal { throw DropError(refusal) }
         }
 
-        func copy(_ files: [URL], into drop: String) async throws {
+        func copy(_ files: [URL], into drop: String, onProgress: @escaping @Sendable (UInt64) -> Void) async throws {
             said.append("copy")
+            onProgress(1024)
             let deadline = ContinuousClock.now + .seconds(10)
             while copied == nil, ContinuousClock.now < deadline {
                 guard !Task.isCancelled else {
@@ -220,6 +221,26 @@ import Testing
         #expect(throws: DropError.self) { try FileDrop.items(files + [other]) }
         #expect(throws: DropError.self) { try FileDrop.items([folder.appending(path: "gone")]) }
     }
+
+    @Test func dropReportsProgressWhileCopyingAndClearsWhenDone() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let guest = Guest()
+        let drop = try drop(guest)
+        var updates: [FileTransferProgress?] = []
+        drop.onProgress = { updates.append($0) }
+
+        drop.start()
+        #expect(await eventually { updates.contains { ($0?.bytesTransferred ?? 0) >= 1024 && $0?.totalBytes != nil } })
+        let active = try #require(updates.compactMap { $0 }.last)
+        #expect(active.direction == .toGuest)
+        #expect(active.itemCount == 2)
+        #expect(active.itemName == nil)
+        #expect(active.fraction != nil)
+
+        drop.drop(at: CGPoint(x: 10, y: 20))
+        guest.copied = .success(())
+        #expect(await eventually { !drop.holdsPointer && updates.last == .some(nil) })
+    }
 }
 
 /// The files that the Mac's tar packs arrive whole in a command that unpacks them, as an agent runs it.
@@ -260,7 +281,11 @@ import Testing
             close(agent)
         }
         let connection = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
-        try await GuestFileCopy.send([mac.appending(path: "one/Folder"), mac.appending(path: "two/-dashed"), accented], over: connection)
+        let sentBytes = Mutex<UInt64>(0)
+        try await GuestFileCopy.send([mac.appending(path: "one/Folder"), mac.appending(path: "two/-dashed"), accented], over: connection) { bytes in
+            sentBytes.withLock { $0 = max($0, bytes) }
+        }
+        #expect(sentBytes.withLock { $0 } >= 300_000)
 
         #expect(try Data(contentsOf: guest.appending(path: "Folder/inside.txt")) == Data("inside".utf8))
         #expect(try Data(contentsOf: guest.appending(path: "-dashed")) == large)
@@ -313,7 +338,11 @@ import Testing
         let connection = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
 
         if packing == .withinTheLimit {
-            try await GuestFileCopy.receive(over: connection, into: mac, limit: 1_000_000)
+            let receivedBytes = Mutex<UInt64>(0)
+            try await GuestFileCopy.receive(over: connection, into: mac, limit: 1_000_000) { bytes in
+                receivedBytes.withLock { $0 = max($0, bytes) }
+            }
+            #expect(receivedBytes.withLock { $0 } >= 300_000)
             #expect(try Data(contentsOf: mac.appending(path: "Folder/large.bin")) == large)
             #expect(try Data(contentsOf: mac.appending(path: "notes.txt")) == Data("notes".utf8))
         } else {

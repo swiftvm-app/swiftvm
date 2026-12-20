@@ -9,16 +9,26 @@ import VMCore
 @MainActor
 @Observable
 public final class GuestToolsInstallation {
-    public private(set) var machineIDs: Set<UUID> = []
+    /// Current progress of each in-flight installation, keyed by machine ID.
+    public private(set) var progress: [UUID: GuestToolsProgress] = [:]
+
+    public var machineIDs: Set<UUID> { Set(progress.keys) }
 
     public init() {}
 
     public func perform<Result>(for id: UUID, named name: String, operation: () async throws -> Result) async throws -> Result {
-        guard machineIDs.insert(id).inserted else {
+        guard progress[id] == nil else {
             throw VMError.invalidConfiguration("The guest tools are already being installed in “\(name)”.")
         }
-        defer { machineIDs.remove(id) }
+        progress[id] = GuestToolsProgress(status: "Preparing guest tools")
+        defer { progress.removeValue(forKey: id) }
         return try await operation()
+    }
+
+    /// Updates the status of an in-flight installation for `id`. Ignored if none is running.
+    public func update(_ status: String, fraction: Double? = nil, for id: UUID) {
+        guard progress[id] != nil else { return }
+        progress[id] = GuestToolsProgress(status: status, fraction: fraction)
     }
 }
 
@@ -78,6 +88,11 @@ public struct GuestToolsReinstallation: Sendable {
         return .exec(.init(arguments: ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], user: "root"))
     }
 
+    public enum Phase: Sendable, Equatable {
+        case installing
+        case reconnecting
+    }
+
     /// A receipt belongs to this attempt, not merely to a version. Reinstalling an identical version
     /// must still wait for the installer to finish and for the replacement agent to answer.
     @MainActor
@@ -87,15 +102,24 @@ public struct GuestToolsReinstallation: Sendable {
         isRunning: () -> Bool,
         connectedVersion: () -> String?,
         timeout: Duration = .seconds(180),
-        pollInterval: Duration = .seconds(1)
+        pollInterval: Duration = .seconds(1),
+        onPhase: (@MainActor (Phase) -> Void)? = nil
     ) async throws {
         try Task.checkCancellation()
         guard isRunning() else { throw Failure.interrupted }
+        var phase = Phase.installing
+        onPhase?(phase)
+        func advance(to next: Phase) {
+            guard phase != next else { return }
+            phase = next
+            onPhase?(next)
+        }
         do {
             _ = try await execute(launch, input)
         } catch let error as GuestJobError where Self.isReconnect(error) {
             // The service manager may already have started replacing the agent before its answer left.
             // Never launch again: that would put two installers over the same files.
+            advance(to: .reconnecting)
         }
         let deadline = ContinuousClock.now + timeout
         while true {
@@ -111,12 +135,16 @@ public struct GuestToolsReinstallation: Sendable {
                     guard isRunning() else { throw Failure.interrupted }
                     return
                 }
+                if receipt == "ok" {
+                    advance(to: .reconnecting)
+                }
                 if receipt.hasPrefix("failed:") {
                     throw Failure.installer(ShownText.line(String(receipt.dropFirst(7)), limit: 500))
                 }
                 guard receipt == "pending" || receipt == "ok" else { throw Failure.invalidReceipt }
             } catch let error as GuestJobError where Self.isReconnect(error) {
                 // The old agent stops before the new one is listening.
+                advance(to: .reconnecting)
             }
             guard ContinuousClock.now < deadline else { throw Failure.timedOut }
             try await Task.sleep(for: pollInterval)

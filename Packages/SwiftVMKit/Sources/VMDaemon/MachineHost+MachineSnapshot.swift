@@ -36,7 +36,9 @@ extension MachineHost {
             hasStartingDisplaySize: machine.hasStartingDisplaySize, startsAtDisplaySize: machine.startsAtDisplaySize,
             isDisplaySharp: machine.isDisplaySharp,
             offersGuestTools: offersGuestTools(for: machine), isInstallingGuestTools: isInstallingGuestTools(on: machine),
+            guestToolsProgress: guestToolsInstallation.progress[machine.id],
             guestToolsActionTitle: guestToolsActionTitle(for: machine), guestToolsVersion: machine.agent.version,
+            fileTransfer: machine.fileTransfer,
             isLocked: machine.agent.isLocked, offersLock: machine.agent.offers(GuestFeature.lock),
             hasAgentMountedSharedFolders: machine.hasAgentMountedSharedFolders, canShowGuestWindows: machine.canShowGuestWindows,
             usbDevices: machine.usbDevices, portForwardStatuses: statuses
