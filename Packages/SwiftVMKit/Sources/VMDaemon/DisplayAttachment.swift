@@ -306,6 +306,10 @@ final class DisplayAttachment {
                 guard let self, let peer, drop != nil, self.drop === drop else { return }
                 xpc_connection_send_message(peer, displayMessage(Key.dropRefused))
             }
+            let transferID = UUID()
+            drop.onProgress = { [weak machine] progress in
+                machine?.setFileTransfer(progress, id: transferID)
+            }
             drop.onFailure = { [weak machine] reason in
                 guard let machine else { return }
                 machine.lastError = VMErrorInfo(title: "Couldn't drop the files in “\(machine.name)”", message: reason)

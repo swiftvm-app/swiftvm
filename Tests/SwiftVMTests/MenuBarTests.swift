@@ -74,6 +74,19 @@ import Testing
         #expect(MachineListing.statusLine(for: machine) == "Duplicating…")
     }
 
+    @Test func runningMachineShowsFileTransferAndGuestToolsProgress() {
+        let transfer = FileTransferProgress(
+            direction: .toGuest, itemCount: 1, itemName: "notes.txt",
+            bytesTransferred: 500, totalBytes: 1000
+        )
+        let dropping = machineSnapshot("Box", state: .running, fileTransfer: transfer)
+        #expect(MachineListing.statusLine(for: dropping, address: "192.168.64.2") == "Copying “notes.txt” to guest… 50%")
+
+        let tools = GuestToolsProgress(status: "Downloading drivers for Windows", fraction: 0.4)
+        let installing = machineSnapshot("Box", state: .running, guestToolsProgress: tools)
+        #expect(MachineListing.statusLine(for: installing, address: "192.168.64.2") == "Downloading drivers for Windows… 40%")
+    }
+
     @Test func theHeadlineCountsMachines() {
         #expect(MachineListing.headline(running: 0, total: 0) == "No virtual machines")
         #expect(MachineListing.headline(running: 0, total: 1) == "1 virtual machine")

@@ -36,11 +36,12 @@ import Testing
             caught?(paths)
         }
 
-        func copy(_ path: String, into folder: URL) async throws -> URL {
+        func copy(_ path: String, into folder: URL, onProgress: @escaping @Sendable (UInt64) -> Void) async throws -> URL {
             copies.append(path)
             copying += 1
             mostCopying = max(mostCopying, copying)
             defer { copying -= 1 }
+            onProgress(UInt64(path.utf8.count))
             let deadline = ContinuousClock.now + .seconds(10)
             while holdsCopies, ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(5))
@@ -179,7 +180,7 @@ import Testing
         let failing = self.drag(guest)
         let failed = try #require(await caught(by: failing, guest).first?.copy)
         await #expect(throws: CopyFailed.self) { try await failing.copy(guest.paths[0]) }
-        #expect(!FileManager.default.fileExists(atPath: failed.deletingLastPathComponent().path))
+        #expect(await eventually { !FileManager.default.fileExists(atPath: failed.deletingLastPathComponent().path) })
     }
 
     @Test func onlyAFewFilesAreCopiedAtOnceAndAnAbandonedDragCopiesNoMore() async throws {
@@ -219,6 +220,30 @@ import Testing
         FileDragOut.sweep(staging, keeping: [folders[1]], now: later)
 
         #expect(try Set(FileManager.default.contentsOfDirectory(atPath: staging.path)) == ["filling", "recent"])
+    }
+
+    @Test func dragOutReportsProgressWhileCopyingAndClearsWhenDoneOrAbandoned() async throws {
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let guest = Guest()
+        guest.paths = ["/home/username/notes.txt"]
+        guest.holdsCopies = true
+        let drag = drag(guest)
+        var updates: [FileTransferProgress?] = []
+        drag.onProgress = { updates.append($0) }
+
+        _ = await caught(by: drag, guest)
+        drag.handOver(at: CGPoint(x: 0, y: 20))
+        let task = Task { try await drag.copy(guest.paths[0]) }
+        #expect(await eventually { updates.contains { ($0?.bytesTransferred ?? 0) > 0 } })
+        let active = try #require(updates.compactMap { $0 }.last)
+        #expect(active.direction == .fromGuest)
+        #expect(active.itemCount == 1)
+        #expect(active.itemName == "notes.txt")
+        #expect(active.totalBytes == nil)
+
+        guest.holdsCopies = false
+        _ = try await task.value
+        #expect(updates.last == .some(nil))
     }
 }
 

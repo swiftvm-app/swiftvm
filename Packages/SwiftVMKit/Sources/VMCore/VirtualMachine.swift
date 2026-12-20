@@ -27,6 +27,10 @@ public final class VirtualMachine: Identifiable {
     public private(set) var activity: VMActivity?
     /// How far that work has come, from 0 to 1, for work that takes long enough to say.
     public private(set) var activityProgress: Double?
+    /// Active drag-and-drop file transfers between this Mac and the guest, keyed by transfer ID.
+    private var fileTransfers: [(id: UUID, progress: FileTransferProgress)] = []
+    /// The most recent active file transfer, if any.
+    public var fileTransfer: FileTransferProgress? { fileTransfers.last?.progress }
     /// The line to the agent in the guest. It is only ever connected while the guest is up and has one.
     public let agent = GuestAgent()
     /// Whether the agent has mounted the shared folders, in a guest that doesn't mount them by itself.
@@ -1390,9 +1394,24 @@ public final class VirtualMachine: Identifiable {
         }
     }
 
+    /// Updates or clears the progress of one drag-and-drop file transfer.
+    public func setFileTransfer(_ progress: FileTransferProgress?, id: UUID) {
+        if let progress {
+            guard state.isActive else { return }
+            if let index = fileTransfers.firstIndex(where: { $0.id == id }) {
+                fileTransfers[index].progress = progress
+            } else {
+                fileTransfers.append((id: id, progress: progress))
+            }
+        } else {
+            fileTransfers.removeAll { $0.id == id }
+        }
+    }
+
     private func finishStop(restarting: Bool = false) {
         restartsAfterStop = false
         shutdownConfirmation = nil
+        fileTransfers.removeAll()
         shutdownRequestExpiry?.cancel()
         shutdownRequestExpiry = nil
         // The setup disc and configuration still need this run's ownership.

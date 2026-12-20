@@ -10,7 +10,7 @@ protocol DropTarget: AnyObject {
     func readyDrop(_ drop: String, items: [DroppedItem]) async throws
     /// Copies `files` into the drop's folder in the guest. Throws why they didn't all arrive. Calling it
     /// off stops the copy.
-    func copy(_ files: [URL], into drop: String) async throws
+    func copy(_ files: [URL], into drop: String, onProgress: @escaping @Sendable (UInt64) -> Void) async throws
     /// Has the guest call off its drag, and delete what arrived for it. Returns once it has, or hasn't
     /// answered in time.
     func cancelDrop(_ drop: String) async
@@ -42,6 +42,8 @@ public final class FileDrop {
     /// Called when files that were let go of didn't get to the guest, with why, for the person to see. Files
     /// that the guest wouldn't take say why when they are let go of as well.
     public var onFailure: ((String) -> Void)?
+    /// Called as files are copied into the guest, and with `nil` once the copy ends.
+    public var onProgress: ((FileTransferProgress?) -> Void)?
 
     /// How long a guest is given to see one thing that the pointer does before the next.
     static let pause: Duration = .milliseconds(25)
@@ -78,6 +80,10 @@ public final class FileDrop {
     private let target: any DropTarget
     private let input: (Input) -> Void
     private var copy: Task<Void, any Error>?
+    private var sizing: Task<Void, Never>?
+    private var isCopying = false
+    private var bytesTransferred: UInt64 = 0
+    private var totalBytes: UInt64?
 
     /// - Parameters:
     ///   - files: Files and folders on this Mac.
@@ -141,6 +147,7 @@ public final class FileDrop {
             stage = .cancelling
         case .held:
             copy?.cancel()
+            finishProgress()
             callOff()
         case .dropping, .cancelling, .over:
             break
@@ -173,7 +180,32 @@ public final class FileDrop {
             stage = .over
             return
         }
-        copy = Task { [target, files, name] in try await target.copy(files, into: name) }
+        isCopying = true
+        reportProgress()
+        let filesToSize = files
+        sizing = Task { [weak self] in
+            let estimate = Task.detached(priority: .utility) {
+                GuestFileCopy.estimatedArchiveSize(of: filesToSize)
+            }
+            let size = await withTaskCancellationHandler {
+                await estimate.value
+            } onCancel: {
+                estimate.cancel()
+            }
+            guard let self, let size, self.isCopying else { return }
+            self.totalBytes = size
+            self.reportProgress()
+        }
+        copy = Task { [weak self, target, files, name] in
+            defer { self?.finishProgress() }
+            try await target.copy(files, into: name) { [weak self] bytes in
+                Task { @MainActor in
+                    guard let self, self.isCopying else { return }
+                    self.bytesTransferred = bytes
+                    self.reportProgress()
+                }
+            }
+        }
         stage = .held
         input(.press(point))
         if isDropped {
@@ -218,6 +250,23 @@ public final class FileDrop {
 
     private func aside(_ point: CGPoint) -> CGPoint {
         CGPoint(x: point.x >= 2 ? point.x - 2 : point.x + 2, y: point.y)
+    }
+
+    private func reportProgress() {
+        guard isCopying else { return }
+        onProgress?(FileTransferProgress(
+            direction: .toGuest, itemCount: files.count,
+            itemName: files.count == 1 ? GuestFileCopy.name(of: files[0]) : nil,
+            bytesTransferred: bytesTransferred, totalBytes: totalBytes
+        ))
+    }
+
+    private func finishProgress() {
+        sizing?.cancel()
+        sizing = nil
+        guard isCopying else { return }
+        isCopying = false
+        onProgress?(nil)
     }
 
     private func refuse(_ reason: String) {
@@ -279,13 +328,13 @@ extension VirtualMachine: DropTarget {
         }
     }
 
-    func copy(_ files: [URL], into drop: String) async throws {
+    func copy(_ files: [URL], into drop: String, onProgress: @escaping @Sendable (UInt64) -> Void) async throws {
         let folder = switch configuration.os.family {
         case .macOS: GuestDropFolder.macOS + "/" + drop
         case .linux: GuestDropFolder.linux + "/" + drop
         case .windows: GuestDropFolder.windows + #"\"# + drop
         }
-        try await copyIntoGuest(files, folder: folder)
+        try await copyIntoGuest(files, folder: folder, onProgress: onProgress)
     }
 
     func cancelDrop(_ drop: String) async {

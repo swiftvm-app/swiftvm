@@ -29,6 +29,10 @@ final class DisplayDragOut {
             guard !isDropping else { return }
             current?.cancel()
             let drag = FileDragOut(machine: machine, input: input)
+            let transferID = UUID()
+            drag.onProgress = { [weak machine] progress in
+                machine?.setFileTransfer(progress, id: transferID)
+            }
             current = drag
             Task {
                 // No files at all say that the guest won't watch.

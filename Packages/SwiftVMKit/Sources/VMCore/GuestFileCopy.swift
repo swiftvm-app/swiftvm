@@ -8,35 +8,47 @@ extension VirtualMachine {
     /// would. The folder is in the home folder of whoever is logged in at the guest's screen, and has to be
     /// there already. The files go as archives that this Mac's `tar` packs and the guest's unpacks, as
     /// `swiftvm cp` sends them. Calling it off stops the copy where it is.
-    func copyIntoGuest(_ files: [URL], folder: String) async throws {
-        func send(_ files: [URL], to unpack: [String]) async throws {
-            try await GuestFileCopy.send(files, over: openJob(.exec(.init(arguments: unpack))))
+    func copyIntoGuest(_ files: [URL], folder: String, onProgress: (@Sendable (UInt64) -> Void)? = nil) async throws {
+        func send(_ files: [URL], to unpack: [String], onProgress: (@Sendable (UInt64) -> Void)? = nil) async throws {
+            try await GuestFileCopy.send(files, over: openJob(.exec(.init(arguments: unpack))), onProgress: onProgress)
         }
         let unpack = ["/bin/sh", "-c", #"exec tar --no-same-owner -xf - -C "$1""#, "swiftvm-drop", folder]
         switch configuration.os.family {
         case .windows:
             // Windows has tar, but no shell that would leave the archive as it is.
-            try await send(files, to: ["tar.exe", "-xf", "-", "-C", folder])
+            try await send(files, to: ["tar.exe", "-xf", "-", "-C", folder], onProgress: onProgress)
         case .linux:
-            try await send(files, to: unpack)
+            try await send(files, to: unpack, onProgress: onProgress)
         case .macOS:
             // Finder knows a file by the file itself, not its name, from when a drag first comes over it. Tar
             // would put a new file in place of the empty one a drop begins with, and leave Finder holding one
             // that is gone: a file is written into the one that is there instead. Tar unpacks a folder into
             // the one that is there.
+            let totals = GuestFileCopy.ByteTotals()
+            let report: (@Sendable (UInt64) -> Void)? = onProgress.map { callback in
+                { @Sendable bytes in
+                    let total = totals.state.withLock { state -> UInt64 in
+                        state.current = bytes
+                        return state.completed + bytes
+                    }
+                    callback(total)
+                }
+            }
             for file in files {
                 let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
                 guard attributes[.type] as? FileAttributeType == .typeRegular,
                       let mode = attributes[.posixPermissions] as? Int,
                       let modified = attributes[.modificationDate] as? Date
                 else {
-                    try await send([file], to: unpack)
+                    try await send([file], to: unpack, onProgress: report)
+                    totals.state.withLock { $0.completed += $0.current; $0.current = 0 }
                     continue
                 }
                 try await send([file], to: [
                     "/bin/sh", "-c", #"tar -xOf - > "$1" && chmod "$2" "$1" && touch -m -d "$3" "$1""#, "swiftvm-drop",
                     folder + "/" + GuestFileCopy.name(of: file), String(mode & 0o777, radix: 8), modified.ISO8601Format(),
-                ])
+                ], onProgress: report)
+                totals.state.withLock { $0.completed += $0.current; $0.current = 0 }
             }
         }
     }
@@ -59,7 +71,7 @@ extension VirtualMachine {
     /// Copies the files and folders at `paths` in the guest into `folder` on this Mac, under their own
     /// names, and returns where each is. The guest's `tar` packs them, and gives up once the archive is
     /// longer than `limit` bytes. Calling it off stops the copy where it is.
-    func copyOutOfGuest(_ paths: [String], into folder: URL, limit: Int) async throws -> [URL] {
+    func copyOutOfGuest(_ paths: [String], into folder: URL, limit: Int, onProgress: (@Sendable (UInt64) -> Void)? = nil) async throws -> [URL] {
         let family = configuration.os.family
         var names: [String] = []
         var taken = Set<String>()
@@ -85,7 +97,7 @@ extension VirtualMachine {
         case .linux: .init(arguments: ["/bin/sh", "-c", #"exec tar -cf - "$@""#, "swiftvm-clipboard"] + arguments)
         case .windows: .init(arguments: ["tar.exe", "-cf", "-"] + arguments)
         }
-        try await GuestFileCopy.receive(over: openJob(.exec(pack)), into: folder, limit: limit)
+        try await GuestFileCopy.receive(over: openJob(.exec(pack)), into: folder, limit: limit, onProgress: onProgress)
         // The archive is the guest's word: only what was asked for is taken from it.
         return try names.map { name in
             let file = folder.appending(path: name)
@@ -216,9 +228,46 @@ enum GuestFileCopy {
         return (folder, name)
     }
 
+    /// Estimates the byte size of the tar archive that `send` will produce for `files`.
+    /// Intended to run off the main actor. Returns `nil` if cancelled.
+    static func estimatedArchiveSize(of files: [URL]) -> UInt64? {
+        func roundedBlock(_ size: Int64) -> UInt64 {
+            guard size > 0 else { return 0 }
+            return (UInt64(size) + 511) & ~511
+        }
+        var total: UInt64 = 1024
+        for file in files {
+            if Task.isCancelled { return nil }
+            var info = stat()
+            guard lstat(file.path, &info) == 0 else { continue }
+            let kind = info.st_mode & S_IFMT
+            total += 512
+            if kind == S_IFREG {
+                total += roundedBlock(info.st_size)
+            } else if kind == S_IFDIR,
+                      let enumerator = FileManager.default.enumerator(
+                          at: file, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey], options: []
+                      ) {
+                while let item = enumerator.nextObject() as? URL {
+                    if Task.isCancelled { return nil }
+                    total += 512
+                    if let values = try? item.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
+                       values.isRegularFile == true, values.isSymbolicLink != true,
+                       let size = values.fileSize {
+                        total += roundedBlock(Int64(size))
+                    }
+                }
+            }
+        }
+        return total
+    }
+
     /// Packs `files` and sends them as the input of the job on `connection`, until the job ends. With a
     /// `folder`, the names in the archive begin with it.
-    static func send(_ files: [URL], under folder: String? = nil, over connection: FileHandle) async throws {
+    static func send(
+        _ files: [URL], under folder: String? = nil, over connection: FileHandle,
+        onProgress: (@Sendable (UInt64) -> Void)? = nil
+    ) async throws {
         let descriptor = connection.fileDescriptor
         _ = fcntl(descriptor, F_SETNOSIGPIPE, 1)
         let names = try names(packing: files)
@@ -251,7 +300,7 @@ enum GuestFileCopy {
             // and none of the few that everything else that waits here shares.
             await withCheckedContinuation { continuation in
                 Thread.detachNewThread {
-                    continuation.resume(returning: carry(archive.fileHandleForReading, complaints.fileHandleForReading, of: tar, over: descriptor))
+                    continuation.resume(returning: carry(archive.fileHandleForReading, complaints.fileHandleForReading, of: tar, over: descriptor, onProgress: onProgress))
                 }
             }
         } onCancel: {
@@ -264,24 +313,41 @@ enum GuestFileCopy {
     }
 
     /// Passes the archive on as the job's input and reads the job to its end. Waits for both.
-    private static func carry(_ archive: FileHandle, _ complaints: FileHandle, of tar: Process, over descriptor: Int32) -> Result<Void, any Error> {
+    private static func carry(
+        _ archive: FileHandle, _ complaints: FileHandle, of tar: Process, over descriptor: Int32,
+        onProgress: (@Sendable (UInt64) -> Void)?
+    ) -> Result<Void, any Error> {
         let work = DispatchGroup()
         work.enter()
         Thread.detachNewThread {
             defer { work.leave() }
             var buffer = [UInt8](repeating: 0, count: JobFrame.maximumPayloadLength)
             var isSending = true
+            var sent: UInt64 = 0
+            var lastReport = ContinuousClock.now - .seconds(1)
             while true {
                 let count = read(archive.fileDescriptor, &buffer, buffer.count)
                 if count < 0, errno == EINTR { continue }
                 guard count > 0 else { break }
                 // A guest that stopped taking it still has the rest read, or tar would wait for good.
-                if isSending, !JobFrame.write(.input, Data(buffer[0..<count]), to: descriptor) {
-                    isSending = false
+                if isSending {
+                    if JobFrame.write(.input, Data(buffer[0..<count]), to: descriptor) {
+                        sent += UInt64(count)
+                        if let onProgress {
+                            let now = ContinuousClock.now
+                            if now - lastReport >= .milliseconds(100) {
+                                lastReport = now
+                                onProgress(sent)
+                            }
+                        }
+                    } else {
+                        isSending = false
+                    }
                 }
             }
             // An empty frame is the end of the input.
             if isSending {
+                if let onProgress, sent > 0 { onProgress(sent) }
                 JobFrame.write(.input, to: descriptor)
             }
         }
@@ -318,7 +384,10 @@ enum GuestFileCopy {
     /// ends. This Mac's `tar` unpacks nothing outside the folder: no name that begins at the top of the
     /// disk or goes up with `..`, and nothing by way of a link. Gives up once the archive is longer than
     /// `limit` bytes.
-    static func receive(over connection: FileHandle, into folder: URL, limit: Int) async throws {
+    static func receive(
+        over connection: FileHandle, into folder: URL, limit: Int,
+        onProgress: (@Sendable (UInt64) -> Void)? = nil
+    ) async throws {
         let descriptor = connection.fileDescriptor
         let archive = Pipe()
         let tar = Process()
@@ -338,7 +407,7 @@ enum GuestFileCopy {
             // none of the few that everything else that waits here shares.
             await withCheckedContinuation { continuation in
                 Thread.detachNewThread {
-                    continuation.resume(returning: unpack(from: descriptor, into: input, by: tar, limit: limit))
+                    continuation.resume(returning: unpack(from: descriptor, into: input, by: tar, limit: limit, onProgress: onProgress))
                 }
             }
         } onCancel: {
@@ -350,17 +419,29 @@ enum GuestFileCopy {
     }
 
     /// Passes the job's output on to `tar` until the job ends, and waits for `tar`.
-    private static func unpack(from descriptor: Int32, into input: FileHandle, by tar: Process, limit: Int) -> Result<Void, any Error> {
+    private static func unpack(
+        from descriptor: Int32, into input: FileHandle, by tar: Process, limit: Int,
+        onProgress: (@Sendable (UInt64) -> Void)?
+    ) -> Result<Void, any Error> {
         var received = 0
         var end: JobEnd?
         var isTaking = true
+        var lastReport = ContinuousClock.now - .seconds(1)
         while end == nil, received <= limit, let frame = try? JobFrame.read(from: descriptor) {
             switch frame.kind {
             case .output:
                 received += frame.payload.count
                 // A tar that gave up takes no more. How it ended says why.
-                if isTaking, received <= limit, (try? input.write(contentsOf: frame.payload)) == nil {
-                    isTaking = false
+                if isTaking, received <= limit {
+                    if (try? input.write(contentsOf: frame.payload)) == nil {
+                        isTaking = false
+                    } else if let onProgress {
+                        let now = ContinuousClock.now
+                        if now - lastReport >= .milliseconds(100) {
+                            lastReport = now
+                            onProgress(UInt64(received))
+                        }
+                    }
                 }
             case .end:
                 end = frame.end ?? .success
@@ -388,7 +469,12 @@ enum GuestFileCopy {
         guard tar.terminationReason == .exit, tar.terminationStatus == 0 else {
             return .failure(GuestJobError.refused("The files from the guest couldn't be unpacked on this Mac."))
         }
+        if let onProgress, received > 0 { onProgress(UInt64(received)) }
         return .success(())
+    }
+
+    final class ByteTotals: Sendable {
+        let state = Mutex<(completed: UInt64, current: UInt64)>((0, 0))
     }
 
     private final class Complaints: Sendable {

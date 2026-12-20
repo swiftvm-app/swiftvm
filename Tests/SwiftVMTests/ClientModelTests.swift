@@ -6,7 +6,8 @@ import Testing
 func machineSnapshot(
     _ name: String, id: UUID = UUID(), os: GuestOS = GuestOS(family: .linux, productName: "Ubuntu 26.04 LTS"),
     state: VMState = .stopped, activity: VMActivity? = nil, error: VMErrorInfo? = nil, notice: VMErrorInfo? = nil,
-    shutdownConfirmation: ShutdownConfirmation? = nil
+    shutdownConfirmation: ShutdownConfirmation? = nil,
+    guestToolsProgress: GuestToolsProgress? = nil, fileTransfer: FileTransferProgress? = nil
 ) -> MachineSnapshot {
     MachineSnapshot(
         id: id, bundlePath: "/Machines/\(id).swiftvm",
@@ -16,9 +17,10 @@ func machineSnapshot(
         message: error ?? notice, lastError: error, notice: notice, canSuspend: false, isRestartPending: false,
         shutdownConfirmation: shutdownConfirmation, hasDisplay: false,
         displaySize: nil, wantedDisplaySize: nil, hasStartingDisplaySize: false, startsAtDisplaySize: false,
-        isDisplaySharp: false, offersGuestTools: false, isInstallingGuestTools: false, guestToolsActionTitle: "",
-        guestToolsVersion: nil, isLocked: false, offersLock: false, hasAgentMountedSharedFolders: false,
-        canShowGuestWindows: false, usbDevices: [], portForwardStatuses: [:]
+        isDisplaySharp: false, offersGuestTools: false, isInstallingGuestTools: guestToolsProgress != nil,
+        guestToolsProgress: guestToolsProgress, guestToolsActionTitle: "",
+        guestToolsVersion: nil, fileTransfer: fileTransfer, isLocked: false, offersLock: false,
+        hasAgentMountedSharedFolders: false, canShowGuestWindows: false, usbDevices: [], portForwardStatuses: [:]
     )
 }
 
