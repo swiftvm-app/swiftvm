@@ -69,11 +69,10 @@ final class DisplayDragOut {
         }
     }
 
-    /// The app that the drags were for is gone: nothing takes their files, and nothing deletes copies
-    /// made after this.
+    /// The app that the drags were for is gone: a drag the Mac hasn't taken over stays the guest's. One it
+    /// has may have been dropped already, and its copies are left for the app to move or the sweep.
     func end() {
         current?.cancel()
-        handedOver?.abandon()
     }
 
     private static func dragged(_ items: [(path: String, name: String, copy: URL)], for request: Int64) -> xpc_object_t {

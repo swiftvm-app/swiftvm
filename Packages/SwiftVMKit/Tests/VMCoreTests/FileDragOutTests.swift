@@ -182,7 +182,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: failed.deletingLastPathComponent().path))
     }
 
-    @Test func onlyAFewFilesAreCopiedAtOnceAndThoseWaitingForAnAbandonedDragAreNot() async throws {
+    @Test func onlyAFewFilesAreCopiedAtOnceAndAnAbandonedDragCopiesNoMore() async throws {
         defer { try? FileManager.default.removeItem(at: staging) }
         let guest = Guest()
         guest.paths = (1...10).map { "/home/username/\($0).txt" }
@@ -192,13 +192,16 @@ import Testing
         #expect(items.count == 10)
         drag.handOver(at: CGPoint(x: 0, y: 20))
 
-        let copies = guest.paths.map { path in Task { try await drag.copy(path) } }
+        let copies = guest.paths.dropLast().map { path in Task { try await drag.copy(path) } }
         #expect(await eventually { guest.copying == 4 })
         drag.abandon()
         guest.holdsCopies = false
         for copy in copies { _ = try? await copy.value }
 
         #expect(guest.mostCopying == 4)
+        #expect(guest.copies.count == 4)
+        // Nor is one asked for afterwards.
+        await #expect(throws: CancellationError.self) { try await drag.copy(guest.paths[9]) }
         #expect(guest.copies.count == 4)
         // Nothing is left of any of them.
         #expect(await eventually { items.allSatisfy { !FileManager.default.fileExists(atPath: $0.copy.deletingLastPathComponent().path) } })

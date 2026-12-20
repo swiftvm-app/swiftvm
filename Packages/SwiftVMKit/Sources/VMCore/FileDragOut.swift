@@ -170,6 +170,8 @@ public final class FileDragOut {
     public func copy(_ path: String) async throws -> URL {
         guard let item = items.first(where: { $0.path == path }) else { throw DropError("That isn't one of the files being dragged.") }
         if let copying = copies[path] { return try await copying.value }
+        // Nothing took the files, and their places are gone.
+        guard !isAbandoned else { throw CancellationError() }
         let folder = item.copy.deletingLastPathComponent()
         // No sweep deletes it while it waits its turn either.
         Self.filling.insert(folder)
