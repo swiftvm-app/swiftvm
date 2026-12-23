@@ -153,10 +153,11 @@ runs at most one `RunnerCopy` per system.
    ends here too: after a hook that fails, GitHub's runner still runs steps
    marked `if: always()`.
 
-Only machines with the `isRunnerCopy` mark are deleted, never by name. The next
-daemon deletes those that a crash left behind. A quit or a signal deletes them
-instead of suspending them. The runner's output is kept in `logs/runners` in the
-data folder.
+Only machines with the `isRunnerCopy` mark are deleted, never by name.
+`VMLibrary` takes the mark off a machine that is added from elsewhere, was moved
+or renamed on disk, or comes back with its disk. The next daemon deletes the
+copies that a crash left behind. A quit or a signal deletes them instead of
+suspending them. The runner's output is kept in `logs/runners` in the data folder.
 
 ### Client requests
 

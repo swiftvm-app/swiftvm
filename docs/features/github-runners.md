@@ -153,4 +153,6 @@ runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04-arm' || '
 | GitHub no longer takes the sign-in | Running jobs finish. Sign in again and restart the command |
 
 Machines named `swiftvm-linux-…`, `swiftvm-macos-…` or `swiftvm-windows-…` are
-such copies. If SwiftVM is cut off, it deletes them the next time it starts.
+such copies. If SwiftVM is cut off, it deletes them the next time it starts. To
+keep one, move or rename its file in Finder. A machine that you add from
+elsewhere is never deleted, even if it was such a copy.

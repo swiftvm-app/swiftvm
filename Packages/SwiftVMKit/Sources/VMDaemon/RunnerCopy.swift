@@ -51,7 +51,7 @@ protocol RunnerMachines: AnyObject {
     func openRunnerHold(in id: UUID) async throws -> RunnerCommand
     /// - Parameter configuration: What GitHub gave the runner to say who it is. It goes to the script's input.
     func openRunner(in id: UUID, configuration: String) async throws -> RunnerCommand
-    /// Cuts the copy's power and deletes it.
+    /// Cuts the copy's power and deletes it. Throws ``RunnerProblem`` if it is someone's own by now.
     func deleteRunnerCopy(_ id: UUID) async throws
 }
 
@@ -233,6 +233,8 @@ final class RunnerCopy {
         if let machine {
             do {
                 try await machines.deleteRunnerCopy(machine)
+            } catch let error as RunnerProblem {
+                problem = "\(name) isn't deleted: \(error.localizedDescription)"
             } catch {
                 problem = "\(name) couldn't be deleted: \(Self.clause(error)). SwiftVM tries again when it next starts"
             }

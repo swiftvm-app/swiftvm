@@ -130,16 +130,20 @@ extension MachineHost: RunnerMachines {
     func deleteRunnerCopy(_ id: UUID) async throws {
         guard let machine = library.machine(id: id) else { return }
         guard machine.configuration.isRunnerCopy else { throw Self.notARunnerCopy(machine) }
+        let place = machine.bundle.url
         // A guest that is just starting or restarting comes up once more, and is stopped then.
         while machine.state.isActive || machine.isRestartPending || machine.activity != nil {
             await machine.forceStop()
             guard machine.state.isActive || machine.isRestartPending || machine.activity != nil else { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
+        // Someone may have moved it while it ran. The library looks into that once it has stopped.
+        if !FileManager.default.fileExists(atPath: place.path) { library.load() }
         // QEMU keeps the machine's folder until its process is gone, shortly after the machine shows as
         // stopped. Nothing says when, so this looks every 100 ms, for 30 seconds at most.
         let deadline = ContinuousClock.now + .seconds(30)
         while true {
+            guard machine.bundle.url.path == place.path else { throw RunnerProblem("it was moved, so it stays") }
             do {
                 return try deleteRunnerCopy(machine)
             } catch PackageOwnership.Problem.inUse where ContinuousClock.now < deadline {

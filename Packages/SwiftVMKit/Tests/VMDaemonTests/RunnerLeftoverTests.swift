@@ -12,10 +12,12 @@ import VMCore
         let directory = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
+        // What a daemon before this one had.
+        let library = VMLibrary(rootDirectory: directory)
         func add(_ name: String, _ family: GuestFamily, isRunnerCopy: Bool) throws -> VMBundle {
             var configuration = VMConfiguration(name: name, os: GuestOS(family: family), cpuCount: 2, memorySize: 2 << 30, disks: [])
             configuration.isRunnerCopy = isRunnerCopy
-            return try VMBundle.create(at: directory.appending(path: "Machines/\(name).swiftvm"), configuration: configuration)
+            return try library.add(staged: VMBundle.create(at: library.makeStagingBundleURL(), configuration: configuration)).bundle
         }
         let linux = try add("swiftvm-linux-7f3a9c", .linux, isRunnerCopy: true)
         let windows = try add("swiftvm-windows-7f3a9c", .windows, isRunnerCopy: true)

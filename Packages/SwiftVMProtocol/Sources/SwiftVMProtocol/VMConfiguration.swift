@@ -32,7 +32,8 @@ public struct VMConfiguration: Codable, Sendable, Hashable, Identifiable {
     public var createdAt: Date
     /// Whether this machine was made to run one GitHub Actions job. Such a copy is deleted after its job,
     /// and one that was left behind when the daemon next starts. This mark is all that says so: a machine
-    /// is never deleted for its name.
+    /// is never deleted for its name. The library takes the mark off a machine that comes from elsewhere or
+    /// is moved.
     public var isRunnerCopy = false
 
     public init(

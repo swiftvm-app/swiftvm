@@ -123,6 +123,7 @@ public final class VMLibrary {
         var failures: [URL: String] = [:]
 
         for var entry in entries {
+            let known = entry
             let existing = machines.first { $0.bundle.url.path == entry.url.path }
             let presence = Self.presence(of: entry.url)
             if presence != .present {
@@ -160,6 +161,13 @@ public final class VMLibrary {
             do {
                 let machine = try existing ?? VirtualMachine(bundle: VMBundle(url: entry.url))
                 guard !loaded.contains(where: { $0.id == machine.id }) else { continue }
+                // A copy for a GitHub job that the last daemon left behind is where it was made, as the index
+                // has it. Any other was moved, came from elsewhere, or was away until now and is somebody's
+                // to use from here on.
+                let isInItsPlace = entry.url.path == known.url.path && (existing != nil
+                    || machine.id == known.details?.id && entry.url.deletingLastPathComponent().path == machinesDirectory.path
+                    && !unavailableMachines.contains { $0.url.path == known.url.path })
+                if !isInItsPlace { try Self.keep(machine) }
                 if existing == nil {
                     adopt(machine)
                 }
@@ -167,9 +175,17 @@ public final class VMLibrary {
                 entry.refresh(from: machine)
                 kept.append(entry)
             } catch {
-                failures[entry.url] = error.localizedDescription
-                unavailable.append(entry.unavailable(.unreadable(error.localizedDescription)))
-                kept.append(entry)
+                // As it was known, so that a machine that was moved counts as moved the next time too.
+                kept.append(known)
+                if let existing {
+                    // Something still has its files, although it has stopped.
+                    existing.relocate(to: VMBundle(url: known.url))
+                    loaded.append(existing)
+                    lookAgain(whenIdle: existing)
+                    continue
+                }
+                failures[known.url] = error.localizedDescription
+                unavailable.append(known.unavailable(.unreadable(error.localizedDescription)))
             }
         }
 
@@ -180,6 +196,7 @@ public final class VMLibrary {
             do {
                 let machine = try VirtualMachine(bundle: VMBundle(url: standardized))
                 guard !loaded.contains(where: { $0.id == machine.id }) else { continue }
+                try Self.keep(machine)
                 adopt(machine)
                 loaded.append(machine)
                 var entry = Entry(url: standardized)
@@ -280,7 +297,7 @@ public final class VMLibrary {
         let destination = availableBundleURL(forName: name, in: staging.deletingLastPathComponent())
         try FileManager.default.moveItem(at: bundle.url, to: destination)
         do {
-            let machine = try add(VMBundle(url: destination))
+            let machine = try list(VMBundle(url: destination), isFromElsewhere: false)
             forgetStagedBundle(at: bundle.url)
             // Nothing is left in a folder of the user's choosing once the last machine is out of it.
             // A directory that still holds one stays: `rmdir` only takes an empty one.
@@ -317,9 +334,13 @@ public final class VMLibrary {
         }
     }
 
-    /// Adds an existing bundle to the library.
+    /// Adds an existing bundle to the library, from wherever it is.
     @discardableResult
     public func add(_ bundle: VMBundle) throws -> VirtualMachine {
+        try list(bundle, isFromElsewhere: true)
+    }
+
+    private func list(_ bundle: VMBundle, isFromElsewhere: Bool) throws -> VirtualMachine {
         if let existing = machines.first(where: { $0.bundle.url == bundle.url }) {
             return existing
         }
@@ -327,6 +348,7 @@ public final class VMLibrary {
         if machines.contains(where: { $0.id == machine.id }) {
             throw VMError.invalidConfiguration("A virtual machine with the same identifier is already in the library.")
         }
+        if isFromElsewhere { try Self.keep(machine) }
         adopt(machine)
         machines.append(machine)
         // It may have been listed as away, at the place it was in before.
@@ -339,6 +361,13 @@ public final class VMLibrary {
         saveIndex()
         onChange?()
         return machine
+    }
+
+    /// Makes a machine that is marked as a copy for a GitHub job one like any other. Such copies are deleted
+    /// for good, which must not happen to a machine that someone brought here or put in a place of their own.
+    /// Throws if the mark stays in its file, where the next start would go by it.
+    private static func keep(_ machine: VirtualMachine) throws {
+        try machine.updateConfiguration { $0.isRunnerCopy = false }
     }
 
     /// Deletes a machine: takes it out of the library along with its bundle.
@@ -393,6 +422,7 @@ public final class VMLibrary {
             let source = machine.bundle
             guard source.url.deletingLastPathComponent().path != folder.path else { return }
             try prepareFolder(folder)
+            try Self.keep(machine)
             let destination = VMBundle(url: availableBundleURL(forName: machine.name, in: folder))
 
             var isCopied = false

@@ -118,6 +118,22 @@ import VMCore
         }
     }
 
+    @Test func aCopyThatIsRenamedDuringItsJobLosesItsPowerAndStays() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let copy = try await startCopy()
+        let kept = directory.appending(path: "Machines/Kept.swiftvm")
+        try FileManager.default.moveItem(at: copy.bundle.url, to: kept)
+        host.library.load()
+        // As long as it runs it is a job's, and ends with it.
+        #expect(copy.configuration.isRunnerCopy && copy.state == .running)
+        await #expect(throws: RunnerProblem.self) { try await host.deleteRunnerCopy(copy.id) }
+        #expect(copy.state == .stopped && !copy.configuration.isRunnerCopy)
+        #expect(try !VMBundle(url: kept).loadConfiguration().isRunnerCopy)
+        #expect(host.library.machine(id: copy.id) === copy)
+        host.library.allowsStarting = false
+        await host.runners.shutDown()
+    }
+
     @Test func quittingTheAppDeletesACopyAndSuspendsTheOthers() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let own = try machine("Own")

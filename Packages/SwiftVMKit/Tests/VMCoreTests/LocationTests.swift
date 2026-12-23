@@ -345,6 +345,91 @@ private func exists(_ url: URL) -> Bool {
         #expect(library.machines.isEmpty)
         #expect(scratch.makeLibrary().machines.isEmpty)
     }
+
+    /// Adds a copy as it is made for a GitHub job.
+    private func addRunnerCopy(to library: VMLibrary, _ scratch: Scratch) throws -> VirtualMachine {
+        var configuration = scratch.configuration(named: "swiftvm-linux-7f3a9c")
+        configuration.isRunnerCopy = true
+        let staged = try VMBundle.create(at: library.makeStagingBundleURL(), configuration: configuration)
+        try Data("disk".utf8).write(to: staged.url.appending(path: "disk.img"))
+        return try library.add(staged: staged)
+    }
+
+    /// How a machine that is marked as a copy for a GitHub job gets into someone's hands.
+    enum WayIn: CaseIterable {
+        case opened, putAmongTheMachines, inPlaceOfAnother, moved, renamedInFinder, renamedWhileSwiftVMWasClosed, back
+    }
+
+    @Test(arguments: WayIn.allCases) func aRunnersCopyThatSomeoneHasIsAMachineLikeAnyOther(way: WayIn) async throws {
+        let scratch = Scratch()
+        defer { scratch.remove() }
+        let maker = VMLibrary(rootDirectory: scratch.directory.appending(path: "another Mac"))
+        maker.load()
+        var library = scratch.makeLibrary()
+        let place = library.machinesDirectory.appending(path: "Mine.swiftvm")
+        switch way {
+        case .opened:
+            try library.add(addRunnerCopy(to: maker, scratch).bundle)
+        case .putAmongTheMachines:
+            try FileManager.default.copyItem(at: addRunnerCopy(to: maker, scratch).bundle.url, to: place)
+            library.load()
+        case .inPlaceOfAnother:
+            let known = try scratch.addMachine(to: library, in: library.machinesDirectory).bundle.url
+            library = VMLibrary(rootDirectory: scratch.root)
+            try FileManager.default.removeItem(at: known)
+            try FileManager.default.copyItem(at: addRunnerCopy(to: maker, scratch).bundle.url, to: known)
+            library.load()
+        case .moved:
+            try await library.move(addRunnerCopy(to: library, scratch), to: scratch.elsewhere)
+        case .renamedInFinder:
+            try FileManager.default.moveItem(at: addRunnerCopy(to: library, scratch).bundle.url, to: place)
+            library.load()
+        case .renamedWhileSwiftVMWasClosed:
+            let copy = try addRunnerCopy(to: library, scratch).bundle.url
+            library = VMLibrary(rootDirectory: scratch.root)
+            try FileManager.default.moveItem(at: copy, to: place)
+            library.load()
+        case .back:
+            let copy = try addRunnerCopy(to: library, scratch).bundle.url
+            let away = scratch.directory.appending(path: "away")
+            try FileManager.default.copyItem(at: copy, to: away)
+            try FileManager.default.removeItem(at: copy)
+            library = VMLibrary(rootDirectory: scratch.root)
+            library.mountedVolumeIdentifiers = { [] }
+            library.load()
+            try #require(library.unavailableMachines.count == 1)
+            try FileManager.default.copyItem(at: away, to: copy)
+            library.load()
+        }
+        let machine = try #require(library.machines.first)
+        #expect(library.machines.count == 1 && machine.name == "swiftvm-linux-7f3a9c")
+        #expect(!machine.configuration.isRunnerCopy)
+        #expect(try !machine.bundle.loadConfiguration().isRunnerCopy)
+        #expect(!scratch.makeLibrary().machines.contains { $0.configuration.isRunnerCopy })
+    }
+
+    @Test func aRunnersCopyThatWasLeftBehindStaysOne() throws {
+        let scratch = Scratch()
+        defer { scratch.remove() }
+        let library = scratch.makeLibrary()
+        let copy = try addRunnerCopy(to: library, scratch)
+        library.load()
+        #expect(copy.configuration.isRunnerCopy && library.machine(id: copy.id) === copy)
+        #expect(scratch.makeLibrary().machine(id: copy.id)?.configuration.isRunnerCopy == true)
+    }
+
+    @Test func aRunnersCopyIsNotTakenInWhileItsMarkCannotBeRemoved() throws {
+        let scratch = Scratch()
+        defer { scratch.remove() }
+        let maker = VMLibrary(rootDirectory: scratch.directory.appending(path: "another Mac"))
+        maker.load()
+        let copy = try addRunnerCopy(to: maker, scratch)
+        let library = scratch.makeLibrary()
+        let owner = try PackageOwnership(in: copy.bundle, configuration: copy.configuration)
+        #expect(throws: PackageOwnership.Problem.inUse) { try library.add(copy.bundle) }
+        #expect(library.machines.isEmpty)
+        withExtendedLifetime(owner) {}
+    }
 }
 
 @Suite struct BundleCopyTests {
