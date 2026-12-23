@@ -252,6 +252,7 @@ empty string when supplying a template.
 | `install-rosetta` | `isOn bool` | Ack. Requires true after the user accepts Apple's license. |
 | `add-runner` | `runner RunnerRequest` with one repository | Ack with a `note`. Checks the token with GitHub, then runs the repository's [jobs](#github-runners) in the background, also after the next login. Repeat it to replace the settings. |
 | `remove-runner` | `runner RunnerRequest` with one repository, of which only `name` counts | Ack with a `note` if a job is still running, which finishes. Deletes the token. |
+| `make-runner-image` | `runner.image RunnerImageRequest` | Ack at once. Builds the template `runner-linux`, whose progress is in the [host state](#github-runners). Fails when there is one and `replaces` isn't true |
 | `quit` | `cancelsCreations bool?`, `daemonOnly bool?` | Ack before host exit. `daemonOnly` skips the apps and their dialogs. Active guests, file operations and open dialogs block quit. Work in progress on new machines requires explicit cancellation. |
 | `quit-decision` | `decision string` | Ack. `leaveRunning` leaves work alone. After user confirmation, `suspend` or `shutDown` cancels pending work and stops guests, forcing a stop if needed. Retry after transitions or pending restarts. The daemon stays available. |
 
@@ -377,6 +378,10 @@ added already.
 | `allowsForks bool?` | Run jobs from forks and from events outsiders can influence. Default false |
 | `workflows [string]?` | Run only these workflow files, such as `.github/workflows/ci.yml`. Default all |
 
+RunnerImageRequest has `system string` (`linux`) and `replaces bool?`: build a
+new template although there is one, which goes to the Trash once the new one is
+saved. Such a request has no repositories.
+
 An event has `date date`, `message string`, `isProblem bool?` and
 `ended int32?`. Only the last event has `ended`, the status for the client to
 exit with. What keeps the daemon from starting comes as such an event too, not
@@ -387,7 +392,8 @@ The repositories that were added are in `runners` of the
 
 | Object | Fields |
 | --- | --- |
-| RunnerSnapshot | `repositories [ServedRepository]`, `problem string?` (why the list couldn't be read) |
+| RunnerSnapshot | `repositories [ServedRepository]`, `images [Image]` (templates that are being built, or couldn't be; one is gone once its template is there), `problem string?` (why the list couldn't be read) |
+| Image | `system string`, `machine string` (the machine it is made in, whose creation tells more while there is one), `step string`, `problem string?` (it came to nothing) |
 | ServedRepository | `settings Repository`, `jobs [Job]` (those that have a copy), `queuedJobs int`, `waiting [string]` (why the next job of a system can't start yet), `problems [string]`, `heldBack HeldBack?` (the last job that a setting kept from running), `isRemoved bool` (it is here only until its last job is over) |
 | Job | `name string`, `copy string` (its machine's name), `isRunning bool` |
 | HeldBack | `date date`, `job string`, `reason string`, `option string` (what would let it run: `--allow-forks` or `--workflow`) |

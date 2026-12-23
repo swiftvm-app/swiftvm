@@ -16,6 +16,7 @@ enum Runner {
         case add(RunnerRepository)
         case remove(String)
         case status
+        case image(RunnerImageRequest)
     }
 
     static let usage = """
@@ -23,6 +24,7 @@ enum Runner {
                swiftvm runner add <owner/repo> [the same options]
                swiftvm runner remove <owner/repo>
                swiftvm runner status
+               swiftvm runner image linux [--replace]
         """
 
     static func run(_ arguments: [String]) {
@@ -40,6 +42,11 @@ enum Runner {
                 try change(.removeRunner, RunnerRequest(repositories: [RunnerRepository(name: name, templates: [:])]))
             case .status:
                 try showStatus()
+            case .image(let image):
+                let request = RunnerRequest(repositories: [], image: image)
+                let response = try client(offering: .makeRunnerImage).send(ControlRequest(command: .makeRunnerImage, runner: request))
+                guard response.ok else { fail(response.error ?? "The command failed.") }
+                try follow(image)
             }
         } catch {
             fail(error.localizedDescription)
@@ -62,7 +69,8 @@ enum Runner {
 
     static func parse(_ arguments: [String]) throws -> Call {
         var options = arguments.makeIterator()
-        guard let command = options.next(), ["serve", "add", "remove", "status"].contains(command) else { throw ParseError(message: usage) }
+        guard let command = options.next(), ["serve", "add", "remove", "status", "image"].contains(command) else { throw ParseError(message: usage) }
+        if command == "image" { return .image(try image(Array(arguments.dropFirst()))) }
         let takesOptions = command == "serve" || command == "add"
         var names: [String] = []
         var settings = RunnerRepository(name: "", templates: [:])
@@ -111,6 +119,72 @@ enum Runner {
         }
     }
 
+    private static func image(_ arguments: [String]) throws -> RunnerImageRequest {
+        var systems: [GuestFamily] = []
+        var replaces: Bool?
+        for argument in arguments {
+            if argument == "--replace" {
+                replaces = true
+            } else if let family = GuestFamily.allCases.first(where: { $0.rawValue.lowercased() == argument }) {
+                systems.append(family)
+            } else {
+                throw ParseError(message: "Unknown \(argument.hasPrefix("-") ? "option" : "system") \(argument). \(usage)")
+            }
+        }
+        guard systems.count == 1 else { throw ParseError(message: usage) }
+        return RunnerImageRequest(system: systems[0].rawValue, replaces: replaces)
+    }
+
+    // MARK: Images
+
+    /// Shows how the build goes until it is over. It is the daemon's, so ending this tool doesn't end it.
+    private static func follow(_ request: RunnerImageRequest) throws {
+        let (response, connection) = try ControlClient.commandLine.openStream(ControlRequest(command: .subscribe))
+        guard let connection else { fail(response.error ?? "The command failed.") }
+        let template = "runner-\(request.system.lowercased())"
+        var machine: String?
+        var said = ""
+        func say(_ text: String) throws {
+            guard text != said else { return }
+            said = text
+            try ControlSocket.writeLine(Data("\(time.string(from: Date()))  \(ShownText.line(text, limit: 500))".utf8), to: STDOUT_FILENO)
+        }
+        func show(_ runners: RunnerSnapshot?) throws {
+            guard let image = runners?.images.first(where: { $0.system == request.system }) else {
+                try say("The template “\(template)” is ready")
+                exit(0)
+            }
+            if let problem = image.problem { fail(ShownText.line(problem, limit: 1000)) }
+            if machine == nil {
+                try say("Building “\(template)” in the machine “\(image.machine)”. Ctrl-C leaves it running, and deleting the machine calls it off")
+            }
+            machine = image.machine
+            try say(image.step)
+        }
+        func show(_ creation: CreationSnapshot) throws {
+            guard creation.name == machine, creation.errorMessage == nil else { return }
+            // In steps of ten, to be a few lines and not a hundred.
+            try say(creation.status + (creation.fraction.map { " \(Int($0 * 10) * 10)%" } ?? ""))
+        }
+        while let line = ControlSocket.readLine(from: connection) {
+            switch try StateEvent.read(line) {
+            case .snapshot(let snapshot):
+                try show(snapshot.host.runners)
+                try snapshot.creations.forEach(show)
+            case .host(let host): try show(host.runners)
+            case .creation(let creation): try show(creation)
+            default: break
+            }
+        }
+        fail("SwiftVM stopped.")
+    }
+
+    private static let time: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
     // MARK: Status
 
     private static func showStatus() throws {
@@ -127,9 +201,10 @@ enum Runner {
     }
 
     private static func lines(of runners: RunnerSnapshot) -> [String] {
-        if let problem = runners.problem { return [problem] }
-        guard !runners.repositories.isEmpty else { return ["No repository is served in the background. Add one with `swiftvm runner add <owner/repo>`."] }
-        return runners.repositories.flatMap { repository in
+        let images = runners.images.map { "The image runner-\($0.system.lowercased()): \($0.problem ?? $0.step)" }
+        if let problem = runners.problem { return [problem] + images }
+        guard !runners.repositories.isEmpty else { return ["No repository is served in the background. Add one with `swiftvm runner add <owner/repo>`."] + images }
+        return images + runners.repositories.flatMap { repository in
             let labels = repository.settings.labels.joined(separator: ", ")
             let state = repository.isRemoved ? "removed, finishes its last job" : !repository.jobs.isEmpty ? "at work" : "waiting for jobs"
             var lines = ["\(repository.settings.name): \(state)\(labels.isEmpty ? "" : " (\(labels))")"]
@@ -184,8 +259,6 @@ enum Runner {
     }
 
     private static func show(from connection: Int32) throws {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm:ss"
         var isFirst = true
         while let line = ControlSocket.readLine(from: connection) {
             guard let event = try? JSONDecoder().decode(RunnerEvent.self, from: line) else { continue }
@@ -194,7 +267,7 @@ enum Runner {
             if let status = event.ended, status != 0 { fail(message, status: status) }
             let hint = isFirst ? ". Press Ctrl-C to stop" : ""
             isFirst = false
-            try ControlSocket.writeLine(Data("\(formatter.string(from: event.date))  \(message)\(hint)".utf8), to: STDOUT_FILENO)
+            try ControlSocket.writeLine(Data("\(time.string(from: event.date))  \(message)\(hint)".utf8), to: STDOUT_FILENO)
             if event.ended != nil { exit(0) }
         }
         fail("SwiftVM stopped.")

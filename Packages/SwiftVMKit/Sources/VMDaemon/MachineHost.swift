@@ -85,6 +85,8 @@ public final class MachineHost {
     @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
     /// Runs GitHub Actions jobs in copies of templates.
     @ObservationIgnored lazy var runners = RunnerService(machines: self, directory: libraryOwnership.directory)
+    /// Builds the templates for them.
+    @ObservationIgnored lazy var runnerImages = RunnerImages(host: self)
     /// What remembers each machine's desktop between one `swiftvm control` and the next.
     @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
     /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what

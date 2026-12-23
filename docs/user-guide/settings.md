@@ -13,7 +13,7 @@ sidebar on the left.
 | Storage | Where new virtual machines, templates, and downloaded images are kept. **Change** picks another folder for each, on another disk if you like |
 | Network | The address range of the shared network, and this Mac's address on it (see [Networking](../features/networking.md)). **Add machines to ~/.ssh/config**, to reach every machine with plain `ssh <machine>` (see [SSH](../features/ssh.md)) |
 | Graphics | D3DMetal and Rosetta for Direct3D 12 and OpenGL in Windows machines, which backend they use, and **Always use DXMT** (see [Windows graphics](../features/windows-guests.md#direct3d-and-opengl)). Shown when SwiftVM's QEMU has Direct3D |
-| GitHub Runners | Repositories whose [GitHub Actions jobs](../features/github-runners.md) run on this Mac. **Add…** and **Edit…** set the token, the template for each system, **Run jobs from forks**, and the workflow files to run |
+| GitHub Runners | Repositories whose [GitHub Actions jobs](../features/github-runners.md) run on this Mac. **Add…** and **Edit…** set the token, the template for each system, **Run jobs from forks**, and the workflow files to run. **Build…** makes a [template for jobs](../features/github-runners.md#images) |
 | Command Line | Install or uninstall the [`swiftvm`](../features/command-line.md) command |
 
 ## Updates

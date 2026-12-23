@@ -99,7 +99,7 @@ import Testing
                 heldBack: .init(
                     date: Date(timeIntervalSinceReferenceDate: 800_000_180), job: "stranger", reason: "it comes from a fork", option: "--allow-forks"
                 )
-            )]) : nil
+            )], images: [.init(system: "linux", machine: "runner-linux-image", step: "Installing tools", problem: "It failed.")]) : nil
         )
     }
 

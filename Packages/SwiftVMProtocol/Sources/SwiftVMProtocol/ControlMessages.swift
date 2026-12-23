@@ -122,6 +122,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         case addRunner = "add-runner"
         /// Stop doing so. A job that is running finishes.
         case removeRunner = "remove-runner"
+        /// Start building the template that ``RunnerRequest/image`` asks for. How that goes is in the host's
+        /// state.
+        case makeRunnerImage = "make-runner-image"
 
         case createFromForm = "create-from-form"
         case distributions
@@ -381,6 +384,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     /// For `control`: what to do on the machine's desktop.
     public var control: ControlCall?
     /// For `serve-runners`, `add-runner` and `remove-runner`: the repositories, and how to sign in to GitHub.
+    /// For `make-runner-image`: the image.
     public var runner: RunnerRequest?
     /// For `wait` and `shutdown-once`: how many seconds to wait at most.
     public var timeout: Double?

@@ -61,12 +61,34 @@ public struct RunnerSnapshot: Codable, Sendable, Equatable {
         }
     }
 
+    /// A template that is being built for GitHub jobs, or that couldn't be.
+    public struct Image: Codable, Sendable, Equatable {
+        /// A ``GuestFamily``, by its raw value.
+        public var system: String
+        /// The machine it is made in. While that is being created, its creation tells more.
+        public var machine: String
+        /// What is being done.
+        public var step: String
+        /// Why it came to nothing.
+        public var problem: String?
+
+        public init(system: String, machine: String, step: String, problem: String? = nil) {
+            self.system = system
+            self.machine = machine
+            self.step = step
+            self.problem = problem
+        }
+    }
+
     public var repositories: [Repository]
+    /// One is gone once its template is there.
+    public var images: [Image]
     /// Why the list of repositories couldn't be read.
     public var problem: String?
 
-    public init(repositories: [Repository] = [], problem: String? = nil) {
+    public init(repositories: [Repository] = [], images: [Image] = [], problem: String? = nil) {
         self.repositories = repositories
+        self.images = images
         self.problem = problem
     }
 }

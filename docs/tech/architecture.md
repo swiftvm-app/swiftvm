@@ -164,6 +164,12 @@ or renamed on disk, or comes back with its disk. The next daemon deletes the
 copies that a crash left behind. A quit or a signal deletes them instead of
 suspending them. The runner's output is kept in `logs/runners` in the data folder.
 
+`RunnerImages` builds the templates: it creates a machine with a random password,
+has a `runner-image-*` script set it up as root, shuts it down, saves it as a
+template and deletes it. The script locks the account's password. An older
+template goes only once the new one is saved. After a failure the machine stays,
+unmarked, like one the person made.
+
 ### Client requests
 
 Send `subscribe` on a separate connection for the initial snapshot and

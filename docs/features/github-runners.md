@@ -4,7 +4,8 @@ Run a repository's GitHub Actions jobs on your Mac. Each job gets a new copy
 of a [template](templates.md), which is deleted afterwards.
 
 ```bash
-swiftvm runner add owner/repo --linux "CI Linux" --macos "CI macOS"
+swiftvm runner image linux
+swiftvm runner add owner/repo
 swiftvm runner status
 ```
 
@@ -24,8 +25,9 @@ or open pull requests in.
 
 ## Getting ready
 
-**A template.** Make a machine, install what your jobs need, shut it down and
-save it. For Linux with Docker:
+**A template.** SwiftVM [builds one](#images), or you make your own: create a
+machine, install what your jobs need, shut it down and save it. For Linux with
+Docker:
 
 ```bash
 swiftvm create ubuntu-24.04 --name "CI Linux" --script docker
@@ -49,6 +51,30 @@ checks it against the checksum that GitHub lists.
 token needs **Administration** (write) and **Actions** (read) on the
 repository. For a classic token that is `repo`. It never enters a guest. In the
 app you paste a token instead.
+
+## Images
+
+`swiftvm runner image linux` builds a template called `runner-linux`, which
+jobs then use when you name no other. The app has the same under **Settings →
+GitHub Runners**.
+
+| Template | What is in it | Size |
+| --- | --- | --- |
+| `runner-linux` | Ubuntu 24.04 with Docker, build-essential, Git, curl, jq, zip and Python 3. It doesn't update itself | About 5 GB |
+
+- Build it again with `--replace` to bring it up to date. Jobs go on in the old
+  one until the new one is saved. The old one goes to the Trash, unless you
+  delete machines permanently.
+- It is made in a machine called `runner-linux-image`, which is deleted
+  afterwards. Ctrl-C leaves the build running. To call it off, stop and delete
+  that machine.
+- When a step fails, the machine stays for you to look into, and nothing is
+  saved. Delete it before you build again.
+- Jobs run as the account `runner`, which can use `sudo`. Nobody can sign in to
+  it with a password.
+
+To add tools of your own, make a machine from the template, install them, and
+save it under another name.
 
 ## In the background
 

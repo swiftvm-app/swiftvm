@@ -128,6 +128,7 @@ private struct AppSettingsForm: View {
         case .runners:
             if let runners = host.runners {
                 RunnersSettingsSection(runners: runners)
+                RunnerImagesSection(images: runners.images)
             }
         case .commandLine:
             if let tool {

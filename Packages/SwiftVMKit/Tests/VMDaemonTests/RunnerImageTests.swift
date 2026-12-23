@@ -1,0 +1,72 @@
+import Foundation
+import SwiftVMProtocol
+import Testing
+import VMControl
+import VMCore
+@testable import VMDaemon
+
+@MainActor
+@Suite(.timeLimit(.minutes(1))) struct RunnerImageTests {
+    private let directory = URL(fileURLWithPath: "/tmp/swiftvm-\(UUID().uuidString)", isDirectory: true)
+    private let host: MachineHost
+
+    init() throws {
+        host = try MachineHost(
+            qemuInstallation: nil, guestAgentProgram: nil,
+            ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil,
+            scriptsDirectory: directory.appending(path: "Scripts")
+        )
+        host.library.onChange = nil
+        // Nothing of a test ends up in the Trash.
+        try host.settings.setDeletesMachinesPermanently(true)
+    }
+
+    private func machine(_ name: String, hasDisk: Bool = true) throws -> VirtualMachine {
+        let disk = DiskConfiguration(fileName: "disk.img", capacity: 1 << 20, format: .raw)
+        let configuration = VMConfiguration(name: name, os: GuestOS(family: .linux), cpuCount: 2, memorySize: 1 << 30, disks: [disk])
+        let bundle = try VMBundle.create(at: host.library.makeStagingBundleURL(), configuration: configuration)
+        if hasDisk { try Data("disk".utf8).write(to: bundle.diskURL(for: disk)) }
+        return try host.library.add(staged: bundle)
+    }
+
+    /// Builds an image and waits until that is over. Returns what went wrong.
+    private func build(replaces: Bool, prepare: @escaping RunnerImages.Prepare) async throws -> String? {
+        let images = RunnerImages(host: host, prepare: prepare)
+        try images.build(RunnerImageRequest(system: "linux", replaces: replaces))
+        while let image = images.shown.first {
+            if let problem = image.problem { return problem }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        return nil
+    }
+
+    @Test func anImageThatFailsKeepsTheOldOneAndItsMachine() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = try await host.templates.save(machine("Own"), named: "runner-linux")
+        let failed = try await build(replaces: true) { [self] _, name, _ in
+            _ = try machine(name)
+            throw RunnerProblem("the script failed")
+        }
+        #expect(failed?.contains("runner-linux-image") == true)
+        #expect(host.templates.templates.map(\.id) == [old.id])
+        let left = try #require(host.library.machines.first { $0.name == "runner-linux-image" })
+        // What is left may be someone's by now, and isn't built over.
+        await #expect(throws: RunnerProblem.self) { try await build(replaces: true) { _, _, _ in throw CancellationError() } }
+        try host.library.remove(left, movingToTrash: false)
+
+        let unsaved = try await build(replaces: true) { [self] _, name, _ in try machine(name, hasDisk: false) }
+        #expect(unsaved != nil)
+        #expect(host.templates.templates.map(\.id) == [old.id])
+        #expect(host.templates.templates.map(\.name) == ["runner-linux"])
+    }
+
+    @Test func aNewImageTakesThePlaceOfTheOldOneOnlyWhenAsked() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = try await host.templates.save(machine("Own"), named: "runner-linux")
+        await #expect(throws: RunnerProblem.self) { try await build(replaces: false) { _, _, _ in throw CancellationError() } }
+        let problem = try await build(replaces: true) { [self] _, name, _ in try machine(name) }
+        #expect(problem == nil)
+        #expect(host.templates.templates.map(\.name) == ["runner-linux"] && host.templates.templates.map(\.id) != [old.id])
+        #expect(host.library.machines.map(\.name) == ["Own"])
+    }
+}

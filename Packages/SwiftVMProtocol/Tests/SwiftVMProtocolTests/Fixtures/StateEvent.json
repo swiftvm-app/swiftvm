@@ -340,7 +340,8 @@
             "heldBack": {"date": 800000180, "job": "stranger", "reason": "it comes from a fork", "option": "--allow-forks"},
             "isRemoved": false
           }
-        ]
+        ],
+        "images": [{"system": "linux", "machine": "runner-linux-image", "step": "Installing tools", "problem": "It failed."}]
       }
     }
   },

@@ -66,10 +66,26 @@ public struct RunnerRequest: Codable, Sendable, Equatable {
     /// What to sign in to GitHub with. The daemon keeps it in memory for `serve-runners`, and in the
     /// keychain for `add-runner`, which without one goes on with the token it has for the repository.
     public var token: String?
+    /// For `make-runner-image`, which is about no repository.
+    public var image: RunnerImageRequest?
 
-    public init(repositories: [RunnerRepository], token: String? = nil) {
+    public init(repositories: [RunnerRepository], token: String? = nil, image: RunnerImageRequest? = nil) {
         self.repositories = repositories
         self.token = token
+        self.image = image
+    }
+}
+
+/// A template to build for GitHub jobs: `runner-linux` and so on.
+public struct RunnerImageRequest: Codable, Sendable, Equatable {
+    /// A ``GuestFamily``, by its raw value.
+    public var system: String
+    /// Build a new one although there is one. The old one goes once the new one is there.
+    public var replaces: Bool?
+
+    public init(system: String, replaces: Bool? = nil) {
+        self.system = system
+        self.replaces = replaces
     }
 }
 
