@@ -72,18 +72,16 @@ final class RunnerSource {
         family.rawValue.lowercased()
     }
 
-    /// What a job can ask for to run in a copy of this system. The first is the one it has to ask for.
-    static func labels(for family: GuestFamily) -> [String] {
-        ["swiftvm-\(word(for: family))", "self-hosted", "ARM64", family.displayName]
+    /// What a job asks for to run in a copy of this system. A copy has no other label: GitHub gives a runner
+    /// any job whose labels it has, so `self-hosted` would bring it jobs that were meant for other runners.
+    static func label(for family: GuestFamily) -> String {
+        "swiftvm-\(word(for: family))"
     }
 
-    /// The system whose copies have everything a job asks for. GitHub doesn't tell upper from lower case.
+    /// The system that a job asks for, if it asks for nothing else. GitHub doesn't tell upper from lower case.
     private func family(for labels: [String]) -> GuestFamily? {
         let asked = Set(labels.map { $0.lowercased() })
-        return GuestFamily.allCases.first { family in
-            let offered = Self.labels(for: family).map { $0.lowercased() }
-            return settings.templates[family.rawValue] != nil && asked.contains(offered[0]) && asked.isSubset(of: offered)
-        }
+        return GuestFamily.allCases.first { settings.templates[$0.rawValue] != nil && asked == [Self.label(for: $0)] }
     }
 
     // MARK: Jobs

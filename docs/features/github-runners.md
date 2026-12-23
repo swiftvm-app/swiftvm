@@ -155,12 +155,12 @@ ends them, and so does closing the terminal.
 | `--allow-forks` | Also run [jobs from outside](#whose-jobs-run) |
 | `--workflow <file>` | Run only the jobs of this workflow file, such as `ci.yml`. Repeat it for more files |
 
-| Label | Copies that have it |
-| --- | --- |
-| `swiftvm-linux`, `swiftvm-macos`, `swiftvm-windows` | Those of that system. A copy starts only for a job that asks for one of these |
-| `self-hosted`, `ARM64`, and `Linux`, `macOS` or `Windows` | The same copies, so that `runs-on: [self-hosted, swiftvm-linux]` works |
+### Labels
 
-A job that asks for any other label isn't taken.
+`runs-on` takes `swiftvm-linux`, `swiftvm-macos` or `swiftvm-windows` alone.
+Copies have no other label, so that jobs which only ask for `self-hosted` don't
+end up in them. A job that asks for more, such as
+`[self-hosted, swiftvm-linux]`, isn't taken and stays queued.
 
 ## Limits
 
@@ -227,7 +227,7 @@ runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04-arm' || '
 
 | What you see | What to do |
 | --- | --- |
-| The job stays queued on GitHub, and nothing happens | Compare its `runs-on` with the [labels](#options) |
+| The job stays queued on GitHub, and nothing happens | Its `runs-on` has to be one of the [labels](#labels) alone |
 | `waits, because …` | It starts by itself once there is room |
 | `didn't work out` | Another copy is tried, up to three for a job. Make a machine from the template and see whether it starts |
 | The runner ended without a job | Read what it printed, in `logs/runners` in the [data folder](../user-guide/settings.md#files). The last 20 logs are kept |

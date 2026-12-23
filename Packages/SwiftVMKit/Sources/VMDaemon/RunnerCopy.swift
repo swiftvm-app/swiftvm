@@ -192,7 +192,7 @@ final class RunnerCopy {
         // for its labels, so it isn't told of one that nothing is left for.
         guard try await source.hasJob(for: family) else { return .unneeded }
         try Task.checkCancellation()
-        let registration = try await source.github.register(name: name, labels: RunnerSource.labels(for: family))
+        let registration = try await source.github.register(name: name, labels: [RunnerSource.label(for: family)])
         runner = registration.runner.id
         stage = .registered
         try Task.checkCancellation()

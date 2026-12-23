@@ -197,13 +197,23 @@ import Testing
         queue(2, labels: ["swiftvm-linux", "gpu"])
         queue(3, labels: ["swiftvm-macos"])
         queue(4, labels: ["ubuntu-latest"])
+        queue(5, labels: ["self-hosted", "swiftvm-linux"])
         _ = serve()
         await until { events.says("Serving") }
         await look()
         #expect(machines.made.isEmpty)
-        queue(5, labels: ["Self-Hosted", "SwiftVM-Linux", "arm64"])
+        queue(6, labels: ["SwiftVM-Linux"])
         await look()
         _ = await registeredCopy()
+    }
+
+    @Test func gitHubIsToldOfNoLabelThatOtherRunnersHaveToo() async throws {
+        queue(1)
+        _ = serve()
+        _ = await registeredCopy()
+        let body = try #require(github.change { $0.requests.first { $0.httpMethod == "POST" }?.httpBody })
+        let registration = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(registration["labels"] as? [String] == ["swiftvm-linux"])
     }
 
     @Test func aJobIsLeftAloneAfterThreeCopiesCameToNothing() async {
