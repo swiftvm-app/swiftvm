@@ -30,6 +30,10 @@ public struct VMConfiguration: Codable, Sendable, Hashable, Identifiable {
     public var ssh: SSHConfiguration
     public var installation: InstallationConfiguration
     public var createdAt: Date
+    /// Whether this machine was made to run one GitHub Actions job. Such a copy is deleted after its job,
+    /// and one that was left behind when the daemon next starts. This mark is all that says so: a machine
+    /// is never deleted for its name.
+    public var isRunnerCopy = false
 
     public init(
         id: UUID = UUID(),
@@ -106,6 +110,7 @@ public struct VMConfiguration: Codable, Sendable, Hashable, Identifiable {
         ssh = try c.decode(.ssh, default: .init())
         installation = try c.decode(.installation, default: .init())
         createdAt = try c.decode(.createdAt, default: Date())
+        isRunnerCopy = try c.decode(.isRunnerCopy, default: false)
         if c.contains(.removableImages) {
             removableImages = try c.decode([RemovableImage].self, forKey: .removableImages)
         } else {
@@ -175,12 +180,14 @@ public struct VMConfiguration: Codable, Sendable, Hashable, Identifiable {
     ///
     /// The copy gets its own network card and no address yet. Forwarded ports stay with the original,
     /// since a port on the host can only lead to one machine, and so do drives that can be written to
-    /// and the USB devices it takes by itself, which can only be with one guest.
+    /// and the USB devices it takes by itself, which can only be with one guest. A copy that someone makes
+    /// of a runner's machine is theirs to keep.
     public func duplicated(name: String, sshAlias: String) -> VMConfiguration {
         var copy = self
         copy.id = UUID()
         copy.name = name
         copy.createdAt = Date()
+        copy.isRunnerCopy = false
         copy.ssh.alias = sshAlias
         copy.usb.autoConnect = []
         copy.removableImages = removableImages.filter(\.readOnly).map { RemovableImage(path: $0.path, readOnly: true) }

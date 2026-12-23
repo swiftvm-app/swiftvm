@@ -172,6 +172,11 @@ public final class MachineHost {
         // Whatever was being created when the app last quit can't be finished.
         library.removeStagedBundles()
         library.load()
+        // Those on the Virtualization framework ended with the daemon that ran them. One on QEMU may
+        // still run, and is deleted below once it doesn't.
+        for machine in library.machines where machine.configuration.engine == .virtualization {
+            removeLeftoverRunnerCopy(machine)
+        }
         // Nothing is shown of a machine that an app before this one left running on QEMU as it crashed,
         // and its disk would be copied while it writes to it.
         let leftovers = library.machines.filter { $0.configuration.engine == .qemu }
@@ -179,6 +184,7 @@ public final class MachineHost {
             for machine in leftovers where !machine.state.isActive {
                 do {
                     try await QEMUBackend.endLeftover(of: machine.configuration, in: machine.bundle)
+                    removeLeftoverRunnerCopy(machine)
                 } catch {
                     machine.lastError = VMErrorInfo(title: "Couldn't claim “\(machine.name)”", message: error.localizedDescription)
                 }

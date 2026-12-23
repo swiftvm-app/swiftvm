@@ -95,7 +95,8 @@
             "hasAcceleratedDisplayDriver": false,
             "setupMedia": []
           },
-          "createdAt": 800000000
+          "createdAt": 800000000,
+          "isRunnerCopy": false
         }
       },
       "url": "file:///Templates/Base.swiftvmtemplate/",

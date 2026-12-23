@@ -45,6 +45,8 @@ extension VMConfiguration {
         result.id = id
         result.name = name
         result.createdAt = createdAt
+        // A duplicate of a runner's machine brings its snapshots along, and must not become one again.
+        result.isRunnerCopy = isRunnerCopy
         result.sharedFolders = sharedFolders
         result.ssh = ssh
         result.keyboard = keyboard

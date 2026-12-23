@@ -124,7 +124,8 @@
           "hasAcceleratedDisplayDriver": false,
           "setupMedia": []
         },
-        "createdAt": 800000000
+        "createdAt": 800000000,
+        "isRunnerCopy": false
       },
       "state": "running",
       "activity": "savingTemplate",
@@ -185,7 +186,8 @@
               "hasAcceleratedDisplayDriver": false,
               "setupMedia": []
             },
-            "createdAt": 800000000
+            "createdAt": 800000000,
+            "isRunnerCopy": false
           }
         }
       ],
@@ -319,7 +321,8 @@
                 "hasAcceleratedDisplayDriver": false,
                 "setupMedia": []
               },
-              "createdAt": 800000000
+              "createdAt": 800000000,
+              "isRunnerCopy": false
             }
           },
           "url": "file:///Templates/Base.swiftvmtemplate/",
