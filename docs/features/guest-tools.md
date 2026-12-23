@@ -9,7 +9,7 @@ connection.
 | | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | SwiftVM knows the guest's system, kernel, and address | Yes | Yes | Yes |
-| The clock is synchronized after the guest resumes | Yes | Yes | Yes |
+| The clock is synchronized after the guest resumes | Yes | Yes | Yes, and after it starts |
 | **Shut Down** works at once, without a question on the guest's screen | Yes | Yes | Yes |
 | SwiftVM shows what a [setup script](setup-scripts.md) is doing | Yes | No | SwiftVM's own setup |
 | [Shared folders](sharing.md) are mounted | Yes | macOS mounts them by itself | As drive Z: |
