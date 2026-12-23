@@ -74,7 +74,8 @@ A job that asks for any other label isn't taken.
 
 The first Ctrl-C takes no new jobs and waits for the running ones. The second
 ends them, and so does closing the terminal. Quitting the SwiftVM app with
-**Suspend** or **Shut Down** ends running jobs too.
+**Suspend** or **Shut Down** ends running jobs too. GitHub notices about ten
+minutes later, and then shows such a job as failed.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -129,8 +130,8 @@ options.
 GitHub decides which job a runner gets, and only asks for its labels. SwiftVM
 therefore holds each job before its first step until GitHub has confirmed
 where it comes from. A job that may not run is stopped there, by cutting its
-copy's power, and shows as failed on GitHub. The output names the option that
-held it back.
+copy's power, and GitHub shows it as failed about ten minutes later. The output
+names the option that held it back.
 
 To keep that from happening, don't give the label to jobs that you leave out:
 
