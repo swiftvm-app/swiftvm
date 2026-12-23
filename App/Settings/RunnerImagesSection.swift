@@ -96,7 +96,7 @@ struct RunnerImagesSection: View {
         let contents = switch family {
         case .linux: "It has Ubuntu 24.04 with Docker and common tools, and takes about 3 GB."
         case .macOS: "It has the latest macOS with Homebrew, and Apple's Command Line Tools or a copy of the Xcode you choose. It takes about 35 GB."
-        case .windows: "It has Windows 11 with Git and PowerShell 7. Visual Studio Build Tools come from Microsoft, and by choosing them you accept their licence. It takes about 20 GB with them."
+        case .windows: "It has Windows 11 with Git and PowerShell 7. Visual Studio Build Tools come from Microsoft, and by choosing them you accept their licence. It takes about 13 GB, or 20 GB with them."
         }
         let rest = "It is made in a machine named “\(name(of: family))-image”. Deleting that machine calls it off."
         guard isBuilt(family) else { return "\(contents) \(rest)" }

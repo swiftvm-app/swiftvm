@@ -67,7 +67,7 @@ swiftvm runner image windows --build-tools
 | --- | --- | --- |
 | `runner-linux` | Ubuntu 24.04 with Docker, build-essential, Git, curl, jq, zip and Python 3 | 3 GB |
 | `runner-macos` | The latest macOS with Homebrew and Apple's Command Line Tools. Needs macOS 27 on your Mac | 33 GB, or 36 GB with Xcode |
-| `runner-windows` | Windows 11 with Git and its bash, and PowerShell 7 | 20 GB with Build Tools |
+| `runner-windows` | Windows 11 with Git and its bash, and PowerShell 7 | 13 GB, or 20 GB with Build Tools |
 
 | Option | Meaning |
 | --- | --- |
