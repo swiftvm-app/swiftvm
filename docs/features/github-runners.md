@@ -54,24 +54,39 @@ app you paste a token instead.
 
 ## Images
 
-`swiftvm runner image linux` builds a template called `runner-linux`, which
-jobs then use when you name no other. The app has the same under **Settings →
-GitHub Runners**.
+SwiftVM can build a template for each system, which jobs then use when you name
+no other. The app has the same under **Settings → GitHub Runners**.
+
+```bash
+swiftvm runner image linux
+swiftvm runner image macos --xcode /Applications/Xcode.app
+swiftvm runner image windows --build-tools
+```
 
 | Template | What is in it | Size |
 | --- | --- | --- |
-| `runner-linux` | Ubuntu 24.04 with Docker, build-essential, Git, curl, jq, zip and Python 3. It doesn't update itself | About 5 GB |
+| `runner-linux` | Ubuntu 24.04 with Docker, build-essential, Git, curl, jq, zip and Python 3 | 3 GB |
+| `runner-macos` | The latest macOS with Homebrew and Apple's Command Line Tools. Needs macOS 27 on your Mac | 33 GB, or 36 GB with Xcode |
+| `runner-windows` | Windows 11 with Git and its bash, and PowerShell 7 | 20 GB with Build Tools |
 
-- Build it again with `--replace` to bring it up to date. Jobs go on in the old
-  one until the new one is saved. The old one goes to the Trash, unless you
-  delete machines permanently.
-- It is made in a machine called `runner-linux-image`, which is deleted
+| Option | Meaning |
+| --- | --- |
+| `--replace` | Build a new one although there is one, to bring it up to date. Jobs go on in the old one until the new one is saved. The old one then goes to the Trash, unless you delete machines permanently |
+| `--xcode <Xcode.app>` | Copy this Xcode into `runner-macos`, in place of the Command Line Tools. Simulators don't come with it: a job gets them with `xcodebuild -downloadPlatform iOS` |
+| `--build-tools` | Add Visual Studio Build Tools with C++ for ARM64 and x64 to `runner-windows`. By asking for them you accept [their licence](https://visualstudio.microsoft.com/license-terms/) |
+
+- Each is made in a machine such as `runner-linux-image`, which is deleted
   afterwards. Ctrl-C leaves the build running. To call it off, stop and delete
   that machine.
 - When a step fails, the machine stays for you to look into, and nothing is
   saved. Delete it before you build again.
-- Jobs run as the account `runner`, which can use `sudo`. Nobody can sign in to
-  it with a password.
+- The systems in them don't update themselves.
+- Jobs run as the account `runner`. In Linux and macOS it can use `sudo`, in
+  Windows it has an administrator's rights. Nobody can sign in to a copy over
+  the network.
+
+`runner add` picks the templates there are at that time. Repeat it after you
+have built one for another system. One that you build again is used as it is.
 
 To add tools of your own, make a machine from the template, install them, and
 save it under another name.

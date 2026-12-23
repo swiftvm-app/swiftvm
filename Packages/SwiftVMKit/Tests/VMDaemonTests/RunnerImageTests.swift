@@ -31,7 +31,10 @@ import VMCore
 
     /// Builds an image and waits until that is over. Returns what went wrong.
     private func build(replaces: Bool, prepare: @escaping RunnerImages.Prepare) async throws -> String? {
-        let images = RunnerImages(host: host, prepare: prepare)
+        try await build(with: RunnerImages(host: host, prepare: prepare), replaces: replaces)
+    }
+
+    private func build(with images: RunnerImages, replaces: Bool) async throws -> String? {
         try images.build(RunnerImageRequest(system: "linux", replaces: replaces))
         while let image = images.shown.first {
             if let problem = image.problem { return problem }
@@ -43,18 +46,20 @@ import VMCore
     @Test func anImageThatFailsKeepsTheOldOneAndItsMachine() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let old = try await host.templates.save(machine("Own"), named: "runner-linux")
-        let failed = try await build(replaces: true) { [self] _, name, _ in
+        let images = RunnerImages(host: host) { [self] _, _, name, _ in
             _ = try machine(name)
             throw RunnerProblem("the script failed")
         }
+        let failed = try await build(with: images, replaces: true)
         #expect(failed?.contains("runner-linux-image") == true)
         #expect(host.templates.templates.map(\.id) == [old.id])
         let left = try #require(host.library.machines.first { $0.name == "runner-linux-image" })
         // What is left may be someone's by now, and isn't built over.
-        await #expect(throws: RunnerProblem.self) { try await build(replaces: true) { _, _, _ in throw CancellationError() } }
+        await #expect(throws: RunnerProblem.self) { try await build(replaces: true) { _, _, _, _ in throw CancellationError() } }
         try host.library.remove(left, movingToTrash: false)
+        #expect(images.shown.isEmpty)
 
-        let unsaved = try await build(replaces: true) { [self] _, name, _ in try machine(name, hasDisk: false) }
+        let unsaved = try await build(replaces: true) { [self] _, _, name, _ in try machine(name, hasDisk: false) }
         #expect(unsaved != nil)
         #expect(host.templates.templates.map(\.id) == [old.id])
         #expect(host.templates.templates.map(\.name) == ["runner-linux"])
@@ -63,8 +68,8 @@ import VMCore
     @Test func aNewImageTakesThePlaceOfTheOldOneOnlyWhenAsked() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let old = try await host.templates.save(machine("Own"), named: "runner-linux")
-        await #expect(throws: RunnerProblem.self) { try await build(replaces: false) { _, _, _ in throw CancellationError() } }
-        let problem = try await build(replaces: true) { [self] _, name, _ in try machine(name) }
+        await #expect(throws: RunnerProblem.self) { try await build(replaces: false) { _, _, _, _ in throw CancellationError() } }
+        let problem = try await build(replaces: true) { [self] _, _, name, _ in try machine(name) }
         #expect(problem == nil)
         #expect(host.templates.templates.map(\.name) == ["runner-linux"] && host.templates.templates.map(\.id) != [old.id])
         #expect(host.library.machines.map(\.name) == ["Own"])

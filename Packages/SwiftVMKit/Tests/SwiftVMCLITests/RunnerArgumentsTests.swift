@@ -18,6 +18,9 @@ import Testing
         #expect(try Runner.parse(["status"]) == .status)
         #expect(try Runner.parse(["image", "linux"]) == .image(RunnerImageRequest(system: "linux")))
         #expect(try Runner.parse(["image", "--replace", "macos"]) == .image(RunnerImageRequest(system: "macOS", replaces: true)))
+        #expect(try Runner.parse(["image", "macos", "--xcode", "/Applications/Xcode.app"])
+            == .image(RunnerImageRequest(system: "macOS", xcodePath: "/Applications/Xcode.app")))
+        #expect(try Runner.parse(["image", "windows", "--build-tools"]) == .image(RunnerImageRequest(system: "windows", includesBuildTools: true)))
     }
 
     @Test(arguments: [
@@ -30,7 +33,8 @@ import Testing
         ["serve", "owner/repo", "--linux", "a", "--linux", "b"], ["serve", "owner/repo", "--linux", "t", "--public"],
         ["serve", "owner/repo", "--linux", "t", "--workflow", "../ci.yml"],
         ["add"], ["add", "owner/one", "owner/two"], ["remove"], ["remove", "owner/one", "--allow-forks"], ["status", "owner/one"],
-        ["image"], ["image", "linux", "macos"], ["image", "ubuntu"], ["image", "linux", "--allow-forks"],
+        ["image"], ["image", "linux", "macos"], ["image", "ubuntu"], ["image", "macos", "--xcode"], ["image", "linux", "--xcode", "/Applications/Xcode.app"],
+        ["image", "macos", "--build-tools"], ["image", "linux", "--allow-forks"],
     ])
     func whatIsUnclearIsRefused(arguments: [String]) {
         #expect(throws: Runner.ParseError.self) { try Runner.parse(arguments) }

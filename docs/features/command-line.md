@@ -234,7 +234,7 @@ See [Automation](automation.md#what-works-where) for guest requirements.
 | `runner add <owner/repo> --linux <template>` | Run a repository's [GitHub Actions jobs](github-runners.md) in copies of a template from now on, in the background |
 | `runner remove <owner/repo>` | Stop that. A running job finishes first |
 | `runner status` | Show those repositories, their jobs, and what is wrong |
-| `runner image linux [--replace]` | Build the template [`runner-linux`](github-runners.md#images) for such jobs |
+| `runner image linux\|macos\|windows [--replace] [--xcode <Xcode.app>] [--build-tools]` | Build the [template](github-runners.md#images) `runner-<system>` for such jobs |
 | `runner serve <owner/repo>... --linux <template>` | Run such jobs until Ctrl-C |
 | `mcp` | Serve all of this to AI agents as a [Model Context Protocol server](automation.md#mcp) |
 | `skill [install [--to <folder>]]` | Print [what an AI agent needs to know](automation.md#for-ai-agents), or install it as a skill |

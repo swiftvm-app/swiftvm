@@ -310,7 +310,7 @@ extension MachineHost {
             let machine = try addToLibrary(staged: bundle)
             machine.pendingProvisioning = account
             if let account, let keyPair {
-                finishSetup(of: machine, account: account, keyPair: keyPair)
+                finishSetup(of: machine, account: account, keyPair: keyPair, allowsReadingDesktop: request.allowsReadingDesktop)
             }
             return machine
         } catch {
@@ -432,7 +432,9 @@ extension MachineHost {
     /// macOS turns on Remote Login for password sign-in only, so the key is installed by signing in once
     /// with the password as soon as the guest answers. Installing the guest tools takes the password
     /// too, for `sudo`. It stays in memory until then, and nowhere else.
-    private func finishSetup(of machine: VirtualMachine, account: GuestProvisioning, keyPair: SSHKeyManager.KeyPair) {
+    private func finishSetup(
+        of machine: VirtualMachine, account: GuestProvisioning, keyPair: SSHKeyManager.KeyPair, allowsReadingDesktop: Bool
+    ) {
         machinesBeingSetUp.insert(machine.id)
         Task {
             defer { machinesBeingSetUp.remove(machine.id) }
@@ -455,7 +457,7 @@ extension MachineHost {
                         )) != nil
                     }.value
                     if isInstalled {
-                        await installGuestTools(afterSetupOf: machine, password: account.password)
+                        await installGuestTools(afterSetupOf: machine, password: account.password, allowsReadingDesktop: allowsReadingDesktop)
                         return
                     }
                 }
@@ -473,7 +475,7 @@ extension MachineHost {
     /// Installs the guest tools in a macOS guest whose key has just been installed, with the password the
     /// app still holds from creating it. Nothing here is worth failing the setup over: a guest that ends
     /// up without the tools works as macOS guests did before there were any, and says so.
-    private func installGuestTools(afterSetupOf machine: VirtualMachine, password: String) async {
+    private func installGuestTools(afterSetupOf machine: VirtualMachine, password: String, allowsReadingDesktop: Bool) async {
         do {
             try await installGuestTools(on: machine, password: password)
             // From here on the machine sees to the rest by itself, through the agent.
@@ -482,6 +484,7 @@ extension MachineHost {
             await setTimeZoneWithoutGuestTools(of: machine, password: password, after: error)
             return
         }
+        guard allowsReadingDesktop else { return }
         // Knowing what is on the guest's screen needs macOS to let the guest tools read it. Only now
         // does the app still have the password for that.
         do {

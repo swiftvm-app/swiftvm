@@ -24,7 +24,7 @@ enum Runner {
                swiftvm runner add <owner/repo> [the same options]
                swiftvm runner remove <owner/repo>
                swiftvm runner status
-               swiftvm runner image linux [--replace]
+               swiftvm runner image linux|macos|windows [--replace] [--xcode <Xcode.app>] [--build-tools]
         """
 
     static func run(_ arguments: [String]) {
@@ -122,17 +122,25 @@ enum Runner {
     private static func image(_ arguments: [String]) throws -> RunnerImageRequest {
         var systems: [GuestFamily] = []
         var replaces: Bool?
-        for argument in arguments {
+        var xcode: String?
+        var includesBuildTools: Bool?
+        var arguments = arguments.makeIterator()
+        while let argument = arguments.next() {
             if argument == "--replace" {
                 replaces = true
+            } else if argument == "--build-tools" {
+                includesBuildTools = true
+            } else if argument == "--xcode" {
+                guard let path = arguments.next(), !path.isEmpty, !path.hasPrefix("--") else { throw ParseError(message: "--xcode needs the path of an Xcode app. \(usage)") }
+                xcode = URL(fileURLWithPath: path).path
             } else if let family = GuestFamily.allCases.first(where: { $0.rawValue.lowercased() == argument }) {
                 systems.append(family)
             } else {
                 throw ParseError(message: "Unknown \(argument.hasPrefix("-") ? "option" : "system") \(argument). \(usage)")
             }
         }
-        guard systems.count == 1 else { throw ParseError(message: usage) }
-        return RunnerImageRequest(system: systems[0].rawValue, replaces: replaces)
+        guard systems.count == 1, xcode == nil || systems == [.macOS], includesBuildTools == nil || systems == [.windows] else { throw ParseError(message: usage) }
+        return RunnerImageRequest(system: systems[0].rawValue, replaces: replaces, xcodePath: xcode, includesBuildTools: includesBuildTools)
     }
 
     // MARK: Images
@@ -143,6 +151,7 @@ enum Runner {
         guard let connection else { fail(response.error ?? "The command failed.") }
         let template = "runner-\(request.system.lowercased())"
         var machine: String?
+        var step = ""
         var said = ""
         func say(_ text: String) throws {
             guard text != said else { return }
@@ -159,7 +168,10 @@ enum Runner {
                 try say("Building “\(template)” in the machine “\(image.machine)”. Ctrl-C leaves it running, and deleting the machine calls it off")
             }
             machine = image.machine
-            try say(image.step)
+            // The rest of the host's state changes meanwhile.
+            guard image.step != step else { return }
+            step = image.step
+            try say(step)
         }
         func show(_ creation: CreationSnapshot) throws {
             guard creation.name == machine, creation.errorMessage == nil else { return }
@@ -197,7 +209,7 @@ enum Runner {
         }
         guard let runners = snapshot.host.runners else { fail(tooOld) }
         // Names of jobs and templates are other people's.
-        for line in lines(of: runners) { print(ShownText.line(line, limit: 500)) }
+        for line in lines(of: runners) { print(ShownText.line(line, limit: 1000)) }
     }
 
     private static func lines(of runners: RunnerSnapshot) -> [String] {

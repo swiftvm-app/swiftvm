@@ -82,10 +82,17 @@ public struct RunnerImageRequest: Codable, Sendable, Equatable {
     public var system: String
     /// Build a new one although there is one. The old one goes once the new one is there.
     public var replaces: Bool?
+    /// For macOS: absolute path of the Xcode on this Mac to copy into it. Without one it has Apple's
+    /// Command Line Tools.
+    public var xcodePath: String?
+    /// For Windows: add Visual Studio Build Tools. Whoever sets this accepts their licence.
+    public var includesBuildTools: Bool?
 
-    public init(system: String, replaces: Bool? = nil) {
+    public init(system: String, replaces: Bool? = nil, xcodePath: String? = nil, includesBuildTools: Bool? = nil) {
         self.system = system
         self.replaces = replaces
+        self.xcodePath = xcodePath
+        self.includesBuildTools = includesBuildTools
     }
 }
 

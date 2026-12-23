@@ -252,7 +252,7 @@ empty string when supplying a template.
 | `install-rosetta` | `isOn bool` | Ack. Requires true after the user accepts Apple's license. |
 | `add-runner` | `runner RunnerRequest` with one repository | Ack with a `note`. Checks the token with GitHub, then runs the repository's [jobs](#github-runners) in the background, also after the next login. Repeat it to replace the settings. |
 | `remove-runner` | `runner RunnerRequest` with one repository, of which only `name` counts | Ack with a `note` if a job is still running, which finishes. Deletes the token. |
-| `make-runner-image` | `runner.image RunnerImageRequest` | Ack at once. Builds the template `runner-linux`, whose progress is in the [host state](#github-runners). Fails when there is one and `replaces` isn't true |
+| `make-runner-image` | `runner.image RunnerImageRequest` | Ack at once. Builds the template `runner-<system>`, whose progress is in the [host state](#github-runners). Fails when there is one and `replaces` isn't true |
 | `quit` | `cancelsCreations bool?`, `daemonOnly bool?` | Ack before host exit. `daemonOnly` skips the apps and their dialogs. Active guests, file operations and open dialogs block quit. Work in progress on new machines requires explicit cancellation. |
 | `quit-decision` | `decision string` | Ack. `leaveRunning` leaves work alone. After user confirmation, `suspend` or `shutDown` cancels pending work and stops guests, forcing a stop if needed. Retry after transitions or pending restarts. The daemon stays available. |
 
@@ -378,9 +378,14 @@ added already.
 | `allowsForks bool?` | Run jobs from forks and from events outsiders can influence. Default false |
 | `workflows [string]?` | Run only these workflow files, such as `.github/workflows/ci.yml`. Default all |
 
-RunnerImageRequest has `system string` (`linux`) and `replaces bool?`: build a
-new template although there is one, which goes to the Trash once the new one is
-saved. Such a request has no repositories.
+A `make-runner-image` request has no repositories, but an `image`:
+
+| RunnerImageRequest field | Contents |
+| --- | --- |
+| `system string` | `linux`, `macOS` or `windows` |
+| `replaces bool?` | Build a new template although there is one, which goes once the new one is saved. Default false |
+| `xcodePath string?` | For macOS: absolute path of the Xcode to copy into it. Default Apple's Command Line Tools |
+| `includesBuildTools bool?` | For Windows: add Visual Studio Build Tools, whose licence the client's user accepts by this. Default false |
 
 An event has `date date`, `message string`, `isProblem bool?` and
 `ended int32?`. Only the last event has `ended`, the status for the client to

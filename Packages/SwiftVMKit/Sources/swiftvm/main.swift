@@ -112,8 +112,12 @@ Usage: swiftvm <command> [arguments]
                                     the options and the token
   runner remove <owner/repo>        Stop serving it. A running job finishes first
   runner status                     Show the repositories that were added, their jobs and what is wrong
-  runner image linux [--replace]    Build the template runner-linux for such jobs, with Docker and common
-                                    tools. With --replace, build a new one although there is one
+  runner image linux|macos|windows [--replace] [--xcode <Xcode.app>] [--build-tools]
+                                    Build the template runner-<system> for such jobs: Ubuntu with Docker,
+                                    macOS with Homebrew and Apple's Command Line Tools or this Xcode, or
+                                    Windows with Git and PowerShell 7. --build-tools adds Visual Studio Build
+                                    Tools, and accepts their licence. --replace builds a new one although
+                                    there is one
   plug <machine> | unplug <machine> Plug the machine's network cable in, or pull it
   network-interfaces               List host interfaces available for bridging
   network <machine> shared         Use SwiftVM's shared NAT network (machine must be shut down)

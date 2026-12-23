@@ -139,13 +139,20 @@ extension MachineHost: RunnerMachines {
         }
         // Someone may have moved it while it ran. The library looks into that once it has stopped.
         if !FileManager.default.fileExists(atPath: place.path) { library.load() }
-        // QEMU keeps the machine's folder until its process is gone, shortly after the machine shows as
-        // stopped. Nothing says when, so this looks every 100 ms, for 30 seconds at most.
+        try await onceReleased {
+            guard machine.bundle.url.path == place.path else { throw RunnerProblem("it was moved, so it stays") }
+            try deleteRunnerCopy(machine)
+        }
+    }
+
+    /// Does something with the files of a machine that has just stopped. QEMU keeps its folder until its
+    /// process is gone, shortly after the machine shows as stopped. Nothing says when, so this tries every
+    /// 100 ms, for 30 seconds at most.
+    func onceReleased(_ operation: () throws -> Void) async throws {
         let deadline = ContinuousClock.now + .seconds(30)
         while true {
-            guard machine.bundle.url.path == place.path else { throw RunnerProblem("it was moved, so it stays") }
             do {
-                return try deleteRunnerCopy(machine)
+                return try operation()
             } catch PackageOwnership.Problem.inUse where ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -196,7 +203,7 @@ extension MachineHost: RunnerMachines {
 
     /// In the home folder of the account that the runner runs as.
     private static let runnerFolder = "swiftvm-runner"
-    private static let powerShell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
+    static let powerShell = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"]
 
     /// A command that runs as the template's account.
     private static func runnerCommand(_ arguments: [String], in machine: VirtualMachine) -> GuestJob.Exec {

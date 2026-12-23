@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftVMProtocol
+import UniformTypeIdentifiers
 
 /// The templates that SwiftVM builds for GitHub jobs.
 struct RunnerImagesSection: View {
@@ -7,13 +8,12 @@ struct RunnerImagesSection: View {
 
     @Environment(ClientModel.self) private var client
     @State private var familyToBuild: GuestFamily?
+    @State private var isChoosingXcode = false
     @State private var problem: String?
-
-    private static let families: [GuestFamily] = [.linux]
 
     var body: some View {
         Section {
-            ForEach(Self.families, id: \.self, content: row)
+            ForEach(GuestFamily.allCases, id: \.self, content: row)
         } header: {
             Text("Images")
         } footer: {
@@ -24,14 +24,30 @@ struct RunnerImagesSection: View {
             }
         }
         .confirmationDialog(
-            "\(isBuilt(familyToBuild) ? "Rebuild" : "Build") the \(familyToBuild?.displayName ?? "") image?",
+            "\(verb(for: familyToBuild)) the \(familyToBuild?.displayName ?? "") image?",
             isPresented: Binding(get: { familyToBuild != nil }, set: { if !$0 { familyToBuild = nil } }),
             presenting: familyToBuild
         ) { family in
-            Button(isBuilt(family) ? "Rebuild" : "Build") { build(family) }
+            switch family {
+            case .linux:
+                Button(verb(for: family)) { build(family) }
+            case .macOS:
+                Button("\(verb(for: family)) with Command Line Tools") { build(family) }
+                Button("\(verb(for: family)) with Xcode…") { isChoosingXcode = true }
+            case .windows:
+                Button(verb(for: family)) { build(family) }
+                Button("\(verb(for: family)) with Visual Studio Build Tools") { build(family, buildTools: true) }
+            }
         } message: { family in
             Text(explanation(of: family))
         }
+        .fileImporter(isPresented: $isChoosingXcode, allowedContentTypes: [.applicationBundle]) { result in
+            switch result {
+            case .success(let xcode): build(.macOS, xcode: xcode)
+            case .failure(let error): problem = error.localizedDescription
+            }
+        }
+        .fileDialogDefaultDirectory(URL(filePath: "/Applications"))
     }
 
     private func row(for family: GuestFamily) -> some View {
@@ -55,8 +71,8 @@ struct RunnerImagesSection: View {
             if isBuilding {
                 ProgressView().controlSize(.small)
             } else {
-                Button(isBuilt(family) ? "Rebuild…" : "Build…") { familyToBuild = family }
-                    .accessibilityLabel("\(isBuilt(family) ? "Rebuild" : "Build") \(name(of: family))")
+                Button("\(verb(for: family))…") { familyToBuild = family }
+                    .accessibilityLabel("\(verb(for: family)) \(name(of: family))")
             }
         }
     }
@@ -68,6 +84,8 @@ struct RunnerImagesSection: View {
         return client.host?.templates.contains { $0.template.name.lowercased() == name(of: family) } == true
     }
 
+    private func verb(for family: GuestFamily?) -> String { isBuilt(family) ? "Rebuild" : "Build" }
+
     /// While its machine is being created, that says how far it is.
     private func progress(of image: RunnerSnapshot.Image) -> String {
         guard let creation = client.creations.first(where: { $0.name == image.machine }) else { return image.step }
@@ -75,15 +93,19 @@ struct RunnerImagesSection: View {
     }
 
     private func explanation(of family: GuestFamily) -> String {
-        let contents = "It has Ubuntu 24.04 with Docker and common tools, and takes about 5 GB."
+        let contents = switch family {
+        case .linux: "It has Ubuntu 24.04 with Docker and common tools, and takes about 3 GB."
+        case .macOS: "It has the latest macOS with Homebrew, and Apple's Command Line Tools or a copy of the Xcode you choose. It takes about 35 GB."
+        case .windows: "It has Windows 11 with Git and PowerShell 7. Visual Studio Build Tools come from Microsoft, and by choosing them you accept their licence. It takes about 20 GB with them."
+        }
         let rest = "It is made in a machine named “\(name(of: family))-image”. Deleting that machine calls it off."
         guard isBuilt(family) else { return "\(contents) \(rest)" }
         return "\(contents) \(rest) Jobs go on in the image there is until the new one takes its place."
     }
 
-    private func build(_ family: GuestFamily) {
+    private func build(_ family: GuestFamily, xcode: URL? = nil, buildTools: Bool? = nil) {
         problem = nil
-        let image = RunnerImageRequest(system: family.rawValue, replaces: isBuilt(family))
+        let image = RunnerImageRequest(system: family.rawValue, replaces: isBuilt(family), xcodePath: xcode?.path, includesBuildTools: buildTools)
         Task {
             do {
                 _ = try await client.connection.send(ControlRequest(command: .makeRunnerImage, runner: RunnerRequest(repositories: [], image: image)))
