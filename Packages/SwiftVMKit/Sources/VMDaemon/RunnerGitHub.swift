@@ -280,7 +280,8 @@ actor RunnerGitHub {
         let response: HTTPURLResponse
         do {
             (body, response) = try await send(request)
-        } catch is CancellationError {
+        } catch URLError.cancelled {
+            // What asked was called off, which says nothing about GitHub.
             throw CancellationError()
         } catch {
             throw RunnerGitHubError.unreachable(error.localizedDescription)

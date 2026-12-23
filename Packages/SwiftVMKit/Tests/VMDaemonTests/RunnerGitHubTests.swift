@@ -94,4 +94,11 @@ import Testing
         github.change { $0.failure = { (200, [:], #"[{"os":"osx","architecture":"arm64","download_url":"https://example.com/x"}]"#) } }
         await #expect(throws: RunnerGitHubError.self) { try await github.client().package(for: .macOS) }
     }
+
+    @Test func aRequestThatIsCalledOffIsNoOutage() async {
+        let github = RunnerGitHub(repository: "owner/repo", token: FakeGitHub.token, send: { _ in throw URLError(.cancelled) })
+        await #expect(throws: CancellationError.self) { try await github.visibility() }
+        let offline = RunnerGitHub(repository: "owner/repo", token: FakeGitHub.token, send: { _ in throw URLError(.notConnectedToInternet) })
+        await #expect(throws: RunnerGitHubError.self) { try await offline.visibility() }
+    }
 }
