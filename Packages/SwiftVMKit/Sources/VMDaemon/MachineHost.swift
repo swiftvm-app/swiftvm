@@ -186,7 +186,8 @@ public final class MachineHost {
             for machine in leftovers where !machine.state.isActive {
                 do {
                     try await QEMUBackend.endLeftover(of: machine.configuration, in: machine.bundle)
-                    removeLeftoverRunnerCopy(machine)
+                    // Its folder can stay claimed for a moment after QEMU is gone.
+                    if machine.configuration.isRunnerCopy { try await deleteRunnerCopy(machine.id) }
                 } catch {
                     machine.lastError = VMErrorInfo(title: "Couldn't claim “\(machine.name)”", message: error.localizedDescription)
                 }

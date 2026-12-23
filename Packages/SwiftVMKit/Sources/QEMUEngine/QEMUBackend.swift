@@ -855,6 +855,7 @@ public final class QEMUBackend: VMBackend {
         if configuration.isRunnerCopy {
             await QEMUProcess.endLeftover(pidFile: pidFile(in: bundle), machineID: configuration.id)
             await TPMEmulator.endLeftover(in: bundle)
+            return
         }
         let ownership = try PackageOwnership(in: bundle, configuration: configuration)
         defer { withExtendedLifetime(ownership) {} }

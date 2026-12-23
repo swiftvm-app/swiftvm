@@ -24,6 +24,8 @@ import VMCore
         let namedAlike = try add("swiftvm-linux-7f3a9d", .linux, isRunnerCopy: false)
         let windowsNamedAlike = try add("swiftvm-windows-7f3a9d", .windows, isRunnerCopy: false)
 
+        // A QEMU that is ending holds on to its machine for a moment.
+        var claim: PackageOwnership? = try PackageOwnership(in: windows, configuration: windows.loadConfiguration())
         let host = try MachineHost(
             qemuInstallation: nil, guestAgentProgram: nil,
             ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil,
@@ -34,6 +36,9 @@ import VMCore
         let exists = { (bundle: VMBundle) in FileManager.default.fileExists(atPath: bundle.url.path) }
         #expect(!exists(linux))
         // Any QEMU left running is ended first, which takes a turn of its own.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(claim != nil && exists(windows))
+        claim = nil
         while exists(windows) { try await Task.sleep(for: .milliseconds(10)) }
         #expect(Set(host.library.machines.map { $0.name }) == ["swiftvm-linux-7f3a9d", "swiftvm-windows-7f3a9d"])
         #expect(exists(namedAlike) && exists(windowsNamedAlike))
