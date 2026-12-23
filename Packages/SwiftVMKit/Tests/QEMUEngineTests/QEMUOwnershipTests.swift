@@ -20,6 +20,39 @@ import VMCore
         withExtendedLifetime(owner) {}
     }
 
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
+    @MainActor func onlyARunnersCopyIsEndedWhileItsQEMUHasTheClaim(isRunnerCopy: Bool) async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-leftover-\(UUID()).swiftvm")
+        let program = FileManager.default.temporaryDirectory.appending(path: "swiftvm-leftover-\(UUID())/qemu-system-aarch64")
+        defer { for made in [directory, program.deletingLastPathComponent()] { try? FileManager.default.removeItem(at: made) } }
+        var configuration = VMConfiguration(name: "Box", os: GuestOS(family: .windows), cpuCount: 2, memorySize: 1 << 30, disks: [])
+        configuration.isRunnerCopy = isRunnerCopy
+        let bundle = try VMBundle.create(at: directory, configuration: configuration)
+        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: program, withDestinationURL: URL(fileURLWithPath: "/bin/sh"))
+        var ends: [Int32] = [0, 0]
+        try #require(pipe(&ends) == 0)
+        defer { for end in ends { close(end) } }
+        for end in ends { try #require(fcntl(end, F_SETFD, FD_CLOEXEC | FD_CLOFORK) == 0) }
+        // It goes by the name and the machine of a QEMU, and has the claim once everyone else let go of it.
+        var owner: PackageOwnership? = try PackageOwnership(in: bundle, configuration: configuration)
+        let descriptor = try #require(owner).duplicateDescriptor()
+        let process = try QEMUProcess.launch(
+            program: program, arguments: ["-c", "read value <&3", "sh", "-uuid", configuration.id.uuidString], descriptors: [ends[0], descriptor],
+            log: bundle.logsDirectory.appending(path: "leftover.log"), pidFile: directory.appending(path: "qemu.pid")
+        )
+        defer { if !process.hasExited { process.forceKill() } }
+        close(descriptor)
+        owner = nil
+        if isRunnerCopy {
+            try await QEMUBackend.endLeftover(of: configuration, in: bundle)
+            #expect(await process.waitForExit(timeout: .seconds(5)))
+        } else {
+            await #expect(throws: PackageOwnership.Problem.inUse) { try await QEMUBackend.endLeftover(of: configuration, in: bundle) }
+            #expect(!process.hasExited)
+        }
+    }
+
     @Test @MainActor func restoringWithATPMRequiresItsSavedKeysBeforeLaunching() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-tpm-\(UUID()).swiftvm")
         defer { try? FileManager.default.removeItem(at: directory) }

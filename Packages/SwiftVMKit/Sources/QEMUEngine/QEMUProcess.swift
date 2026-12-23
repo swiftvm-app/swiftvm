@@ -9,7 +9,8 @@ import Foundation
 ///
 /// A copy of the app that ends without stopping its machines leaves their QEMUs running, with nothing
 /// at the other end of those lines. Each writes down its process ID in its machine's bundle, so that the
-/// next start can identify it. Package ownership must be established before any leftover is ended.
+/// next start can identify it. Package ownership must be established before any leftover is ended, except
+/// that of a copy that was made for a GitHub job.
 final class QEMUProcess: @unchecked Sendable {
     let pid: pid_t
     /// Called once, on no particular thread, when the process has ended, with what `waitpid` said.
