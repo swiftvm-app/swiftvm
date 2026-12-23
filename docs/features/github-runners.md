@@ -1,0 +1,155 @@
+# GitHub Runners
+
+Run a repository's GitHub Actions jobs on your Mac. Each job gets a new copy
+of a [template](templates.md), which is deleted afterwards.
+
+```bash
+swiftvm runner serve owner/repo --linux "CI Linux" --macos "CI macOS"
+```
+
+```text
+14:02:03  Serving owner/repo: swiftvm-linux, swiftvm-macos. Press Ctrl-C to stop
+14:02:11  build: starting swiftvm-linux-7f3a9c
+14:02:49  build: running in swiftvm-linux-7f3a9c
+14:06:20  build: finished. swiftvm-linux-7f3a9c is deleted
+```
+
+A workflow asks for a copy by its label:
+
+```yaml
+jobs:
+  build:
+    runs-on: swiftvm-linux
+```
+
+Read [Safety](#safety) before you serve a repository that others can push to
+or open pull requests in.
+
+## Getting ready
+
+**A template.** Make a machine, install what your jobs need, shut it down and
+save it. For Linux with Docker:
+
+```bash
+swiftvm create ubuntu-24.04 --name "CI Linux" --script docker
+swiftvm wait "CI Linux"
+swiftvm stop "CI Linux"
+swiftvm save-template "CI Linux"
+```
+
+- It needs the [guest tools](guest-tools.md), with **Allow Automation** on.
+- It has to be on the same APFS disk as the folder for new machines, so that a
+  copy takes no time and no space.
+- A copy has the template's processors, memory and disk size.
+- Jobs run as the account in the machine's SSH settings. In Windows, that has
+  to be the account that logs in by itself.
+
+You don't install GitHub's runner. SwiftVM downloads the current one and
+checks it against the checksum that GitHub lists.
+
+**A sign-in.** SwiftVM uses `GH_TOKEN`, or else the account that the
+[GitHub CLI](https://cli.github.com) is signed in with (`gh auth login`). The
+token needs **Administration** (write) and **Actions** (read) on the
+repository. For a classic token that is `repo`. It is kept in memory only, and
+never enters a guest.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `--linux <template>`, `--macos <template>`, `--windows <template>` | The template for that system's jobs, by name or UUID. Give at least one |
+| `--allow-forks` | Also run [jobs from outside](#whose-jobs-run) |
+| `--workflow <file>` | Run only the jobs of this workflow file, such as `ci.yml`. Repeat it for more files |
+
+You can name several repositories. They all get the same options.
+
+| Label | Copies that have it |
+| --- | --- |
+| `swiftvm-linux`, `swiftvm-macos`, `swiftvm-windows` | Those of that system. A copy starts only for a job that asks for one of these |
+| `self-hosted`, `ARM64`, and `Linux`, `macOS` or `Windows` | The same copies, so that `runs-on: [self-hosted, swiftvm-linux]` works |
+
+A job that asks for any other label isn't taken.
+
+## Stopping
+
+The first Ctrl-C takes no new jobs and waits for the running ones. The second
+ends them, and so does closing the terminal. Quitting the SwiftVM app with
+**Suspend** or **Shut Down** ends running jobs too.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Stopped with one Ctrl-C |
+| 130 | Stopped with a second one |
+| 1 | It couldn't start or go on. The last line says why |
+
+## Limits
+
+- Each system runs one job at a time. The others wait on GitHub, for up to
+  24 hours.
+- macOS runs at most two macOS guests at once, yours included. Each Windows
+  guest needs a licence.
+- A copy starts only when there is enough memory next to your running
+  machines, and 30 GB free on the disk. Below 5 GB, running jobs are ended.
+- Your Mac doesn't go to sleep by itself while a job runs. A Mac that sleeps
+  takes no jobs, and closing the lid during a job makes it fail.
+- Only repositories on github.com can be served.
+
+## Safety
+
+A job runs whatever its workflow says. In its copy it can use `sudo`, and it
+can reach the internet, your home network and your other guests. It gets
+nothing else of your Mac: a copy has no shared folders, clipboard, microphone
+or USB devices, whatever its template had.
+
+A job can read everything in the template. So can anyone who can push to the
+repository, by changing the workflow. Keep passwords, keys and signed-in
+accounts out of it.
+
+### Whose jobs run
+
+Without `--allow-forks`, jobs from forks don't run. In public and internal
+repositories, neither do jobs whose event people from outside can influence.
+Those that run are `push`, `pull_request`, `workflow_dispatch`, `schedule`,
+`release` and `repository_dispatch`.
+
+With `--allow-forks`, **anyone who can open a pull request can run code in the
+copy, which reaches your home network.** To decide run by run, have GitHub ask
+for approval first: in the repository's **Settings → Actions → General**, under
+**Approval for running fork pull request workflows from contributors**. That
+doesn't hold back `pull_request_target` workflows, which run at once.
+
+`--workflow` chooses among your own workflows. It doesn't protect you once
+forks are allowed, because a fork can edit the workflow file.
+
+A repository that becomes public while you serve it goes on under the same
+options.
+
+### Jobs that are held back
+
+GitHub decides which job a runner gets, and only asks for its labels. SwiftVM
+therefore holds each job before its first step until GitHub has confirmed
+where it comes from. A job that may not run is stopped there, by cutting its
+copy's power, and shows as failed on GitHub. The output names the option that
+held it back.
+
+To keep that from happening, don't give the label to jobs that you leave out:
+
+- Give workflows that `--workflow` leaves out another label.
+- Send jobs from forks to GitHub's own machines:
+
+```yaml
+runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04-arm' || 'swiftvm-linux' }}
+```
+
+## When a job doesn't run
+
+| What you see | What to do |
+| --- | --- |
+| The job stays queued on GitHub, and nothing is printed | Compare its `runs-on` with the [labels](#options) |
+| `waits, because …` | It starts by itself once there is room |
+| `didn't work out` | Another copy is tried, up to three for a job. Make a machine from the template and see whether it starts |
+| The runner ended without a job | Read what it printed, in `logs/runners` in the [data folder](../user-guide/settings.md#files). The last 20 logs are kept |
+| GitHub no longer takes the sign-in | Running jobs finish. Sign in again and restart the command |
+
+Machines named `swiftvm-linux-…`, `swiftvm-macos-…` or `swiftvm-windows-…` are
+such copies. If SwiftVM is cut off, it deletes them the next time it starts.

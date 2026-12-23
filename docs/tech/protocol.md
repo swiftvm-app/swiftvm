@@ -273,6 +273,7 @@ empty string when supplying a template.
 | `job` | `machine string`, `job Job` | Summary, then [job frames](#job-frames). Requires connected guest tools offering that operation. |
 | `control` | `machine string`, `control ControlCall` | Summary, then a [desktop outcome](#desktop-control) in job frames. Send nothing after the request. |
 | `subscribe` | — | Ack, then one [state event](#state-stream) per line. Use a separate connection for commands. |
+| `serve-runners` | `runner RunnerRequest` | Ack, then one [runner event](#github-runners) per line. Send `{"finish":true}` as a line to take no new jobs. Closing the connection ends running jobs. |
 
 Both `job` and `control` require a running, unlocked guest with automation
 allowed. Closing the connection requests cancellation. A stream failure
@@ -359,6 +360,23 @@ Each Part has `id string`, `role string`, `identifier string?`, `name string?`,
 `permission` outputs JSON with `isAllowed bool`, `scale double` (pixels per
 point), `settings [int]?` and `sheet [int]?`. These rectangles and tree
 bounds give left, top, width and height in display pixels.
+
+## GitHub runners
+
+RunnerRequest has `repositories [Repository]` and `token string?`, a GitHub
+token that the daemon keeps in memory only.
+
+| Repository field | Contents |
+| --- | --- |
+| `name string` | `owner/repo` on github.com |
+| `templates map<string>` | A template's name or UUID by system: `linux`, `macOS` or `windows` |
+| `allowsForks bool?` | Run jobs from forks and from events outsiders can influence. Default false |
+| `workflows [string]?` | Run only these workflow files, such as `.github/workflows/ci.yml`. Default all |
+
+An event has `date date`, `message string`, `isProblem bool?` and
+`ended int32?`. Only the last event has `ended`, the status for the client to
+exit with. What keeps the daemon from starting comes as such an event too, not
+in the reply. Messages can contain names from the repository.
 
 ## Desktop control
 
@@ -595,6 +613,7 @@ omit `ssh.identityFile` even in snapshots and templates. Apply edits through
 | `clipboard Clipboard`, `automation AutomationConfiguration` | Clipboard has `isShared bool` and `includesAcceleratedLinux bool`. AutomationConfiguration has `isAllowed bool`. |
 | `boot Boot`, `usb USBConfiguration` | Boot has `secureBoot bool`, `rosetta bool`, `nestedVirtualization bool`, `tpm bool`. USBConfiguration has `autoConnect [DeviceRule]`. |
 | `ssh SSH` | `alias string`, `user string`, `port u16`, `identityFile path?` |
+| `isRunnerCopy bool` | Default false. The machine was made for a GitHub job. The daemon deletes it after the job, or when it next starts. A clone or a template of it has false. |
 | `installation Installation` | `attachesSeedImage bool`, `isProvisioned bool`, `hasHostTimeZone bool`, `hasReportedSetupFailure bool`, `hasDisplayDriver bool`, `hasAcceleratedDisplayDriver bool`, `setupMedia [uuid]` |
 
 ## Conformance fixtures

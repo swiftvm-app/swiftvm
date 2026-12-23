@@ -83,7 +83,7 @@ import Testing
     }
 
     @Test func requestsThatOpenAStream() throws {
-        #expect(ControlRequest.Command.allCases.filter(\.opensStream) == [.subscribe, .console, .vsock, .job, .control])
+        #expect(ControlRequest.Command.allCases.filter(\.opensStream) == [.subscribe, .console, .vsock, .job, .control, .serveRunners])
         try checkFixture("Subscribe", ControlRequest(command: .subscribe))
     }
 

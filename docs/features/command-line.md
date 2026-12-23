@@ -229,6 +229,7 @@ See [Automation](automation.md#what-works-where) for guest requirements.
 | `control <machine> allow --password <password>` | Have a macOS guest [let the guest tools read its screen](automation.md#macos-guests), once. Quick Create does it by itself |
 | `automation <machine> on\|off` | Enable or disable `exec`, `cp`, and `control`. See [Automation](automation.md#turning-it-off) |
 | `lock <machine> on\|off` | Lock a macOS guest against your Mac, or unlock it with `--password <password>` or `--password-stdin`. See [Locking a machine](automation.md#locking-a-machine) |
+| `runner serve <owner/repo>... --linux <template>` | Run a repository's [GitHub Actions jobs](github-runners.md) in copies of a template, until Ctrl-C |
 | `mcp` | Serve all of this to AI agents as a [Model Context Protocol server](automation.md#mcp) |
 | `skill [install [--to <folder>]]` | Print [what an AI agent needs to know](automation.md#for-ai-agents), or install it as a skill |
 

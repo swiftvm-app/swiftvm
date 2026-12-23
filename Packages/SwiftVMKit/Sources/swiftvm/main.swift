@@ -93,6 +93,18 @@ Usage: swiftvm <command> [arguments]
                                     taken while it was shut down
   rename-template <template> <new name>
   delete-template <template>        Move a template to the Trash. Machines made from it stay as they are
+  runner serve <owner/repo>... [--linux <template>] [--macos <template>] [--windows <template>]
+       [--allow-forks] [--workflow <file>]
+                                    Run the GitHub Actions jobs of these repositories until Ctrl-C, each in
+                                    a new copy of the template for its system that is deleted afterwards.
+                                    A job asks for one with runs-on: swiftvm-linux, swiftvm-macos or
+                                    swiftvm-windows. Signs in with GH_TOKEN, or else as `gh` does. The
+                                    first Ctrl-C lets running jobs finish, the second ends them.
+                                    With --allow-forks, anyone who can open a pull request can run code in
+                                    the copy, which reaches your home network. To decide run by run, have
+                                    GitHub ask for approval, in the repository's Settings > Actions > General.
+                                    With --workflow, which can be repeated, run only the jobs of that file,
+                                    such as ci.yml
   plug <machine> | unplug <machine> Plug the machine's network cable in, or pull it
   network-interfaces               List host interfaces available for bridging
   network <machine> shared         Use SwiftVM's shared NAT network (machine must be shut down)
@@ -184,6 +196,7 @@ Machines
   open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
+  runner serve                  Run GitHub Actions jobs in copies of templates
   resize, compression, share, unshare, attach, eject, usb, install-tools, automation, lock, share-clipboard
 
 Network
@@ -534,6 +547,9 @@ case "list", "ls":
 
 case "watch":
     Watch.run(arguments)
+
+case "runner":
+    Runner.run(arguments)
 
 case "stop", "shutdown-once":
     Stop.run(commandName, arguments)

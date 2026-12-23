@@ -36,6 +36,7 @@ For `create`, use `--managed-ssh-key` to avoid personal keys or `--ssh-identity 
 automation) or `--via power-button`. On timeout (124), check `swiftvm info box` before repeating.
 
 Take a snapshot before something you can't undo. Don't touch machines you weren't asked to use.
+`swiftvm runner serve` runs GitHub Actions jobs in copies of templates. Leave machines named `swiftvm-<system>-…` alone: they are such copies, deleted by themselves.
 
 ## Commands and files
 
