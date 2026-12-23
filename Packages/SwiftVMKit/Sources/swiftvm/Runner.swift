@@ -151,6 +151,8 @@ enum Runner {
         guard let connection else { fail(response.error ?? "The command failed.") }
         let template = "runner-\(request.system.lowercased())"
         var machine: String?
+        /// The template that had the name when the build began.
+        var replaced: UUID?
         var step = ""
         var said = ""
         func say(_ text: String) throws {
@@ -158,8 +160,11 @@ enum Runner {
             said = text
             try ControlSocket.writeLine(Data("\(time.string(from: Date()))  \(ShownText.line(text, limit: 500))".utf8), to: STDOUT_FILENO)
         }
-        func show(_ runners: RunnerSnapshot?) throws {
-            guard let image = runners?.images.first(where: { $0.system == request.system }) else {
+        func show(_ host: HostSnapshot) throws {
+            let saved = host.templates.first { $0.template.name.lowercased() == template }?.template.id
+            guard let image = host.runners?.images.first(where: { $0.system == request.system }) else {
+                // A build that failed is no longer shown once its machine is deleted.
+                guard let saved, saved != replaced else { fail("The template “\(template)” wasn't built.") }
                 try say("The template “\(template)” is ready")
                 exit(0)
             }
@@ -167,6 +172,7 @@ enum Runner {
             if machine == nil {
                 try say("Building “\(template)” in the machine “\(image.machine)”. Ctrl-C leaves it running, and deleting the machine calls it off")
             }
+            if machine == nil { replaced = saved }
             machine = image.machine
             // The rest of the host's state changes meanwhile.
             guard image.step != step else { return }
@@ -181,9 +187,9 @@ enum Runner {
         while let line = ControlSocket.readLine(from: connection) {
             switch try StateEvent.read(line) {
             case .snapshot(let snapshot):
-                try show(snapshot.host.runners)
+                try show(snapshot.host)
                 try snapshot.creations.forEach(show)
-            case .host(let host): try show(host.runners)
+            case .host(let host): try show(host)
             case .creation(let creation): try show(creation)
             default: break
             }

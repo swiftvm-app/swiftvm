@@ -146,8 +146,12 @@ actor RunnerGitHub {
         }
         var runs: [Int: RunnerRun] = [:]
         for status in ["queued", "in_progress"] {
-            let listed: Runs = try await get("/actions/runs", ["status": status, "per_page": "100"], needing: Self.actions)
-            for run in listed.workflow_runs { runs[run.id] = run }
+            // The newest come first, a hundred at a time, and GitHub lists a thousand at most.
+            for page in 1...10 {
+                let listed: Runs = try await get("/actions/runs", ["status": status, "per_page": "100", "page": "\(page)"], needing: Self.actions)
+                for run in listed.workflow_runs { runs[run.id] = run }
+                if listed.workflow_runs.count < 100 { break }
+            }
         }
         var found: [(RunnerRun, RunnerJob)] = []
         for run in runs.values.sorted(by: { $0.id < $1.id }) {

@@ -1,4 +1,5 @@
 import Foundation
+import SSHIntegration
 import SwiftVMProtocol
 import Testing
 import VMControl
@@ -14,6 +15,7 @@ import VMCore
         host = try MachineHost(
             qemuInstallation: nil, guestAgentProgram: nil,
             ownership: LibraryOwnership(socketURL: directory.appending(path: "control.sock")), defaultsDomain: nil,
+            sshWriter: SSHConfigWriter(generatedConfigURL: directory.appending(path: "ssh_config"), userConfigURL: directory.appending(path: ".ssh/config")),
             scriptsDirectory: directory.appending(path: "Scripts")
         )
         host.library.onChange = nil
@@ -73,5 +75,20 @@ import VMCore
         #expect(problem == nil)
         #expect(host.templates.templates.map(\.name) == ["runner-linux"] && host.templates.templates.map(\.id) != [old.id])
         #expect(host.library.machines.map(\.name) == ["Own"])
+    }
+
+    @Test func aNewImageHasTheNameBeforeTheOldOneGoes() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = try await host.templates.save(machine("Own"), named: "runner-linux")
+        // A copy that is being made keeps the old one from being deleted.
+        let building = try await host.templates.whileUsing(old) {
+            let building = Task { try await build(replaces: true) { [self] _, _, name, _ in try machine(name) } }
+            while host.templates.templates.first(where: { $0.name == "runner-linux" })?.id == old.id {
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            return building
+        }
+        #expect(try await building.value == nil)
+        #expect(host.templates.templates.map(\.name) == ["runner-linux"])
     }
 }

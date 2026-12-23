@@ -640,7 +640,7 @@ omit `ssh.identityFile` even in snapshots and templates. Apply edits through
 | `clipboard Clipboard`, `automation AutomationConfiguration` | Clipboard has `isShared bool` and `includesAcceleratedLinux bool`. AutomationConfiguration has `isAllowed bool`. |
 | `boot Boot`, `usb USBConfiguration` | Boot has `secureBoot bool`, `rosetta bool`, `nestedVirtualization bool`, `tpm bool`. USBConfiguration has `autoConnect [DeviceRule]`. |
 | `ssh SSH` | `alias string`, `user string`, `port u16`, `identityFile path?` |
-| `isRunnerCopy bool` | Default false. The machine was made for a GitHub job. The daemon deletes it after the job, or when it next starts. A clone or a template of it has false, and so does a machine that was moved or added from elsewhere. |
+| `isRunnerCopy bool` | Default false. The machine was made for a GitHub job. The daemon deletes it after the job, or when it next starts. A clone has false, and so do a machine made from a template of it and one that was moved or added from elsewhere. |
 | `installation Installation` | `attachesSeedImage bool`, `isProvisioned bool`, `hasHostTimeZone bool`, `hasReportedSetupFailure bool`, `hasDisplayDriver bool`, `hasAcceleratedDisplayDriver bool`, `setupMedia [uuid]` |
 
 ## Conformance fixtures

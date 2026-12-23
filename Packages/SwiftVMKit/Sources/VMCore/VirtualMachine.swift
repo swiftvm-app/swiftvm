@@ -854,6 +854,7 @@ public final class VirtualMachine: Identifiable {
     private func performStart(inRecovery: Bool = false, carryingOn: Bool = false, retaining claim: PackageOwnership? = nil) async {
         guard state == .stopped || state == .suspended, isStartAllowed() else { return }
         let restoring = state == .suspended
+        startFailure = nil
         let ownership: PackageOwnership
         do {
             if let claim {
@@ -870,12 +871,12 @@ public final class VirtualMachine: Identifiable {
                 try ownership.requireRuntimeResource(bundle.efiVariableStoreURL.lastPathComponent)
             }
         } catch {
+            startFailure = error
             // Contention or a stale view says nothing about whether saved memory can be resumed.
             report(error, title: "Couldn't start “\(name)”")
             return
         }
         lastError = nil
-        startFailure = nil
         state = restoring ? .restoring : .starting
         runtimeOwnership = ownership
         do {

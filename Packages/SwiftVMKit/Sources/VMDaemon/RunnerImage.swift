@@ -72,17 +72,25 @@ final class RunnerImages {
         let old = request.replaces == true ? host.templates.templates.first { $0.name.lowercased() == name } : nil
         // Until the new one is whole, jobs go on in copies of the old one.
         let new = try await host.saveTemplate(of: machine, named: old == nil ? name : host.templates.availableName(from: name))
+        let oldName = host.templates.availableName(from: name)
         if let old {
             do {
-                try await remove(old)
+                try host.templates.rename(old, to: oldName)
+                try host.templates.rename(new, to: name)
             } catch {
+                try host.templates.rename(old, to: name)
                 try host.templates.remove(new, movingToTrash: false)
                 throw error
             }
-            try host.templates.rename(new, to: name)
         }
         try host.library.remove(machine, movingToTrash: false)
         host.sshWriter.forgetHostKey(for: machine.configuration.ssh.alias)
+        guard let old else { return }
+        do {
+            try await remove(old)
+        } catch {
+            throw RunnerProblem("The new “\(name)” is ready, but the old one is still there as “\(oldName)”: \(error.localizedDescription)")
+        }
     }
 
     /// Deletes the template that was replaced, once no machine is being made from it. Nothing says when that

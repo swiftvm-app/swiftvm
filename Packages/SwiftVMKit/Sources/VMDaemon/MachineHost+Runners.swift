@@ -127,7 +127,8 @@ extension MachineHost: RunnerMachines {
         let wait = "command -v cloud-init > /dev/null && cloud-init status --wait > /dev/null; exit 0"
         while ContinuousClock.now < deadline {
             // This one may be cut off as well, and is run again then.
-            if (try? await machine.collect(.exec(Self.runnerCommand(["/bin/sh", "-c", wait], in: machine)), patience: 600)) != nil { return true }
+            let patience = (deadline - .now) / .seconds(1)
+            if (try? await machine.collect(.exec(Self.runnerCommand(["/bin/sh", "-c", wait], in: machine)), patience: patience)) != nil { return true }
             guard machine.state == .running else { throw RunnerProblem("it stopped while it was starting") }
             try await Task.sleep(for: .milliseconds(500))
         }
@@ -144,10 +145,13 @@ extension MachineHost: RunnerMachines {
             guard machine.state.isActive || machine.isRestartPending || machine.activity != nil else { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        // Someone may have moved it while it ran. The library looks into that once it has stopped.
-        if !FileManager.default.fileExists(atPath: place.path) { library.load() }
         try await onceReleased {
+            // Someone may have moved it while it ran. The library looks into that once it has stopped, and
+            // can only take the mark off it when its files are released.
+            let isMissing = !FileManager.default.fileExists(atPath: place.path)
+            if isMissing { library.load() }
             guard machine.bundle.url.path == place.path else { throw RunnerProblem("it was moved, so it stays") }
+            if isMissing, library.machine(id: id) != nil { throw PackageOwnership.Problem.inUse }
             try deleteRunnerCopy(machine)
         }
     }

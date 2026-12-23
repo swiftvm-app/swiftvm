@@ -92,6 +92,23 @@ import VMCore
         #expect(!FileManager.default.fileExists(atPath: copy.bundle.url.path))
     }
 
+    @Test func aCopyThatWasRenamedStaysOnceQEMULetsGoOfIt() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await host.templates.save(machine("Original"), named: "CI")
+        let id = try await host.makeRunnerCopy(of: "CI", named: "swiftvm-linux-7f3a9c")
+        let copy = try #require(host.library.machine(id: id))
+        var claim: PackageOwnership? = try PackageOwnership(in: copy.bundle, configuration: copy.configuration)
+        let kept = directory.appending(path: "Machines/Kept.swiftvm")
+        try FileManager.default.moveItem(at: copy.bundle.url, to: kept)
+        let deletion = Task { try await host.deleteRunnerCopy(id) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(claim != nil && host.library.machine(id: id) != nil)
+        claim = nil
+        await #expect(throws: RunnerProblem.self) { try await deletion.value }
+        #expect(try !VMBundle(url: kept).loadConfiguration().isRunnerCopy)
+        #expect(copy.bundle.url.path == kept.path && host.library.machine(id: id) === copy)
+    }
+
     @Test func aTemplateThatCannotRunJobsIsRefused() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         try await host.templates.save(machine("Closed") { $0.automation.isAllowed = false }, named: "Closed")

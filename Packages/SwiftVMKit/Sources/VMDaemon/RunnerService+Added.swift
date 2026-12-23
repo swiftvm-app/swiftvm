@@ -92,10 +92,17 @@ extension RunnerService {
     }
 
     /// Serves a repository no longer. A job of it that is running finishes. Returns whether there is one.
+    ///
+    /// Can be called again when the token couldn't be deleted.
     func remove(_ name: String) async throws -> Bool {
         try beginChange(of: name)
         defer { changing.remove(name.lowercased()) }
-        guard added.repository(named: name) != nil else { throw RunnerProblem("“\(name)” isn't among the repositories that were added") }
+        guard added.repository(named: name) != nil else {
+            guard try await keychain.read(name) != nil else { throw RunnerProblem("“\(name)” isn't among the repositories that were added") }
+            try await keychain.save(nil, name)
+            try updateLogin()
+            return false
+        }
         var list = added
         list.remove(name)
         try list.save(in: directory)
@@ -106,7 +113,7 @@ extension RunnerService {
         do {
             try await keychain.save(nil, name)
         } catch {
-            throw RunnerProblem("“\(name)” is no longer served, but its token is still in the keychain. \(error.localizedDescription)")
+            throw RunnerProblem("“\(name)” is no longer served, but its token is still in the keychain. Remove it again to delete that too. \(error.localizedDescription)")
         }
         try login.get()
         return session.map { copies(of: $0).contains { $0.stage == .running } } ?? false

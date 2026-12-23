@@ -69,6 +69,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ? "Suspend saves their state so they pick up where they left off."
             : "At least one virtual machine can't be suspended."
         alert.informativeText += " Shut Down turns them off without saving state. A virtual machine without guest tools stops at once."
+        if active.contains(where: \.configuration.isRunnerCopy) {
+            alert.informativeText += " Either way, GitHub jobs that are running end, and the copies they run in are deleted."
+        }
         if active.contains(where: { !$0.usbDevices.isEmpty }) {
             alert.informativeText += " Suspending or shutting down returns their USB devices to this Mac."
         }

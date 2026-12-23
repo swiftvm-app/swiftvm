@@ -424,6 +424,7 @@ final class RunnerService {
             // There may be another token by now.
             if github === source.github { signInRefused(of: source) }
         } catch let error as RunnerGitHubError {
+            guard github === source.github else { return }
             source.failed(error, now: time.now())
         } catch {
             return

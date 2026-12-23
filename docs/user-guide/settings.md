@@ -89,7 +89,7 @@ for Windows guests.
 | `~/Library/Application Support/SwiftVM/templates.json` | Where templates are kept, once you have chosen another folder for them |
 | `~/Library/Application Support/SwiftVM/ssh_config` | The SSH configuration SwiftVM generates |
 | `~/Library/Application Support/SwiftVM/known_hosts` | The guests' SSH host keys |
-| `~/Library/Application Support/SwiftVM/logs/runners/` | What the runners of the last 20 [GitHub jobs](../features/github-runners.md) printed |
+| `~/Library/Application Support/SwiftVM/logs/runners/` | What the last 20 runners for [GitHub jobs](../features/github-runners.md) printed, up to 1 MB of each. A runner that got no job counts too |
 | `~/Library/Caches/SwiftVM/Downloads/` | Cached guest images, installers, and drivers, unless you [keep them elsewhere](#storage) |
 | `~/.ssh/swiftvm_ed25519` | The SSH key SwiftVM makes if you have none |
 | `/usr/local/bin/swiftvm` | The link **Install Command Line Tool…** makes |

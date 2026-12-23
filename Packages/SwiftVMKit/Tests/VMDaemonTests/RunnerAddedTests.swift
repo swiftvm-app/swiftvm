@@ -1,5 +1,6 @@
 import Foundation
 import SwiftVMProtocol
+import Synchronization
 import Testing
 @testable import VMDaemon
 
@@ -152,6 +153,18 @@ import Testing
         #expect(!next.isServing)
     }
 
+    @Test func aTokenThatCouldNotBeDeletedGoesWithTheNextRemoval() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await add()
+        keychain.problem.withLock { $0 = RunnerProblem("The keychain is locked") }
+        await #expect(throws: RunnerProblem.self) { try await service.remove("owner/repo") }
+        #expect(!keychain.tokens.withLock { $0.isEmpty })
+        keychain.problem.withLock { $0 = nil }
+        #expect(try await !service.remove("owner/repo"))
+        #expect(keychain.tokens.withLock { $0.isEmpty })
+        await #expect(throws: RunnerProblem.self) { try await service.remove("owner/repo") }
+    }
+
     // MARK: Whose jobs run
 
     @Test func turningForksOffCountsForACopyThatIsAskedAlready() async throws {
@@ -218,6 +231,31 @@ import Testing
         try await add()
         #expect(shown?.problems.isEmpty == true)
         _ = await registeredCopy(2)
+    }
+
+    @Test func whatGitHubSaysToAnOldTokenIsNotHeldAgainstTheNewOne() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (github, machines) = (github, machines)
+        let isHeld = Mutex(false)
+        let isAsked = Mutex(false)
+        let service = RunnerService(machines: machines, directory: directory, keychain: keychain.keychain, time: clock.time) { repository, token in
+            guard token == "old" else { return github.client(repository) }
+            return RunnerGitHub(repository: repository, token: token, send: { request in
+                guard isHeld.withLock({ $0 }) else { return try github.answer(request) }
+                isAsked.withLock { $0 = true }
+                // Until the question is called off, for the sake of the new token.
+                try? await Task.sleep(for: .seconds(30))
+                return (Data(), HTTPURLResponse(url: request.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+            })
+        }
+        let repository = RunnerRepository(name: "owner/repo", templates: ["linux": "CI Linux"])
+        _ = try await service.add(repository, token: "old")
+        await until { clock.isAwaited(.seconds(15)) }
+        isHeld.withLock { $0 = true }
+        await untilSeen { isAsked.withLock { $0 } }
+        _ = try await service.add(repository, token: "new")
+        await settle()
+        #expect(service.snapshot.repositories.first?.problems.isEmpty == true)
     }
 
     @Test func oneRefusalIsAskedAboutAgainAndNoJobIsTakenMeanwhile() async throws {

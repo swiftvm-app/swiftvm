@@ -139,6 +139,9 @@ nonisolated struct RunnerForm: Identifiable, Equatable {
     var allowsForks = false
     var workflows = ""
     var token = ""
+    /// The workflow files that are saved. A name may have a comma in it, so they go back as they are unless
+    /// someone changes how they are shown.
+    private var savedWorkflows: [String] = []
 
     /// A new one starts with the templates that the command line would use too.
     init(templates: [VMTemplate]) {
@@ -155,13 +158,19 @@ nonisolated struct RunnerForm: Identifiable, Equatable {
         name = settings.name
         for family in GuestFamily.allCases { templates[family] = settings.templates[family.rawValue] }
         allowsForks = settings.allowsForks
-        workflows = settings.workflows.map { String($0.split(separator: "/").last ?? "") }.joined(separator: ", ")
+        savedWorkflows = settings.workflows
+        workflows = Self.shown(settings.workflows)
+    }
+
+    private static func shown(_ workflows: [String]) -> String {
+        workflows.map { String($0.split(separator: "/").last ?? "") }.joined(separator: ", ")
     }
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
     private var trimmedToken: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var workflowFiles: [String] {
-        workflows.split { $0 == "," || $0.isNewline }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard workflows != Self.shown(savedWorkflows) else { return savedWorkflows }
+        return workflows.split { $0 == "," || $0.isNewline }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     /// What is wrong with what was typed. What is only missing keeps `request` from being there.

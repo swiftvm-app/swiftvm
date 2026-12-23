@@ -107,7 +107,8 @@ final class FakeGitHub: Sendable {
                 let status = states.contains("in_progress") ? "in_progress" : states.contains("queued") ? "queued" : "completed"
                 return status == query["status"]
             }
-            return (200, ["total_count": runs.count, "workflow_runs": runs.map(json)])
+            let (page, count) = (Int(query["page"] ?? "1")!, Int(query["per_page"]!)!)
+            return (200, ["total_count": runs.count, "workflow_runs": runs.dropFirst((page - 1) * count).prefix(count).map(json)])
         case ("GET", _, 3) where path[1] == "runs":
             guard let run = state.runs.first(where: { String($0.id) == path[2] }) else { return (404, nil) }
             return (200, json(run))

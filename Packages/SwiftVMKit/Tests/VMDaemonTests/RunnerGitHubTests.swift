@@ -36,6 +36,14 @@ import Testing
         #expect(try await github.client().jobs(ofRun: 7).map(\.id) == Array(1...230))
     }
 
+    @Test func aRunBehindHundredsOfOthersIsFound() async throws {
+        github.change { state in
+            state.runs = (1...230).map { .init(id: $0) }
+            state.jobs = [.init(id: 1, run: 230)] + (1...229).map { .init(id: $0 + 1, run: $0) }
+        }
+        #expect(try await github.client().openJobs().contains { $0.job.id == 1 })
+    }
+
     @Test func aRunThatIsGoneHasNoJobsUnlessTheRepositoryIsGoneToo() async throws {
         let client = github.client()
         #expect(try await client.jobs(ofRun: 7).isEmpty)

@@ -15,8 +15,10 @@ export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
 printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 snap refresh --hold
+# One that is reading the package lists would make the update below fail at once.
+systemctl stop apt-daily.service
 
-# An update that had already begun is waited for.
+# An upgrade that had already begun is waited for.
 apt="apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
 $apt update
 $apt full-upgrade
