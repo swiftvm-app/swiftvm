@@ -114,7 +114,8 @@ A changed option also counts for a copy that is still waiting for its job. A
 job that is running goes on.
 
 A repository is served by its name. After you rename or transfer it on GitHub,
-remove it here and add it again.
+remove it here and add it again with the same options. `swiftvm runner remove`
+forgets them, so note them first.
 
 `swiftvm quit` and `swiftvm daemon stop` are refused while a job runs. Serving
 goes on when SwiftVM starts again.
