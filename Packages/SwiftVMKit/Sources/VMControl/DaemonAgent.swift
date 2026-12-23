@@ -52,8 +52,17 @@ public struct DaemonAgent {
         if job.customHome {
             properties["EnvironmentVariables"] = [ControlPaths.homeEnvironmentKey: directory.path]
         }
+        // Repositories that were added are served whether or not anything of SwiftVM is opened. Without
+        // one the daemon runs only while something needs it.
+        if let runners = try? RunnerSettings(directory: directory), !runners.repositories.isEmpty {
+            properties["RunAtLoad"] = true
+            properties["KeepAlive"] = ["Crashed": true]
+        }
         return properties
     }
+
+    /// Where macOS looks for what to run at login. Tests have a folder of their own.
+    var agents = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents")
 
     package static var current: Self {
         get throws {
@@ -125,17 +134,22 @@ public struct DaemonAgent {
         return (program, pid, hasDisplay)
     }
 
-    private func install() throws -> URL {
+    /// Writes the job for launchd, unless it is there as it should be. launchd reads it at the next login,
+    /// or when the job is loaded, so a daemon can do this to its own without being stopped.
+    @discardableResult
+    package func install() throws -> URL {
         let files = FileManager.default
-        let agents = files.homeDirectoryForCurrentUser.appending(path: "Library/LaunchAgents")
         let plist = agents.appending(path: "\(label).plist")
         try files.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try files.createDirectory(at: agents, withIntermediateDirectories: true)
         let installed = NSDictionary(contentsOf: plist)
         let arguments = installed?["ProgramArguments"] as? [String]
         let services = installed?["MachServices"] as? [String: Bool]
-        if arguments?.first != program || services?[displayService] != true {
-            try PropertyListSerialization.data(fromPropertyList: propertyList, format: .xml, options: 0).write(to: plist, options: .atomic)
+        let properties = propertyList
+        if arguments?.first != program || services?[displayService] != true
+            || installed?["RunAtLoad"] as? Bool != properties["RunAtLoad"] as? Bool
+            || installed?["KeepAlive"] as? [String: Bool] != properties["KeepAlive"] as? [String: Bool] {
+            try PropertyListSerialization.data(fromPropertyList: properties, format: .xml, options: 0).write(to: plist, options: .atomic)
         }
 
         return plist

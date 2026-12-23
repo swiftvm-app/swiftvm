@@ -152,6 +152,32 @@ import VMCore
         await host.runners.shutDown()
     }
 
+    @Test func aRepositoryInTheBackgroundKeepsTheDaemonFromExitingByItselfAndNotFromQuitting() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await host.templates.save(machine("Original"), named: "CI")
+        let idle = DaemonIdleMonitor(host: host)
+        // An idle daemon would exit in five minutes, and the tests with it.
+        defer { idle.connectionChanged(opened: true) }
+        idle.observeHost()
+        #expect(idle.deadline != nil)
+        _ = try await host.runners.add(RunnerRepository(name: "owner/repo", templates: ["linux": "CI"]), token: FakeGitHub.token)
+        while idle.deadline != nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(host.hostSnapshot().runners?.repositories.map(\.settings.name) == ["owner/repo"])
+
+        #expect(host.quitUnattended(cancellingCreations: false) == nil)
+        host.cancelUnattendedQuit()
+        github.change { state in
+            state.runs.append(.init(id: 1))
+            state.jobs.append(.init(id: 1, run: 1))
+        }
+        _ = try await host.runners.add(RunnerRepository(name: "owner/repo", templates: ["linux": "CI"]), token: FakeGitHub.token)
+        while host.runners.copies.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(host.quitUnattended(cancellingCreations: false)?.contains("GitHub job") == true)
+
+        _ = try await host.runners.remove("owner/repo")
+        while idle.deadline == nil { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
     @Test func aSignalDeletesACopyAndSuspendsTheOthers() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let own = try machine("Own")

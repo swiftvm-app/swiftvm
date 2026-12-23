@@ -22,6 +22,8 @@ public enum MachineDaemon {
         }
         try host.startControlServer(connectionChanged: idle.connectionChanged)
         let displays = try DisplayListener(service: DaemonAgent.current.displayService, host: host)
+        host.runners.onAddedChange = { try DaemonAgent.current.install() }
+        host.runners.resume()
         idle.observeHost()
         withExtendedLifetime((signals, displays)) { application.run() }
     }
