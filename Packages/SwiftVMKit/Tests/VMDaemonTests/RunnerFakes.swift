@@ -24,6 +24,8 @@ final class FakeGitHub: Sendable {
         var runner: String?
     }
 
+    typealias Failure = @Sendable () throws -> (status: Int, headers: [String: String], body: String)?
+
     struct State {
         var visibility = "private"
         var runs: [Run] = []
@@ -32,8 +34,8 @@ final class FakeGitHub: Sendable {
         var runners: [String: Int] = [:]
         /// Everything that was ever registered, in order.
         var registered: [String] = []
-        /// Answers with this instead, whatever is asked.
-        var failure: (@Sendable () throws -> (status: Int, headers: [String: String], body: String))?
+        /// Answers with this instead, whatever is asked, unless it returns `nil`.
+        var failure: Failure?
         var requests: [URLRequest] = []
         var answeredNotModified = 0
     }
@@ -51,8 +53,7 @@ final class FakeGitHub: Sendable {
     func answer(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
         try state.withLock { state in
             state.requests.append(request)
-            if let failure = state.failure {
-                let (status, headers, body) = try failure()
+            if let (status, headers, body) = try state.failure?() {
                 return Self.response(to: request, status, headers, Data(body.utf8))
             }
             let (status, value) = Self.route(request, &state)
