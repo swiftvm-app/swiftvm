@@ -104,7 +104,14 @@ Usage: swiftvm <command> [arguments]
                                     the copy, which reaches your home network. To decide run by run, have
                                     GitHub ask for approval, in the repository's Settings > Actions > General.
                                     With --workflow, which can be repeated, run only the jobs of that file,
-                                    such as ci.yml
+                                    such as ci.yml. Without a template, use those called runner-linux,
+                                    runner-macos and runner-windows
+  runner add <owner/repo> [the options of serve]
+                                    Serve this repository in the background from now on, also after you log
+                                    in again. Its token goes into your login keychain. Repeat it to replace
+                                    the options and the token
+  runner remove <owner/repo>        Stop serving it. A running job finishes first
+  runner status                     Show the repositories that were added, their jobs and what is wrong
   plug <machine> | unplug <machine> Plug the machine's network cable in, or pull it
   network-interfaces               List host interfaces available for bridging
   network <machine> shared         Use SwiftVM's shared NAT network (machine must be shut down)
@@ -196,7 +203,7 @@ Machines
   open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
-  runner serve                  Run GitHub Actions jobs in copies of templates
+  runner                        Run GitHub Actions jobs in copies of templates
   resize, compression, share, unshare, attach, eject, usb, install-tools, automation, lock, share-clipboard
 
 Network

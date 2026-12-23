@@ -3,38 +3,67 @@ import GuestChannel
 import SwiftVMProtocol
 import VMControl
 
-/// `swiftvm runner serve`: has the daemon run the GitHub Actions jobs of repositories, for as long as this runs.
+/// `swiftvm runner`: has the daemon run the GitHub Actions jobs of repositories, for as long as `serve`
+/// runs, or in the background for those that are added.
 enum Runner {
     struct ParseError: Error, LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
 
-    static let usage = "Usage: swiftvm runner serve <owner/repo>... --linux|--macos|--windows <template> [--allow-forks] [--workflow <file>]"
+    enum Call: Equatable {
+        case serve([RunnerRepository])
+        case add(RunnerRepository)
+        case remove(String)
+        case status
+    }
+
+    static let usage = """
+        Usage: swiftvm runner serve <owner/repo>... [--linux|--macos|--windows <template>] [--allow-forks] [--workflow <file>]
+               swiftvm runner add <owner/repo> [the same options]
+               swiftvm runner remove <owner/repo>
+               swiftvm runner status
+        """
 
     static func run(_ arguments: [String]) {
         do {
-            let repositories = try parse(arguments)
-            guard let token = token() else {
-                fail("Sign in to GitHub first: run `gh auth login`, or set GH_TOKEN to a token that can administer the repository.")
+            switch try parse(arguments) {
+            case .serve(let repositories):
+                let runner = RunnerRequest(repositories: repositories, token: token())
+                let (response, connection) = try client(offering: .serveRunners).openStream(.init(command: .serveRunners, runner: runner))
+                guard let connection else { fail(response.error ?? "The command failed.") }
+                let interrupts = stopOnInterrupt(connection)
+                try withExtendedLifetime(interrupts) { try show(from: connection) }
+            case .add(let repository):
+                try change(.addRunner, RunnerRequest(repositories: [repository], token: token()))
+            case .remove(let name):
+                try change(.removeRunner, RunnerRequest(repositories: [RunnerRepository(name: name, templates: [:])]))
+            case .status:
+                try showStatus()
             }
-            let client = ControlClient.commandLine
-            guard try client.send(.hello(name: "swiftvm")).hello?.offers(ControlRequest.Command.serveRunners.rawValue) == true else {
-                fail("The SwiftVM that is running is older than this tool. Quit it with `swiftvm quit` and try again.")
-            }
-            let request = ControlRequest(command: .serveRunners, runner: RunnerRequest(repositories: repositories, token: token))
-            let (response, connection) = try client.openStream(request)
-            guard let connection else { fail(response.error ?? "The command failed.") }
-            let interrupts = stopOnInterrupt(connection)
-            try withExtendedLifetime(interrupts) { try show(from: connection) }
         } catch {
             fail(error.localizedDescription)
         }
     }
 
-    static func parse(_ arguments: [String]) throws -> [RunnerRepository] {
+    private static func client(offering command: ControlRequest.Command) throws -> ControlClient {
+        let client = ControlClient.commandLine
+        guard try client.send(.hello(name: "swiftvm")).hello?.offers(command.rawValue) == true else { fail(tooOld) }
+        return client
+    }
+
+    private static let tooOld = "The SwiftVM that is running is older than this tool. Quit it with `swiftvm quit` and try again."
+
+    private static func change(_ command: ControlRequest.Command, _ request: RunnerRequest) throws {
+        let response = try client(offering: command).send(ControlRequest(command: command, runner: request))
+        guard response.ok else { fail(response.error ?? "The command failed.") }
+        if let note = response.note { print(ShownText.line(note, limit: 500)) }
+    }
+
+    static func parse(_ arguments: [String]) throws -> Call {
         var options = arguments.makeIterator()
-        guard options.next() == "serve" else { throw ParseError(message: usage) }
+        guard let command = options.next(), ["serve", "add", "remove", "status"].contains(command) else { throw ParseError(message: usage) }
+        let takesOptions = command == "serve" || command == "add"
         var names: [String] = []
         var settings = RunnerRepository(name: "", templates: [:])
         while let argument = options.next() {
@@ -43,14 +72,14 @@ enum Runner {
                 return value
             }
             switch argument {
-            case "--linux", "--macos", "--windows":
+            case "--linux" where takesOptions, "--macos" where takesOptions, "--windows" where takesOptions:
                 let family = GuestFamily.allCases.first { "--\($0.rawValue.lowercased())" == argument }!
                 guard settings.templates.updateValue(try value(), forKey: family.rawValue) == nil else {
                     throw ParseError(message: "\(argument) can be given once: each system has one template.")
                 }
-            case "--allow-forks":
+            case "--allow-forks" where takesOptions:
                 settings.allowsForks = true
-            case "--workflow":
+            case "--workflow" where takesOptions:
                 let file = try value()
                 guard let path = RunnerRepository.workflowPath(file) else {
                     throw ParseError(message: "“\(file)” isn't a workflow file. Name one from .github/workflows, such as ci.yml.")
@@ -68,16 +97,57 @@ enum Runner {
                 throw ParseError(message: "Unknown option \(argument). \(usage)")
             }
         }
-        guard !names.isEmpty, !settings.templates.isEmpty else { throw ParseError(message: usage) }
-        return names.map { name in
+        let repositories = names.map { name in
             var repository = settings
             repository.name = name
             return repository
         }
+        switch command {
+        case "serve" where !names.isEmpty: return .serve(repositories)
+        case "add" where names.count == 1: return .add(repositories[0])
+        case "remove" where names.count == 1: return .remove(names[0])
+        case "status" where names.isEmpty: return .status
+        default: throw ParseError(message: usage)
+        }
     }
 
+    // MARK: Status
+
+    private static func showStatus() throws {
+        let (response, connection) = try ControlClient.commandLine.openStream(ControlRequest(command: .subscribe))
+        guard let connection else { fail(response.error ?? "The command failed.") }
+        defer { close(connection) }
+        // The first event has everything as it is now.
+        guard let line = ControlSocket.readLine(from: connection), case .snapshot(let snapshot)? = try StateEvent.read(line) else {
+            fail("SwiftVM stopped.")
+        }
+        guard let runners = snapshot.host.runners else { fail(tooOld) }
+        // Names of jobs and templates are other people's.
+        for line in lines(of: runners) { print(ShownText.line(line, limit: 500)) }
+    }
+
+    private static func lines(of runners: RunnerSnapshot) -> [String] {
+        if let problem = runners.problem { return [problem] }
+        guard !runners.repositories.isEmpty else { return ["No repository is served in the background. Add one with `swiftvm runner add <owner/repo>`."] }
+        return runners.repositories.flatMap { repository in
+            let labels = repository.settings.labels.joined(separator: ", ")
+            let state = repository.isRemoved ? "removed, finishes its last job" : !repository.jobs.isEmpty ? "at work" : "waiting for jobs"
+            var lines = ["\(repository.settings.name): \(state)\(labels.isEmpty ? "" : " (\(labels))")"]
+            lines += repository.jobs.map { "  \($0.name): \($0.isRunning ? "running in" : "starting") \($0.copy)" }
+            lines += repository.waiting.map { "  \($0)" }
+            if repository.queuedJobs > 0 { lines.append("  \(repository.queuedJobs == 1 ? "One job waits" : "\(repository.queuedJobs) jobs wait") for a copy") }
+            lines += repository.problems.map { "  Problem: \($0)" }
+            if let held = repository.heldBack {
+                lines.append("  Last job held back, \(held.date.formatted(date: .abbreviated, time: .shortened)): \(held.job), because \(held.reason). \(held.option) lets such jobs run")
+            }
+            return lines
+        }
+    }
+
+    // MARK: Serving
+
     /// What to sign in to GitHub with. It goes to the daemon in the request, and nowhere else.
-    private static func token() -> String? {
+    private static func token() -> String {
         if let token = ProcessInfo.processInfo.environment["GH_TOKEN"], !token.isEmpty { return token }
         let gh = Process()
         let output = Pipe()
@@ -86,11 +156,16 @@ enum Runner {
         gh.standardInput = FileHandle.nullDevice
         gh.standardOutput = output
         gh.standardError = FileHandle.nullDevice
-        guard (try? gh.run()) != nil else { return nil }
+        guard (try? gh.run()) != nil else { failSignIn() }
         let said = (try? output.fileHandleForReading.readToEnd()) ?? Data()
         gh.waitUntilExit()
         let token = String(decoding: said, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return gh.terminationStatus == 0 && !token.isEmpty ? token : nil
+        guard gh.terminationStatus == 0, !token.isEmpty else { failSignIn() }
+        return token
+    }
+
+    private static func failSignIn() -> Never {
+        fail("Sign in to GitHub first: run `gh auth login`, or set GH_TOKEN to a token that can administer the repository.")
     }
 
     /// The first Ctrl-C lets the jobs that run finish. The second ends this tool, and the jobs with it.

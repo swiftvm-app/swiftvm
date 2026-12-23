@@ -4,21 +4,22 @@ import Testing
 
 @Suite struct RunnerArgumentsTests {
     @Test func everyRepositoryGetsTheSameSettings() throws {
-        let parsed = try Runner.parse([
-            "serve", "owner/one", "--linux", "CI Linux", "--macos", "CI macOS", "Owner/two", "--allow-forks",
-            "--workflow", "ci.yml", "--workflow", ".github/workflows/release.yaml",
-        ])
-        #expect(parsed.map(\.name) == ["owner/one", "Owner/two"])
-        for repository in parsed {
-            #expect(repository.templates == [GuestFamily.linux.rawValue: "CI Linux", GuestFamily.macOS.rawValue: "CI macOS"])
-            #expect(repository.allowsForks)
-            #expect(repository.workflows == [".github/workflows/ci.yml", ".github/workflows/release.yaml"])
+        let options = ["--linux", "CI Linux", "--macos", "CI macOS", "--allow-forks", "--workflow", "ci.yml", "--workflow", ".github/workflows/release.yaml"]
+        let settings = { (name: String) in
+            RunnerRepository(
+                name: name, templates: [GuestFamily.linux.rawValue: "CI Linux", GuestFamily.macOS.rawValue: "CI macOS"],
+                allowsForks: true, workflows: [".github/workflows/ci.yml", ".github/workflows/release.yaml"]
+            )
         }
-        #expect(try Runner.parse(["serve", "owner/one", "--windows", "w"]).first?.allowsForks == false)
+        #expect(try Runner.parse(["serve", "owner/one"] + options + ["Owner/two"]) == .serve([settings("owner/one"), settings("Owner/two")]))
+        #expect(try Runner.parse(["add"] + options + ["owner/one"]) == .add(settings("owner/one")))
+        #expect(try Runner.parse(["add", "owner/one"]) == .add(RunnerRepository(name: "owner/one", templates: [:])))
+        #expect(try Runner.parse(["remove", "owner/one"]) == .remove("owner/one"))
+        #expect(try Runner.parse(["status"]) == .status)
     }
 
     @Test(arguments: [
-        [String](), ["serve"], ["list"], ["serve", "owner/repo"], ["serve", "--linux", "t"],
+        [String](), ["serve"], ["list"], ["serve", "--linux", "t"],
         ["serve", "owner", "--linux", "t"], ["serve", "owner/repo/more", "--linux", "t"],
         ["serve", "../repo", "--linux", "t"], ["serve", "owner/repo?x", "--linux", "t"],
         ["serve", "https://github.com/owner/repo", "--linux", "t"],
@@ -26,6 +27,7 @@ import Testing
         ["serve", "owner/repo", "--linux"], ["serve", "owner/repo", "--linux", "--allow-forks"],
         ["serve", "owner/repo", "--linux", "a", "--linux", "b"], ["serve", "owner/repo", "--linux", "t", "--public"],
         ["serve", "owner/repo", "--linux", "t", "--workflow", "../ci.yml"],
+        ["add"], ["add", "owner/one", "owner/two"], ["remove"], ["remove", "owner/one", "--allow-forks"], ["status", "owner/one"],
     ])
     func whatIsUnclearIsRefused(arguments: [String]) {
         #expect(throws: Runner.ParseError.self) { try Runner.parse(arguments) }
