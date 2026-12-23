@@ -93,7 +93,7 @@ enum RunnerGitHubError: Error, LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .signInRefused:
-            "GitHub refused the sign-in. Sign in again with `gh auth login`, or set GH_TOKEN to a token that is still valid"
+            "GitHub refused the token. Use one that is still valid. The command line takes it from GH_TOKEN or `gh auth login`"
         case .noAccess(let repository, let permission):
             "GitHub doesn't let this sign-in serve “\(repository)”. The token needs \(permission) on it"
         case .rateLimited(let time):

@@ -12,6 +12,8 @@ import Testing
         #expect(form.request == RunnerRequest(repositories: [RunnerRepository(name: "owner/repo", templates: ["linux": "runner-linux"])], token: "token"))
         form.templates[.linux] = nil
         #expect(form.request == nil)
+        form.name = "repo"
+        #expect(form.problem != nil)
     }
 
     @Test func editingKeepsTheTokenAndEverySetting() {

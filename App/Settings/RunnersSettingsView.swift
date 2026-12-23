@@ -166,7 +166,9 @@ nonisolated struct RunnerForm: Identifiable, Equatable {
 
     /// What is wrong with what was typed. What is only missing keeps `request` from being there.
     var problem: String? {
-        if !trimmedName.isEmpty, trimmedName.contains("/"), !trimmedName.hasSuffix("/"), !RunnerRepository.isValidName(trimmedName) {
+        // A name that is still being typed isn't wrong yet.
+        let isNameTyped = (trimmedName.contains("/") && !trimmedName.hasSuffix("/")) || !trimmedToken.isEmpty
+        if !trimmedName.isEmpty, isNameTyped, !RunnerRepository.isValidName(trimmedName) {
             return "Name the repository as owner/repo."
         }
         if let file = workflowFiles.first(where: { RunnerRepository.workflowPath($0) == nil }) {
