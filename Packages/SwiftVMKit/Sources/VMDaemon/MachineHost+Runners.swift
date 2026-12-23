@@ -105,8 +105,26 @@ extension MachineHost: RunnerMachines {
             Task { @MainActor in await machine.forceStop() }
         }
         try Task.checkCancellation()
-        guard let problem else { return }
-        throw RunnerProblem(ContinuousClock.now < deadline ? problem : "it wasn't ready after ten minutes. A machine made from its template shows why")
+        if let problem, ContinuousClock.now < deadline { throw RunnerProblem(problem) }
+        let isReady = problem == nil ? try await hasSetItselfUp(machine, by: deadline) : false
+        guard isReady else {
+            throw RunnerProblem("it wasn't ready after ten minutes. A machine made from its template shows why")
+        }
+    }
+
+    /// Waits until a Linux copy has gone through its first-boot setup again. Its guest tools answer before
+    /// that, and the setup then installs them anew, which cuts off every command that is running.
+    private func hasSetItselfUp(_ machine: VirtualMachine, by deadline: ContinuousClock.Instant) async throws -> Bool {
+        guard machine.configuration.os.family == .linux, machine.configuration.installation.attachesSeedImage else { return true }
+        // How the setup went is the template's business. What the job needs is that it is over.
+        let wait = "command -v cloud-init > /dev/null && cloud-init status --wait > /dev/null; exit 0"
+        while ContinuousClock.now < deadline {
+            // This one may be cut off as well, and is run again then.
+            if (try? await machine.collect(.exec(Self.runnerCommand(["/bin/sh", "-c", wait], in: machine)), patience: 600)) != nil { return true }
+            guard machine.state == .running else { throw RunnerProblem("it stopped while it was starting") }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        return false
     }
 
     func deleteRunnerCopy(_ id: UUID) async throws {

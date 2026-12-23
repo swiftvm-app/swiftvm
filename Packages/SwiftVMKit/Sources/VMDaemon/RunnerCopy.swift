@@ -130,7 +130,7 @@ final class RunnerCopy {
                 source.failed(error, now: time.now())
                 result = .mustWait(error.localizedDescription)
             } catch {
-                result = .failed(error.localizedDescription)
+                result = .failed(Self.clause(error))
             }
             let ending = calledOff ?? result
             // A task of its own: calling the copy off must not call off its deletion.
@@ -222,13 +222,19 @@ final class RunnerCopy {
         return nil
     }
 
+    /// What went wrong, for the middle of a sentence. Most errors end theirs.
+    private static func clause(_ error: any Error) -> String {
+        let text = error.localizedDescription
+        return text.hasSuffix(".") ? String(text.dropLast()) : text
+    }
+
     private func cleanUp(after ending: Ending) async {
         var problem: String?
         if let machine {
             do {
                 try await machines.deleteRunnerCopy(machine)
             } catch {
-                problem = "\(name) couldn't be deleted: \(error.localizedDescription) SwiftVM tries again when it next starts"
+                problem = "\(name) couldn't be deleted: \(Self.clause(error)). SwiftVM tries again when it next starts"
             }
         }
         // Not to be found is fine: GitHub forgets a runner after its job. One it still takes for busy goes

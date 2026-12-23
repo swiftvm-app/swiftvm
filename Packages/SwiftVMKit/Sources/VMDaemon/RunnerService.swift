@@ -100,7 +100,7 @@ final class RunnerSource {
             nextPoll = now + time
         case .noAccess, .signInRefused:
             nextPoll = now + .seconds(300)
-        case .unreachable, .refused:
+        case .unreachable, .noPackage, .refused:
             nextPoll = now + pause
             pause = min(pause * 2, .seconds(300))
         }
@@ -241,22 +241,24 @@ final class RunnerService {
         guard !request.repositories.isEmpty else { throw RunnerProblem("Name a repository to serve, as owner/name") }
         for settings in request.repositories {
             guard RunnerRepository.isValidName(settings.name) else { throw RunnerProblem("A repository is named as owner/name") }
-            let served = sessions.flatMap(\.sources).map { $0.settings.name.lowercased() }
-            guard !served.contains(settings.name.lowercased()) else { throw RunnerProblem("“\(settings.name)” is served already") }
             let families = GuestFamily.allCases.filter { settings.templates[$0.rawValue] != nil }
             guard !families.isEmpty else { throw RunnerProblem("Name a template for “\(settings.name)”, with --linux, --macos or --windows") }
             for (family, template) in families.compactMap({ family in settings.templates[family.rawValue].map { (family, $0) } }) {
                 _ = try machines.checkRunnerTemplate(template, for: family)
                 try await machines.checkRunnerDisk(of: template)
             }
+            let served = sessions.flatMap(\.sources).map { $0.settings.name.lowercased() }
+            guard !served.contains(settings.name.lowercased()) else { throw RunnerProblem("“\(settings.name)” is served already") }
             session.sources.append(RunnerSource(settings: settings, github: connect(settings.name, token), session: session))
         }
         for source in session.sources {
             // One question for each permission the token needs.
             _ = try await source.github.visibility()
             _ = try await source.github.openJobs()
-            for family in GuestFamily.allCases where source.settings.templates[family.rawValue] != nil {
-                _ = try await source.github.package(for: family)
+            do {
+                _ = try await source.github.package(for: .linux)
+            } catch RunnerGitHubError.noPackage {
+                // The question was answered. A job waits for the package when there is one.
             }
             let labels = GuestFamily.allCases.filter { source.settings.templates[$0.rawValue] != nil }.map { RunnerSource.labels(for: $0)[0] }
             session.report("Serving \(source.settings.name): \(labels.joined(separator: ", "))")

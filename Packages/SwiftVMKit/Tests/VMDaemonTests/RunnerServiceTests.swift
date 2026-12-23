@@ -406,6 +406,19 @@ import Testing
         #expect(!events.says("left alone"))
     }
 
+    @Test func aRunnerThatCannotBeCheckedIsWaitedFor() async {
+        queue(1)
+        github.change { $0.listsChecksums = false }
+        _ = serve()
+        await untilSeen { events.says("no runner for Linux on ARM64 with a checksum") }
+        for _ in 1...4 { await look(after: .seconds(300)) }
+        #expect(machines.made.isEmpty)
+        #expect(!events.says("left alone") && events.ended == nil)
+        github.change { $0.listsChecksums = true }
+        await look(after: .seconds(300))
+        _ = await registeredCopy()
+    }
+
     @Test func afterTheSignInIsRefusedTheRunningJobFinishesAndNothingStarts() async {
         queue(1)
         _ = serve()

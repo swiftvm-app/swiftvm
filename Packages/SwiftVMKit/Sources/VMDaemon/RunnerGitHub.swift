@@ -80,6 +80,9 @@ enum RunnerGitHubError: Error, LocalizedError, Equatable {
     /// Too many requests. GitHub said how long to wait.
     case rateLimited(for: Duration)
     case unreachable(String)
+    /// GitHub's list of runners has none for a system, or none that could be checked after its download.
+    /// It has been seen to answer so once, and with the whole list a moment later.
+    case noPackage(GuestFamily)
     case refused(status: Int, message: String)
 
     /// Whether it says something about GitHub or the sign-in, and nothing about what was asked.
@@ -97,6 +100,8 @@ enum RunnerGitHubError: Error, LocalizedError, Equatable {
             "GitHub takes no more requests for the next \(time.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))"
         case .unreachable(let reason):
             "GitHub can't be reached: \(reason)"
+        case .noPackage(let family):
+            "GitHub lists no runner for \(family.displayName) on ARM64 with a checksum at the moment"
         case .refused(let status, let message):
             "GitHub answered with status \(status)\(message.isEmpty ? "" : ": \(message)")"
         }
@@ -187,7 +192,7 @@ actor RunnerGitHub {
         let offered: [Package] = try await get("/actions/runners/downloads", needing: Self.administration)
         guard let package = offered.first(where: { $0.os == system && $0.architecture == "arm64" }), package.download_url.scheme == "https",
               let checksum = package.sha256_checksum, !checksum.isEmpty
-        else { throw RunnerGitHubError.refused(status: 200, message: "it offers no runner for \(family.displayName) on ARM64 with a checksum") }
+        else { throw RunnerGitHubError.noPackage(family) }
         return RemoteImage(url: package.download_url, sha256: checksum)
     }
 

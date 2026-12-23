@@ -42,6 +42,8 @@ final class FakeGitHub: Sendable {
         var answeredNotModified = 0
         /// Says that a runner is running a job, before the jobs show it.
         var isBusy = false
+        /// Whether GitHub lists its runners with their checksums.
+        var listsChecksums = true
     }
 
     let state = Mutex(State())
@@ -115,7 +117,8 @@ final class FakeGitHub: Sendable {
             let offered = ["linux", "osx", "win"].flatMap { system in
                 ["x64", "arm64"].map { architecture in
                     [
-                        "os": system, "architecture": architecture, "sha256_checksum": "\(system)-\(architecture)",
+                        "os": system, "architecture": architecture,
+                        "sha256_checksum": state.listsChecksums ? "\(system)-\(architecture)" : "",
                         "download_url": "https://github.com/actions/runner/\(system)-\(architecture).tar.gz",
                     ]
                 }
