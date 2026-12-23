@@ -79,7 +79,8 @@ swiftvm runner image windows --build-tools
   afterwards. Ctrl-C leaves the build running. To call it off, stop and delete
   that machine.
 - When a step fails, the machine stays for you to look into, and nothing is
-  saved. Delete it before you build again.
+  saved. Delete it before you build again. If only the deleting at the end
+  fails, the message says that the template is ready.
 - The systems in them don't update themselves.
 - Jobs run as the account `runner`. In Linux and macOS it can use `sudo`, in
   Windows it has an administrator's rights. Nobody can sign in to a copy over

@@ -275,6 +275,35 @@ import Testing
         #expect(service.snapshot.repositories.first?.problems.isEmpty == true)
     }
 
+    @Test func aCopyThatAskedWithTheOldTokenDoesNotHoldUpTheNewOne() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (github, machines) = (github, machines)
+        let isAsked = Mutex(false)
+        let isAnswered = Mutex(false)
+        let service = RunnerService(machines: machines, directory: directory, keychain: keychain.keychain, time: clock.time) { repository, token in
+            guard token == "old" else { return github.client(repository) }
+            return RunnerGitHub(repository: repository, token: token, send: { request in
+                guard request.httpMethod == "POST" else { return try github.answer(request) }
+                isAsked.withLock { $0 = true }
+                // The answer comes although nobody waits for it any more.
+                await Task.detached { while !isAnswered.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(2)) } }.value
+                return (Data(), HTTPURLResponse(url: request.url!, statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "600"])!)
+            })
+        }
+        queue(1)
+        let repository = RunnerRepository(name: "owner/repo", templates: ["linux": "CI Linux"])
+        _ = try await service.add(repository, token: "old")
+        await untilSeen { isAsked.withLock { $0 } }
+        _ = try await service.add(repository, token: "new")
+        // The new token has had its first look at GitHub by then.
+        await until { clock.isAwaited(.seconds(15)) }
+        await settle()
+        isAnswered.withLock { $0 = true }
+        await until { machines.made[0].isDeleted }
+        await settle()
+        #expect(service.snapshot.repositories.first?.problems.isEmpty == true)
+    }
+
     @Test func oneRefusalIsAskedAboutAgainAndNoJobIsTakenMeanwhile() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         queue(1)

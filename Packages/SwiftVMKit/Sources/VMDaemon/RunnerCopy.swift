@@ -138,8 +138,9 @@ final class RunnerCopy {
                 result = .mustWait(error.reason)
             } catch let error as RunnerGitHubError where error.isAboutGitHub {
                 // Another copy would fare no better until GitHub answers. A token that is refused is
-                // counted when GitHub is asked next, which is as soon as this copy is gone.
-                if error != .signInRefused { source.failed(error, now: time.now()) }
+                // counted when GitHub is asked next, which is as soon as this copy is gone. A copy that was
+                // called off may have asked with a token that has been replaced since.
+                if error != .signInRefused, calledOff == nil { source.failed(error, now: time.now()) }
                 result = .mustWait(error.localizedDescription)
             } catch {
                 result = .failed(Self.clause(error))
