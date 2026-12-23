@@ -77,6 +77,21 @@ import VMCore
         #expect(host.library.machines.map(\.id) == [original.id])
     }
 
+    @Test func aCopyIsDeletedOnceQEMULetsGoOfIt() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await host.templates.save(machine("Original"), named: "CI")
+        let id = try await host.makeRunnerCopy(of: "CI", named: "swiftvm-linux-7f3a9c")
+        let copy = try #require(host.library.machine(id: id))
+        // What a QEMU that is still ending has of it.
+        var claim: PackageOwnership? = try PackageOwnership(in: copy.bundle, configuration: copy.configuration)
+        let deletion = Task { try await host.deleteRunnerCopy(id) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(claim != nil && host.library.machine(id: id) != nil)
+        claim = nil
+        try await deletion.value
+        #expect(!FileManager.default.fileExists(atPath: copy.bundle.url.path))
+    }
+
     @Test func aTemplateThatCannotRunJobsIsRefused() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         try await host.templates.save(machine("Closed") { $0.automation.isAllowed = false }, named: "Closed")

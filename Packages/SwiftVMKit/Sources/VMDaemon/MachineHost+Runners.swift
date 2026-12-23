@@ -136,7 +136,16 @@ extension MachineHost: RunnerMachines {
             guard machine.state.isActive || machine.isRestartPending || machine.activity != nil else { break }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        try deleteRunnerCopy(machine)
+        // QEMU keeps the machine's folder until its process is gone, shortly after the machine shows as
+        // stopped. Nothing says when, so this looks every 100 ms, for 30 seconds at most.
+        let deadline = ContinuousClock.now + .seconds(30)
+        while true {
+            do {
+                return try deleteRunnerCopy(machine)
+            } catch PackageOwnership.Problem.inUse where ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
     }
 
     /// Deletes a machine that a daemon before this one made for a GitHub job and didn't get to delete.
