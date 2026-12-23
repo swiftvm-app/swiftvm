@@ -318,7 +318,7 @@ final class RunnerCopy {
 
     /// Ends a copy that waits for a job. GitHub is asked to forget its runner first: if it says no, the
     /// runner has just been given one.
-    private func endUnlessBusy() async {
+    func endUnlessBusy() async {
         guard let runner, (try? await source.github.remove(runner: runner)) == true, stage == .registered else { return }
         end(.unneeded)
     }

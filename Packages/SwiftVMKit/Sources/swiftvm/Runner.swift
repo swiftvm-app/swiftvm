@@ -163,8 +163,8 @@ enum Runner {
         func show(_ host: HostSnapshot) throws {
             let saved = host.templates.first { $0.template.name.lowercased() == template }?.template.id
             guard let image = host.runners?.images.first(where: { $0.system == request.system }) else {
-                // A build that failed is no longer shown once its machine is deleted.
-                guard let saved, saved != replaced else { fail("The template “\(template)” wasn't built.") }
+                // A build that failed is no longer shown once its machine is deleted, which may be before this looks.
+                guard machine != nil, let saved, saved != replaced else { fail("The template “\(template)” wasn't built.") }
                 try say("The template “\(template)” is ready")
                 exit(0)
             }

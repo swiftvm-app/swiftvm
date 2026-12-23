@@ -292,7 +292,14 @@ final class RunnerService {
         session.isFinishing = true
         let running = copies(of: session).filter { $0.stage == .running }
         if !running.isEmpty { session.report("Taking no new jobs. \(running.count == 1 ? "One is" : "\(running.count) are") still running") }
-        for copy in copies(of: session) where copy.stage == .preparing { copy.end(.unneeded) }
+        for copy in copies(of: session) {
+            switch copy.stage {
+            case .preparing: copy.end(.unneeded)
+            // GitHub could still give it a job, and the next look may be minutes away.
+            case .registered: Task { await copy.endUnlessBusy() }
+            case .running: break
+            }
+        }
         for source in session.sources { Task { await poll(source) } }
         endIfDone(session)
     }

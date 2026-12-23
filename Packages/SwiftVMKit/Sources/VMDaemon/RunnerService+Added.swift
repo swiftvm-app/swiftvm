@@ -93,22 +93,22 @@ extension RunnerService {
 
     /// Serves a repository no longer. A job of it that is running finishes. Returns whether there is one.
     ///
-    /// Can be called again when the token couldn't be deleted.
+    /// Can be called again when the token couldn't be deleted, or the start at login not changed.
     func remove(_ name: String) async throws -> Bool {
         try beginChange(of: name)
         defer { changing.remove(name.lowercased()) }
         guard added.repository(named: name) != nil else {
-            guard try await keychain.read(name) != nil else { throw RunnerProblem("“\(name)” isn't among the repositories that were added") }
-            try await keychain.save(nil, name)
+            let hasToken = try await keychain.read(name) != nil
+            if hasToken { try await keychain.save(nil, name) }
             try updateLogin()
-            return false
+            guard hasToken else { throw RunnerProblem("“\(name)” isn't among the repositories that were added") }
+            return isRunningJob(of: name)
         }
         var list = added
         list.remove(name)
         try list.save(in: directory)
         added = list
-        let session = session(serving: name)
-        if let session { finish(session) }
+        if let session = session(serving: name) { finish(session) }
         let login = Result { try updateLogin() }
         do {
             try await keychain.save(nil, name)
@@ -116,7 +116,11 @@ extension RunnerService {
             throw RunnerProblem("“\(name)” is no longer served, but its token is still in the keychain. Remove it again to delete that too. \(error.localizedDescription)")
         }
         try login.get()
-        return session.map { copies(of: $0).contains { $0.stage == .running } } ?? false
+        return isRunningJob(of: name)
+    }
+
+    private func isRunningJob(of name: String) -> Bool {
+        session(serving: name).map { copies(of: $0).contains { $0.stage == .running } } ?? false
     }
 
     private func updateLogin() throws {

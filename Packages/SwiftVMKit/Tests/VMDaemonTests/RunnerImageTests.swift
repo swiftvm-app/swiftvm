@@ -91,4 +91,23 @@ import VMCore
         #expect(try await building.value == nil)
         #expect(host.templates.templates.map(\.name) == ["runner-linux"])
     }
+
+    /// Someone gives the old one another name, while the new one is saved or while the old one is in use.
+    @Test(arguments: [false, true]) func aTemplateThatIsRenamedDuringTheBuildIsKept(whileInUse: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = try await host.templates.save(machine("Own"), named: "runner-linux")
+        let images = RunnerImages(host: host) { [self] _, _, name, _ in try machine(name) }
+        try await host.templates.whileUsing(old) {
+            try images.build(RunnerImageRequest(system: "linux", replaces: true))
+            if whileInUse {
+                while host.templates.templates.contains(where: { $0.id == old.id && $0.name == "runner-linux" }) { await Task.yield() }
+            } else {
+                while images.shown.first?.step != "Saving the template" { await Task.yield() }
+            }
+            try host.templates.rename(old, to: "Kept")
+        }
+        while !images.shown.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(host.templates.templates.map(\.name).sorted() == ["Kept", "runner-linux"])
+        #expect(host.templates.templates.first { $0.name == "Kept" }?.id == old.id)
+    }
 }

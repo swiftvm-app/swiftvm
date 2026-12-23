@@ -345,6 +345,19 @@ import Testing
         #expect(github.change { $0.runners.isEmpty })
     }
 
+    @Test func stoppingWhileGitHubIsLeftAloneTakesNoNewJobEither() async {
+        queue(1)
+        let session = serve()
+        let copy = await registeredCopy()
+        github.change { $0.failure = { throw URLError(.timedOut) } }
+        await untilSeen { service.sessions.first?.sources.first?.nextPoll != nil }
+        github.change { $0.failure = nil }
+        service.finish(session)
+        // No time passes, so nobody looks at GitHub again.
+        await until { copy.isDeleted }
+        #expect(github.change { $0.runners.isEmpty })
+    }
+
     // MARK: Limits
 
     @Test func aMacCopyWaitsForOneOfTwoMacGuestsToStop() async {

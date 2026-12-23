@@ -155,14 +155,31 @@ import Testing
 
     @Test func aTokenThatCouldNotBeDeletedGoesWithTheNextRemoval() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
+        queue(1)
         try await add()
+        let copy = await registeredCopy()
+        give(1, to: copy)
+        copy.ask(1)
+        await until { copy.answers.all == ["go"] }
         keychain.problem.withLock { $0 = RunnerProblem("The keychain is locked") }
         await #expect(throws: RunnerProblem.self) { try await service.remove("owner/repo") }
         #expect(!keychain.tokens.withLock { $0.isEmpty })
         keychain.problem.withLock { $0 = nil }
-        #expect(try await !service.remove("owner/repo"))
+        // The job is still running.
+        #expect(try await service.remove("owner/repo"))
         #expect(keychain.tokens.withLock { $0.isEmpty })
         await #expect(throws: RunnerProblem.self) { try await service.remove("owner/repo") }
+    }
+
+    @Test func removingAgainChangesTheStartAtLoginThatCouldNotBeChanged() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try await add()
+        service.onAddedChange = { throw RunnerProblem("The disk is full") }
+        await #expect(throws: RunnerProblem.self) { try await service.remove("owner/repo") }
+        var isChanged = false
+        service.onAddedChange = { isChanged = true }
+        await #expect(throws: RunnerProblem.self) { try await service.remove("owner/repo") }
+        #expect(isChanged)
     }
 
     // MARK: Whose jobs run
