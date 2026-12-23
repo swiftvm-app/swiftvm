@@ -146,10 +146,13 @@ extension RunnerService {
     var snapshot: RunnerSnapshot {
         let served = sessions.filter(\.isAdded).flatMap { session in
             session.sources.map { source in
-                RunnerSnapshot.Repository(
+                let copies = copies.filter { $0.source === source }
+                // A copy's own job is still in the queue until the next look.
+                let queued = source.queue.filter { waiting in !copies.contains { $0.jobID == waiting.job.id } }
+                return RunnerSnapshot.Repository(
                     settings: source.settings,
-                    jobs: copies.filter { $0.source === source }.map(\.summary),
-                    queuedJobs: source.queue.count,
+                    jobs: copies.map(\.summary),
+                    queuedJobs: session.takesJobs ? queued.count : 0,
                     waiting: GuestFamily.allCases.compactMap { source.saidToWait[$0] },
                     problems: templateProblems(of: source.settings) + source.problems,
                     heldBack: source.heldBack,

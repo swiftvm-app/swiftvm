@@ -97,6 +97,8 @@ final class RunnerCopy {
     private(set) var runID: Int?
     private var machine: UUID?
     private var jobName: String?
+    /// The job it has. Until GitHub shows one on it, the one it was made for.
+    private(set) var jobID: Int
     /// The setting that kept its job from running.
     private var refusal: RunnerRefusal?
     private var task: Task<Ending, Never>?
@@ -114,6 +116,7 @@ final class RunnerCopy {
         self.family = family
         self.source = source
         wanted = job
+        jobID = job.id
         self.machines = machines
         self.time = time
     }
@@ -321,7 +324,7 @@ final class RunnerCopy {
 
     private func notice(_ job: RunnerJob?) {
         guard let job, stage == .running, jobName == nil else { return }
-        jobName = job.shownName
+        (jobName, jobID) = (job.shownName, job.id)
         source.report("\(job.shownName): running in \(name)")
     }
 }

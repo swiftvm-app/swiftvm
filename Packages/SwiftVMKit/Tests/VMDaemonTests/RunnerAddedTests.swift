@@ -131,11 +131,15 @@ import Testing
         queue(1)
         try await add()
         let copy = await registeredCopy()
+        #expect(shown?.jobs.count == 1 && shown?.queuedJobs == 0)
         give(1, to: copy)
         copy.ask(1)
         await until { copy.answers.all == ["go"] }
         queue(2)
+        try await add()
+        await until { shown?.queuedJobs == 1 }
         #expect(try await service.remove("Owner/Repo"))
+        #expect(shown?.queuedJobs == 0)
         #expect(keychain.tokens.withLock { $0.isEmpty })
         #expect(shown?.isRemoved == true && service.isServing)
         await settle()
