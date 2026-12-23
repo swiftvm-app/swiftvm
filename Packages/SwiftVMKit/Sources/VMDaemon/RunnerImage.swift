@@ -83,16 +83,21 @@ final class RunnerImages {
             try host.templates.remove(new, movingToTrash: false)
             throw error
         }
-        let removal = Result { try host.library.remove(machine, movingToTrash: false) }
-        if case .success = removal { host.sshWriter.forgetHostKey(for: machine.configuration.ssh.alias) }
+        var problems: [String] = []
+        do {
+            try host.library.remove(machine, movingToTrash: false)
+            host.sshWriter.forgetHostKey(for: machine.configuration.ssh.alias)
+        } catch {
+            problems.append(MachineHost.sentence(error.localizedDescription))
+        }
         if let replaced {
             do {
                 try await remove(replaced, named: oldName)
             } catch {
-                throw RunnerProblem("The new “\(name)” is ready, but the old one is still there as “\(oldName)”: \(error.localizedDescription)")
+                problems.append("The new “\(name)” is ready, but the old one is still there as “\(oldName)”: \(error.localizedDescription)")
             }
         }
-        try removal.get()
+        guard problems.isEmpty else { throw RunnerProblem(problems.joined(separator: " ")) }
     }
 
     /// Deletes the template that was replaced, once no machine is being made from it, unless it gets another
