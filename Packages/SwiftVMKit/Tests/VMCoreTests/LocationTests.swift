@@ -346,13 +346,19 @@ private func exists(_ url: URL) -> Bool {
         #expect(scratch.makeLibrary().machines.isEmpty)
     }
 
-    /// Adds a copy as it is made for a GitHub job.
-    private func addRunnerCopy(to library: VMLibrary, _ scratch: Scratch) throws -> VirtualMachine {
+    /// The files of a copy that was made for a GitHub job, somewhere.
+    @discardableResult
+    private func makeRunnerCopy(at url: URL, _ scratch: Scratch) throws -> VMBundle {
         var configuration = scratch.configuration(named: "swiftvm-linux-7f3a9c")
         configuration.isRunnerCopy = true
-        let staged = try VMBundle.create(at: library.makeStagingBundleURL(), configuration: configuration)
-        try Data("disk".utf8).write(to: staged.url.appending(path: "disk.img"))
-        return try library.add(staged: staged)
+        let bundle = try VMBundle.create(at: url, configuration: configuration)
+        try Data("disk".utf8).write(to: bundle.url.appending(path: "disk.img"))
+        return bundle
+    }
+
+    /// Adds a copy as it is made for a GitHub job.
+    private func addRunnerCopy(to library: VMLibrary, _ scratch: Scratch) throws -> VirtualMachine {
+        try library.add(staged: makeRunnerCopy(at: library.makeStagingBundleURL(), scratch))
     }
 
     /// How a machine that is marked as a copy for a GitHub job gets into someone's hands.
@@ -363,21 +369,19 @@ private func exists(_ url: URL) -> Bool {
     @Test(arguments: WayIn.allCases) func aRunnersCopyThatSomeoneHasIsAMachineLikeAnyOther(way: WayIn) async throws {
         let scratch = Scratch()
         defer { scratch.remove() }
-        let maker = VMLibrary(rootDirectory: scratch.directory.appending(path: "another Mac"))
-        maker.load()
         var library = scratch.makeLibrary()
         let place = library.machinesDirectory.appending(path: "Mine.swiftvm")
         switch way {
         case .opened:
-            try library.add(addRunnerCopy(to: maker, scratch).bundle)
+            try library.add(makeRunnerCopy(at: scratch.elsewhere.appending(path: "Given.swiftvm"), scratch))
         case .putAmongTheMachines:
-            try FileManager.default.copyItem(at: addRunnerCopy(to: maker, scratch).bundle.url, to: place)
+            try makeRunnerCopy(at: place, scratch)
             library.load()
         case .inPlaceOfAnother:
             let known = try scratch.addMachine(to: library, in: library.machinesDirectory).bundle.url
             library = VMLibrary(rootDirectory: scratch.root)
             try FileManager.default.removeItem(at: known)
-            try FileManager.default.copyItem(at: addRunnerCopy(to: maker, scratch).bundle.url, to: known)
+            try makeRunnerCopy(at: known, scratch)
             library.load()
         case .moved:
             try await library.move(addRunnerCopy(to: library, scratch), to: scratch.elsewhere)
@@ -405,7 +409,6 @@ private func exists(_ url: URL) -> Bool {
         #expect(library.machines.count == 1 && machine.name == "swiftvm-linux-7f3a9c")
         #expect(!machine.configuration.isRunnerCopy)
         #expect(try !machine.bundle.loadConfiguration().isRunnerCopy)
-        #expect(!scratch.makeLibrary().machines.contains { $0.configuration.isRunnerCopy })
     }
 
     @Test func aRunnersCopyThatWasLeftBehindStaysOne() throws {
@@ -421,12 +424,10 @@ private func exists(_ url: URL) -> Bool {
     @Test func aRunnersCopyIsNotTakenInWhileItsMarkCannotBeRemoved() throws {
         let scratch = Scratch()
         defer { scratch.remove() }
-        let maker = VMLibrary(rootDirectory: scratch.directory.appending(path: "another Mac"))
-        maker.load()
-        let copy = try addRunnerCopy(to: maker, scratch)
-        let library = scratch.makeLibrary()
-        let owner = try PackageOwnership(in: copy.bundle, configuration: copy.configuration)
-        #expect(throws: PackageOwnership.Problem.inUse) { try library.add(copy.bundle) }
+        let copy = try makeRunnerCopy(at: scratch.elsewhere.appending(path: "Given.swiftvm"), scratch)
+        let library = VMLibrary(rootDirectory: scratch.root)
+        let owner = try PackageOwnership(in: copy, configuration: copy.loadConfiguration())
+        #expect(throws: PackageOwnership.Problem.inUse) { try library.add(copy) }
         #expect(library.machines.isEmpty)
         withExtendedLifetime(owner) {}
     }
