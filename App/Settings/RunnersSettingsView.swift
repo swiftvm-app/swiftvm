@@ -41,13 +41,13 @@ struct RunnersSettingsSection: View {
             RunnerFormView(form: form)
         }
         .confirmationDialog(
-            "Stop running jobs of “\(repositoryToRemove?.settings.name ?? "")”?",
+            "Remove “\(repositoryToRemove?.settings.name ?? "")”?",
             isPresented: Binding(get: { repositoryToRemove != nil }, set: { if !$0 { repositoryToRemove = nil } }),
             presenting: repositoryToRemove
         ) { repository in
             Button("Remove", role: .destructive) { remove(repository) }
         } message: { _ in
-            Text("A job that is running finishes first. The token for the repository is deleted from your keychain.")
+            Text("Its jobs no longer run on this Mac. One that is running finishes first. The token for the repository is deleted from your keychain.")
         }
     }
 
