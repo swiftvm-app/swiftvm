@@ -4,19 +4,6 @@ import SwiftVMProtocol
 import Testing
 @testable import VMDaemon
 
-/// A clock that is there as soon as someone waits for it, so that two minutes take no time.
-final class ImpatientClock: Clock {
-    private let time = Mutex(ContinuousClock.now)
-    var now: ContinuousClock.Instant { time.withLock { $0 } }
-    var minimumResolution: Duration { .zero }
-
-    func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration?) async throws {
-        try Task.checkCancellation()
-        time.withLock { $0 = max($0, deadline) }
-        await Task.yield()
-    }
-}
-
 @Suite struct RunnerRuleTests {
     private static let own = RunnerRun.Repository(id: 1)
     private static let fork = RunnerRun.Repository(id: 2)
@@ -75,7 +62,7 @@ final class ImpatientClock: Clock {
 
     private func decide(_ runID: Int? = 7, forks: Bool = false, workflows: [String] = []) async -> RunnerHold.Decision {
         let repository = RunnerRepository(name: "owner/repo", templates: [:], allowsForks: forks, workflows: workflows)
-        return await RunnerHold.decide(runID: runID, runner: runner, repository: repository, github: github.client(), clock: ImpatientClock())
+        return await RunnerHold.decide(runID: runID, runner: runner, repository: repository, github: github.client(), time: .impatient())
     }
 
     private func isStop(_ decision: RunnerHold.Decision) -> Bool { decision != .go }

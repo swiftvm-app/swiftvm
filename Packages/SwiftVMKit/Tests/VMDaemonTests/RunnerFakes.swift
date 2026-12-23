@@ -1,4 +1,6 @@
 import Foundation
+import Installers
+import SwiftVMProtocol
 import Synchronization
 @testable import VMDaemon
 
@@ -38,6 +40,8 @@ final class FakeGitHub: Sendable {
         var failure: Failure?
         var requests: [URLRequest] = []
         var answeredNotModified = 0
+        /// Says that a runner is running a job, before the jobs show it.
+        var isBusy = false
     }
 
     let state = Mutex(State())
@@ -125,11 +129,157 @@ final class FakeGitHub: Sendable {
             return (201, ["runner": ["id": state.registered.count], "encoded_jit_config": "configuration-of-\(name)"])
         default:
             guard let runner = state.runners.first(where: { String($0.value) == path.last }) else { return (404, nil) }
-            if state.jobs.contains(where: { $0.runner == runner.key && $0.status == "in_progress" }) {
+            if state.isBusy || state.jobs.contains(where: { $0.runner == runner.key && $0.status == "in_progress" }) {
                 return (422, ["message": "Runner is currently running a job"])
             }
             state.runners[runner.key] = nil
             return (204, nil)
         }
+    }
+}
+
+extension RunnerTime {
+    /// Time that is there as soon as someone waits for it, so that two minutes take none.
+    static func impatient() -> RunnerTime {
+        let time = Mutex(ContinuousClock.now)
+        return RunnerTime(now: { time.withLock { $0 } }, sleep: { duration in
+            try Task.checkCancellation()
+            time.withLock { $0 += duration }
+            await Task.yield()
+        })
+    }
+}
+
+/// The machines' side of the runners: copies that are ready at once and do as a test says.
+@MainActor
+final class FakeRunnerMachines: RunnerMachines {
+    final class Answers: Sendable {
+        private let lines = Mutex<[String]>([])
+        var all: [String] { lines.withLock { $0 } }
+        func add(_ line: String) { lines.withLock { $0.append(line) } }
+    }
+
+    /// A copy, and the ends of what runs in it that belong to the guest.
+    final class Copy {
+        let name: String
+        var clock: TimeInterval = 0
+        let hold = AsyncStream<String>.makeStream()
+        let runner = AsyncStream<String>.makeStream()
+        /// What was written to the hold script.
+        let answers = Answers()
+        var configuration: String?
+        var isDeleted = false
+
+        init(name: String) { self.name = name }
+
+        /// The hook in the guest asks for the job of `run`.
+        func ask(_ run: Int) { hold.continuation.yield("run \(run)") }
+        /// The runner ends, as it does after its job.
+        func endRunner() { runner.continuation.finish() }
+    }
+
+    var resources = RunnerResources(freeDisk: 500_000_000_000, freeMemory: 64 << 30, macOSGuests: 0)
+    var templates: [String: UInt64] = ["CI Linux": 8 << 30, "CI macOS": 8 << 30, "CI Windows": 8 << 30]
+    private(set) var copies: [UUID: Copy] = [:]
+    /// Every copy there was, in order.
+    private(set) var made: [Copy] = []
+    /// How far each guest's clock is off, and whether it can be set.
+    var clockOffset: TimeInterval = 0
+    var canSetClock = true
+    /// Keeps a copy from starting, with this.
+    var startProblem: (any Error)?
+    /// Runs before a copy is told to be ready.
+    var duringStart: (() async -> Void)?
+
+    var current: Copy? { made.last.flatMap { $0.isDeleted ? nil : $0 } }
+
+    var runnerResources: RunnerResources { resources }
+
+    func checkRunnerTemplate(_ template: String, for family: GuestFamily) throws -> UInt64 {
+        guard let memory = templates[template] else { throw RunnerProblem("No template named “\(template)”") }
+        return memory
+    }
+
+    func fetchRunner(_ package: RemoteImage) async throws -> URL { URL(fileURLWithPath: "/dev/null") }
+
+    func makeRunnerCopy(of template: String, named name: String) async throws -> UUID {
+        let (id, copy) = (UUID(), Copy(name: name))
+        copy.clock = clockOffset
+        copies[id] = copy
+        made.append(copy)
+        return id
+    }
+
+    func startRunnerCopy(_ id: UUID) async throws {
+        await duringStart?()
+        try Task.checkCancellation()
+        if let startProblem { throw startProblem }
+    }
+
+    func runnerClock(in id: UUID) async throws -> Date { Date().addingTimeInterval(copies[id]!.clock) }
+    func setRunnerClock(in id: UUID) async { if canSetClock { copies[id]?.clock = 0 } }
+    func installRunner(_ package: URL, in id: UUID) async throws {}
+
+    func openRunnerHold(in id: UUID) async throws -> RunnerCommand {
+        let copy = copies[id]!
+        copy.hold.continuation.yield("ready")
+        return RunnerCommand(lines: copy.hold.stream, send: { [answers = copy.answers] in answers.add($0) })
+    }
+
+    func openRunner(in id: UUID, configuration: String) async throws -> RunnerCommand {
+        copies[id]!.configuration = configuration
+        return RunnerCommand(lines: copies[id]!.runner.stream, send: { _ in })
+    }
+
+    func deleteRunnerCopy(_ id: UUID) async throws {
+        guard let copy = copies.removeValue(forKey: id) else { return }
+        copy.isDeleted = true
+        copy.hold.continuation.finish()
+        copy.runner.continuation.finish()
+    }
+}
+
+/// Time that stands still until a test moves it on.
+final class ManualTime: Sendable {
+    private struct State {
+        var now = ContinuousClock.now
+        var sleepers: [UUID: (duration: Duration, until: ContinuousClock.Instant, wake: CheckedContinuation<Void, any Error>)] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    var time: RunnerTime {
+        RunnerTime(now: { self.state.withLock { $0.now } }, sleep: { try await self.sleep($0) })
+    }
+
+    private func sleep(_ duration: Duration) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let isCancelled = state.withLock { state in
+                    guard !Task.isCancelled else { return true }
+                    state.sleepers[id] = (duration, state.now + duration, continuation)
+                    return false
+                }
+                if isCancelled { continuation.resume(throwing: CancellationError()) }
+            }
+        } onCancel: {
+            state.withLock { $0.sleepers.removeValue(forKey: id) }?.wake.resume(throwing: CancellationError())
+        }
+    }
+
+    /// Whether someone waits for this much time to pass.
+    func isAwaited(_ duration: Duration) -> Bool {
+        state.withLock { $0.sleepers.values.contains { $0.duration == duration } }
+    }
+
+    func advance(_ duration: Duration) {
+        let due = state.withLock { state in
+            state.now += duration
+            let due = state.sleepers.filter { $0.value.until <= state.now }
+            for id in due.keys { state.sleepers[id] = nil }
+            return due.values.map(\.wake)
+        }
+        for sleeper in due { sleeper.resume() }
     }
 }

@@ -50,6 +50,12 @@ extension RunnerRepository {
     var checksRuns: Bool { !allowsForks || !workflows.isEmpty }
 }
 
+/// The time as runners go by it, which goes on while the Mac sleeps. Tests have their own.
+struct RunnerTime: Sendable {
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    var sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+}
+
 /// Decides whether the job that a runner was given may run.
 ///
 /// GitHub picks the job, and nothing can be said to it about which. So a runner holds each job before
@@ -71,21 +77,15 @@ enum RunnerHold {
     ///     show a job of that run on this very runner.
     ///   - runner: The name the copy is registered under.
     static func decide(
-        runID: Int?, runner: String, repository: RunnerRepository, github: RunnerGitHub, clock: any Clock<Duration> = ContinuousClock()
+        runID: Int?, runner: String, repository: RunnerRepository, github: RunnerGitHub, time: RunnerTime = RunnerTime()
     ) async -> Decision {
         guard repository.checksRuns else { return .go }
         guard let runID else { return .stop("the copy didn't say which run it was given") }
-        return await wait(for: runID, runner: runner, repository: repository, github: github, clock: clock)
-    }
-
-    private static func wait<C: Clock<Duration>>(
-        for runID: Int, runner: String, repository: RunnerRepository, github: RunnerGitHub, clock: C
-    ) async -> Decision {
-        let deadline = clock.now.advanced(by: patience)
+        let deadline = time.now() + patience
         while true {
             // A question that fails is asked again until the time is up. None of them is a yes.
             if let decision = try? await answer(for: runID, runner: runner, repository: repository, github: github) { return decision }
-            guard clock.now < deadline, (try? await clock.sleep(for: pause)) != nil else {
+            guard time.now() < deadline, (try? await time.sleep(pause)) != nil else {
                 return .stop("GitHub didn't confirm within two minutes which job it is")
             }
         }

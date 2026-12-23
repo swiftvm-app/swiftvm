@@ -77,23 +77,28 @@ enum RunnerGitHubError: Error, LocalizedError, Equatable {
     case signInRefused
     /// The sign-in is fine but isn't allowed this.
     case noAccess(repository: String, permission: String)
-    /// Too many requests. GitHub said when to go on.
-    case rateLimited(until: Date)
+    /// Too many requests. GitHub said how long to wait.
+    case rateLimited(for: Duration)
     case unreachable(String)
     case refused(status: Int, message: String)
+
+    /// Whether it says something about GitHub or the sign-in, and nothing about what was asked.
+    var isAboutGitHub: Bool {
+        if case .refused = self { false } else { true }
+    }
 
     var errorDescription: String? {
         switch self {
         case .signInRefused:
-            "GitHub refused the sign-in. Sign in again with `gh auth login`, or set GH_TOKEN to a token that is still valid."
+            "GitHub refused the sign-in. Sign in again with `gh auth login`, or set GH_TOKEN to a token that is still valid"
         case .noAccess(let repository, let permission):
-            "GitHub doesn't let this sign-in serve “\(repository)”. The token needs \(permission) on it."
-        case .rateLimited(let date):
-            "GitHub takes no more requests until \(date.formatted(date: .omitted, time: .shortened))."
+            "GitHub doesn't let this sign-in serve “\(repository)”. The token needs \(permission) on it"
+        case .rateLimited(let time):
+            "GitHub takes no more requests for the next \(time.formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide)))"
         case .unreachable(let reason):
             "GitHub can't be reached: \(reason)"
         case .refused(let status, let message):
-            "GitHub answered with status \(status)\(message.isEmpty ? "" : ": \(message)")."
+            "GitHub answered with status \(status)\(message.isEmpty ? "" : ": \(message)")"
         }
     }
 }
@@ -284,7 +289,7 @@ actor RunnerGitHub {
             throw RunnerGitHubError.signInRefused
         case 403, 429:
             // The same status says that there were too many requests and that this one isn't allowed.
-            if let date = limitEnd(in: response) { throw RunnerGitHubError.rateLimited(until: date) }
+            if let wait = limit(in: response) { throw RunnerGitHubError.rateLimited(for: wait) }
             throw RunnerGitHubError.noAccess(repository: repository, permission: permission)
         case 404:
             throw RunnerGitHubError.noAccess(repository: repository, permission: permission)
@@ -298,16 +303,16 @@ actor RunnerGitHub {
         }
     }
 
-    private func limitEnd(in response: HTTPURLResponse) -> Date? {
-        if let seconds = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) {
-            return now().addingTimeInterval(max(seconds, 1))
+    private func limit(in response: HTTPURLResponse) -> Duration? {
+        if let seconds = response.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init) {
+            return .seconds(max(seconds, 1))
         }
         if response.value(forHTTPHeaderField: "x-ratelimit-remaining") == "0",
-           let time = response.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(TimeInterval.init) {
-            return Date(timeIntervalSince1970: time)
+           let time = response.value(forHTTPHeaderField: "x-ratelimit-reset").flatMap(Int.init) {
+            return .seconds(max(time - Int(now().timeIntervalSince1970), 1))
         }
         // GitHub says to wait a minute when it doesn't say how long.
-        return response.statusCode == 429 ? now().addingTimeInterval(60) : nil
+        return response.statusCode == 429 ? .seconds(60) : nil
     }
 }
 

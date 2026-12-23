@@ -40,9 +40,9 @@ import Testing
         let now = Date(timeIntervalSince1970: 1_000_000)
         let client = github.client(now: { now })
         let cases: [(Int, [String: String], RunnerGitHubError)] = [
-            (403, ["Retry-After": "90"], .rateLimited(until: now.addingTimeInterval(90))),
-            (429, [:], .rateLimited(until: now.addingTimeInterval(60))),
-            (403, ["x-ratelimit-remaining": "0", "x-ratelimit-reset": "1000300"], .rateLimited(until: now.addingTimeInterval(300))),
+            (403, ["Retry-After": "90"], .rateLimited(for: .seconds(90))),
+            (429, [:], .rateLimited(for: .seconds(60))),
+            (403, ["x-ratelimit-remaining": "0", "x-ratelimit-reset": "1000300"], .rateLimited(for: .seconds(300))),
             (403, ["x-ratelimit-remaining": "12", "x-ratelimit-reset": "1000300"], .noAccess(repository: "owner/repo", permission: "Actions (read)")),
             (404, [:], .noAccess(repository: "owner/repo", permission: "Actions (read)")),
             (401, ["Retry-After": "90"], .signInRefused),
