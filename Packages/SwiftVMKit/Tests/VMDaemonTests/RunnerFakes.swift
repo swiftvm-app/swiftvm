@@ -110,6 +110,7 @@ final class FakeGitHub: Sendable {
             guard let run = state.runs.first(where: { String($0.id) == path[2] }) else { return (404, nil) }
             return (200, json(run))
         case ("GET", _, 4):
+            guard state.runs.contains(where: { String($0.id) == path[2] }) else { return (404, nil) }
             let jobs = state.jobs.filter { String($0.run) == path[2] }
             let (page, count) = (Int(query["page"]!)!, Int(query["per_page"]!)!)
             return (200, ["total_count": jobs.count, "jobs": jobs.dropFirst((page - 1) * count).prefix(count).map(json)])

@@ -36,6 +36,15 @@ import Testing
         #expect(try await github.client().jobs(ofRun: 7).map(\.id) == Array(1...230))
     }
 
+    @Test func aRunThatIsGoneHasNoJobsUnlessTheRepositoryIsGoneToo() async throws {
+        let client = github.client()
+        #expect(try await client.jobs(ofRun: 7).isEmpty)
+        github.change { $0.failure = { (404, [:], "{}") } }
+        await #expect(throws: RunnerGitHubError.noAccess(repository: "owner/repo", permission: "read access")) {
+            try await client.jobs(ofRun: 7)
+        }
+    }
+
     @Test func limitsAreToldFromMissingPermissions() async throws {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let client = github.client(now: { now })

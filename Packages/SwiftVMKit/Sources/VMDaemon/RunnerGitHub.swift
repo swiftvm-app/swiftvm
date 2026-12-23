@@ -161,6 +161,7 @@ actor RunnerGitHub {
         try await get("/actions/runs/\(id)", needing: Self.actions)
     }
 
+    /// None if there is no such run, which someone may have deleted.
     func jobs(ofRun id: Int) async throws -> [RunnerJob] {
         struct Jobs: Decodable, Sendable {
             var total_count: Int
@@ -169,7 +170,9 @@ actor RunnerGitHub {
         var found: [RunnerJob] = []
         // A run has 256 jobs at most for each matrix, and GitHub gives a hundred at a time.
         for page in 1...10 {
-            let listed: Jobs = try await get("/actions/runs/\(id)/jobs", ["per_page": "100", "page": "\(page)"], needing: Self.actions)
+            let listed: Jobs = try await get(
+                "/actions/runs/\(id)/jobs", ["per_page": "100", "page": "\(page)"], needing: Self.actions, ifMissing: Jobs(total_count: 0, jobs: [])
+            )
             found += listed.jobs
             if listed.jobs.isEmpty || found.count >= listed.total_count { break }
         }
@@ -255,12 +258,20 @@ actor RunnerGitHub {
         return request
     }
 
-    private func get<Value: Decodable>(_ path: String, _ query: [String: String] = [:], needing permission: String) async throws -> Value {
+    /// - Parameter ifMissing: What a missing answer means, for something that can be gone while the repository isn't.
+    private func get<Value: Decodable>(
+        _ path: String, _ query: [String: String] = [:], needing permission: String, ifMissing: Value? = nil
+    ) async throws -> Value {
         var request = try request(path, query)
         let url = request.url!
         let known = answers[url]
         if let known { request.setValue(known.tag, forHTTPHeaderField: "If-None-Match") }
-        let (body, response) = try await answer(to: request, needing: permission)
+        let (body, response) = try await answer(to: request, needing: permission, acceptsMissing: ifMissing != nil)
+        if response.statusCode == 404, let ifMissing {
+            // GitHub says the same about everything in a repository that the sign-in may no longer see.
+            _ = try await visibility()
+            return ifMissing
+        }
         if response.statusCode == 304, let known { return try decode(known.body) }
         let value: Value = try decode(body)
         answers[url] = response.value(forHTTPHeaderField: "ETag").map { ($0, body) }

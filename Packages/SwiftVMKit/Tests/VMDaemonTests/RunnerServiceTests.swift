@@ -109,6 +109,23 @@ import Testing
         #expect(!service.isServing)
     }
 
+    @Test func aRunThatIsDeletedEndsItsCopyAndHoldsNothingUp() async {
+        queue(1)
+        _ = serve(["linux": "CI Linux", "macOS": "CI macOS"])
+        let copy = await registeredCopy()
+        give(1, to: copy)
+        copy.ask(1)
+        await until { events.says("build: running in \(copy.name)") }
+        // The job is over, its runner hangs, and someone deletes the run.
+        github.change { ($0.runs, $0.jobs) = ([], []) }
+        queue(2, labels: ["swiftvm-macos"])
+        await look()
+        #expect(machines.made.count == 2 && !copy.isDeleted)
+        #expect(!events.says("doesn't let this sign-in"))
+        await look(after: .seconds(300))
+        await until { copy.isDeleted }
+    }
+
     @Test func aForksJobLosesItsCopyAndNeverGetsAYes() async {
         queue(2)
         _ = serve()

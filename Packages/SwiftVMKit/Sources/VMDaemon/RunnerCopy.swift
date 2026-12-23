@@ -283,7 +283,9 @@ final class RunnerCopy {
                 if isFinishing || looksWithoutJob >= 2 { await endUnlessBusy() }
             }
         case .running:
-            guard job?.status == "completed" else { return overSince = nil }
+            // Only a run that is over can be deleted. A job that GitHub has shown, and shows no more, is too.
+            let isOver = job.map { $0.status == "completed" } ?? (jobName != nil)
+            guard isOver else { return overSince = nil }
             overSince = overSince ?? time.now()
             if let overSince, time.now() - overSince >= .seconds(300) { end(.finished) }
         }
