@@ -38,6 +38,8 @@ final class FakeGitHub: Sendable {
         var registered: [String] = []
         /// Answers with this instead, whatever is asked, unless it returns `nil`.
         var failure: Failure?
+        /// Whether the token may only look at runners.
+        var refusesToRegister = false
         var requests: [URLRequest] = []
         var answeredNotModified = 0
         /// Says that a runner is running a job, before the jobs show it.
@@ -125,6 +127,8 @@ final class FakeGitHub: Sendable {
                 }
             }
             return (200, offered)
+        case ("POST", _, _) where state.refusesToRegister:
+            return (403, ["message": "Resource not accessible by personal access token"])
         case ("POST", _, _):
             let asked = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
             let name = asked["name"] as! String

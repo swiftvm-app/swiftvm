@@ -63,7 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = active.count == 1
             ? "“\(active[0].name)” is still running."
             : "\(active.count) virtual machines are still running."
-        let canSuspend = active.allSatisfy(\.canSuspend)
+        // The copies that run GitHub jobs are deleted either way.
+        let canSuspend = active.allSatisfy { $0.canSuspend || $0.configuration.isRunnerCopy }
         alert.informativeText = canSuspend
             ? "Suspend saves their state so they pick up where they left off."
             : "At least one virtual machine can't be suspended."

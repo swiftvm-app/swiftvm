@@ -85,9 +85,13 @@ enum RunnerGitHubError: Error, LocalizedError, Equatable {
     case noPackage(GuestFamily)
     case refused(status: Int, message: String)
 
-    /// Whether it says something about GitHub or the sign-in, and nothing about what was asked.
+    /// Whether it says something about GitHub or the sign-in, and nothing about what was asked. Asking
+    /// again doesn't help a token that is allowed to look at runners and not to register one.
     var isAboutGitHub: Bool {
-        if case .refused = self { false } else { true }
+        switch self {
+        case .refused, .noAccess: false
+        case .signInRefused, .rateLimited, .unreachable, .noPackage: true
+        }
     }
 
     var errorDescription: String? {
@@ -235,11 +239,11 @@ actor RunnerGitHub {
     private static let actions = "Actions (read)"
     private static let administration = "Administration (write)"
 
-    /// The run whose jobs `url` lists.
+    /// The run that `url` asks about, or whose jobs it lists.
     private static func run(in url: URL) -> Int? {
         let parts = url.pathComponents
-        guard parts.last == "jobs", parts.count >= 2 else { return nil }
-        return Int(parts[parts.count - 2])
+        guard let runs = parts.lastIndex(of: "runs"), parts.indices.contains(runs + 1) else { return nil }
+        return Int(parts[runs + 1])
     }
 
     private func request(_ path: String, _ query: [String: String] = [:]) throws -> URLRequest {

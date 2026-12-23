@@ -456,29 +456,36 @@ final class RunnerService {
 
     // MARK: Starting
 
-    /// Starts a copy for the oldest job of each system that has none running.
+    /// Starts a copy for each system that has none, for the oldest job that needn't wait. What keeps one
+    /// repository's jobs waiting, such as a template that is gone, may not matter to another's.
     private func startCopies(freeDisk: UInt64?) {
         for family in GuestFamily.allCases where !copies.contains(where: { $0.family == family }) {
-            let waiting = sessions.filter(\.takesJobs).flatMap(\.sources).compactMap { source in
+            let isPaused = pausedUntil[family].map { time.now() < $0 } ?? false
+            var waiting = sessions.filter(\.takesJobs).flatMap(\.sources).compactMap { source in
                 source.queue.first { $0.family == family }.map { (source: source, job: $0.job) }
             }
-            let next = waiting.min { $0.job.id < $1.job.id }
-            for source in sessions.flatMap(\.sources) where source !== next?.source && source.saidToWait[family] != nil { source.saidToWait[family] = nil }
-            guard let next else { continue }
-            if let pause = pausedUntil[family], time.now() < pause { continue }
-            if let reason = reasonToWait(next.source.settings.templates[family.rawValue] ?? "", family, freeDisk: freeDisk) {
-                let message = "\(next.job.shownName): waits, because \(reason)"
-                if next.source.saidToWait[family] != message {
+            waiting.sort { $0.job.id < $1.job.id }
+            var kept: [RunnerSource] = []
+            for next in waiting {
+                if isPaused {
+                    kept.append(next.source)
+                } else if let reason = reasonToWait(next.source.settings.templates[family.rawValue] ?? "", family, freeDisk: freeDisk) {
+                    kept.append(next.source)
+                    let message = "\(next.job.shownName): waits, because \(reason)"
+                    guard next.source.saidToWait[family] != message else { continue }
                     next.source.saidToWait[family] = message
                     next.source.report(message)
+                } else {
+                    next.source.queue.removeAll { $0.job.id == next.job.id }
+                    let copy = RunnerCopy(for: next.job, family: family, source: next.source, machines: machines, time: time)
+                    copies.append(copy)
+                    copy.start { [weak self] in self?.copyEnded($0, $1) }
+                    break
                 }
-                continue
             }
-            next.source.saidToWait[family] = nil
-            next.source.queue.removeAll { $0.job.id == next.job.id }
-            let copy = RunnerCopy(for: next.job, family: family, source: next.source, machines: machines, time: time)
-            copies.append(copy)
-            copy.start { [weak self] in self?.copyEnded($0, $1) }
+            for source in sessions.flatMap(\.sources) where source.saidToWait[family] != nil && !kept.contains(where: { $0 === source }) {
+                source.saidToWait[family] = nil
+            }
         }
     }
 

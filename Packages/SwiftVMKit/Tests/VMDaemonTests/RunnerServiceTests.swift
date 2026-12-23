@@ -217,6 +217,30 @@ import Testing
         #expect(machines.made.allSatisfy { $0.isDeleted })
     }
 
+    @Test func aTokenThatMayNotRegisterRunnersMakesNoCopiesForEver() async {
+        github.change { $0.refusesToRegister = true }
+        queue(1)
+        _ = serve()
+        await untilSeen { events.says("left alone after 3 copies") }
+        #expect(events.says("Administration (write)"))
+        await look()
+        #expect(machines.made.count == 3)
+    }
+
+    @Test func aTemplateThatIsGoneHoldsUpNoOtherRepository() async {
+        machines.templates["Other Linux"] = 8 << 30
+        _ = service.serve(RunnerRequest(repositories: [
+            RunnerRepository(name: "owner/one", templates: ["linux": "CI Linux"]),
+            RunnerRepository(name: "owner/two", templates: ["linux": "Other Linux"]),
+        ], token: FakeGitHub.token)) { [events] in events.all.append($0) }
+        machines.freeDisk = 29_000_000_000
+        queue(1)
+        await untilSeen { events.count("less than 30 GB is free") == 2 }
+        machines.templates["CI Linux"] = nil
+        machines.freeDisk = 500_000_000_000
+        await untilSeen { machines.made.count == 1 }
+    }
+
     @Test func aGuestWhoseClockIsWrongIsNeverRegistered() async {
         queue(1)
         machines.clockOffset = 7200
@@ -463,6 +487,14 @@ import Testing
         await until { events.ended == 1 }
         #expect(events.all.last?.message.contains("gh auth login") == true)
         #expect(machines.made.count == 1)
+    }
+
+    @Test func aSignInThatIsRefusedWhileACopyIsMadeEndsTheSessionAtOnce() async {
+        machines.duringStart = { [github] in github.change { $0.failure = { (401, [:], "{}") } } }
+        queue(1)
+        _ = serve()
+        await until { events.ended == 1 }
+        #expect(machines.copies.isEmpty)
     }
 
     @Test func whatIsWrongAtTheStartEndsTheSession() async {

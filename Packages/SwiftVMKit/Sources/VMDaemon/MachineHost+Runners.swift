@@ -21,8 +21,10 @@ extension MachineHost: RunnerMachines {
     }
 
     func freeRunnerDisk() async -> UInt64? {
-        let folder = library.machinesDirectory
+        let path = library.machinesDirectory.path
         return await Task.detached {
+            // A URL keeps the first answer it gets, and the library's lives as long as the daemon.
+            let folder = URL(fileURLWithPath: path, isDirectory: true)
             let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
             // Disks that aren't APFS say nothing of the first, so whichever is more counts.
             let free = [values?.volumeAvailableCapacityForImportantUsage, values?.volumeAvailableCapacity.map(Int64.init)]
@@ -97,18 +99,23 @@ extension MachineHost: RunnerMachines {
             throw RunnerMustWait(reason: "macOS runs no more macOS guests at once")
         }
         if let error = machine.lastError, !machine.state.isActive { throw RunnerProblem(error.message) }
-        let deadline = ContinuousClock.now + .seconds(600)
-        let problem = await withTaskCancellationHandler {
-            await waitUntilReady(machine, timeout: .seconds(600))
-        } onCancel: {
-            // The wait ends when the machine does.
-            Task { @MainActor in await machine.forceStop() }
+        try await stoppingWhenCancelled(machine) {
+            let deadline = ContinuousClock.now + .seconds(600)
+            let problem = await waitUntilReady(machine, timeout: .seconds(600))
+            try Task.checkCancellation()
+            if let problem, ContinuousClock.now < deadline { throw RunnerProblem(problem) }
+            let isReady = problem == nil ? try await hasSetItselfUp(machine, by: deadline) : false
+            guard isReady else {
+                throw RunnerProblem("it wasn't ready after ten minutes. A machine made from its template shows why")
+            }
         }
-        try Task.checkCancellation()
-        if let problem, ContinuousClock.now < deadline { throw RunnerProblem(problem) }
-        let isReady = problem == nil ? try await hasSetItselfUp(machine, by: deadline) : false
-        guard isReady else {
-            throw RunnerProblem("it wasn't ready after ten minutes. A machine made from its template shows why")
+    }
+
+    /// Waiting for a guest, or for a command in it, ends when the machine does. So a copy that is called
+    /// off meanwhile is stopped, and nobody waits for the rest.
+    private func stoppingWhenCancelled(_ machine: VirtualMachine, _ operation: () async throws -> Void) async throws {
+        try await withTaskCancellationHandler(operation: operation) {
+            Task { @MainActor in await machine.forceStop() }
         }
     }
 
@@ -239,18 +246,20 @@ extension MachineHost: RunnerMachines {
         let machine = try runnerCopy(id)
         let files = try [package] + RunnerScripts.files(for: machine.configuration.os.family)
         let (folder, name) = (Self.runnerFolder, package.lastPathComponent)
-        if machine.configuration.os.family == .windows {
-            _ = try await machine.collect(.exec(Self.runnerCommand(["cmd.exe", "/c", "mkdir", folder], in: machine)), patience: 60)
-            try await machine.send(files, to: Self.runnerCommand(["tar.exe", "-xf", "-", "-C", folder], in: machine))
-            _ = try await machine.collect(.exec(Self.runnerScript("runner-prepare", [name], in: machine)), patience: 600)
-        } else {
-            let unpack = #"mkdir -p "$1/runner" && cd "$1" && tar --no-same-owner -xf - && tar -xzf "$2" -C runner && rm "$2""#
-            try await machine.send(files, to: Self.runnerCommand(["/bin/sh", "-c", unpack, "swiftvm-runner", folder, name], in: machine))
-            // Root has a home folder of its own.
-            let place = try await machine.collect(.exec(Self.runnerCommand(["/bin/sh", "-c", #"cd "$1" && pwd -P"#, "swiftvm-runner", folder], in: machine)))
-            let script = String(decoding: place, as: UTF8.self).trimmingCharacters(in: .newlines) + "/runner-prepare.sh"
-            // It may have to install what the runner needs.
-            _ = try await machine.collect(.exec(.init(arguments: ["/bin/sh", script], user: "root")), patience: 600)
+        try await stoppingWhenCancelled(machine) {
+            if machine.configuration.os.family == .windows {
+                _ = try await machine.collect(.exec(Self.runnerCommand(["cmd.exe", "/c", "mkdir", folder], in: machine)), patience: 60)
+                try await machine.send(files, to: Self.runnerCommand(["tar.exe", "-xf", "-", "-C", folder], in: machine))
+                _ = try await machine.collect(.exec(Self.runnerScript("runner-prepare", [name], in: machine)), patience: 600)
+            } else {
+                let unpack = #"mkdir -p "$1/runner" && cd "$1" && tar --no-same-owner -xf - && tar -xzf "$2" -C runner && rm "$2""#
+                try await machine.send(files, to: Self.runnerCommand(["/bin/sh", "-c", unpack, "swiftvm-runner", folder, name], in: machine))
+                // Root has a home folder of its own.
+                let place = try await machine.collect(.exec(Self.runnerCommand(["/bin/sh", "-c", #"cd "$1" && pwd -P"#, "swiftvm-runner", folder], in: machine)))
+                let script = String(decoding: place, as: UTF8.self).trimmingCharacters(in: .newlines) + "/runner-prepare.sh"
+                // It may have to install what the runner needs.
+                _ = try await machine.collect(.exec(.init(arguments: ["/bin/sh", script], user: "root")), patience: 600)
+            }
         }
     }
 
