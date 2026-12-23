@@ -77,6 +77,7 @@ extension RunnerService {
             for copy in copies(of: session) where copy.stage == .preparing { copy.end(.unneeded) }
             session.isFinishing = false
             source.change(to: settings, github: github)
+            for copy in copies(of: session) where copy.stage == .registered && copy.isOutdated { Task { await copy.endUnlessBusy() } }
             if github != nil {
                 begin(session)
             } else if session.isSignedOut {

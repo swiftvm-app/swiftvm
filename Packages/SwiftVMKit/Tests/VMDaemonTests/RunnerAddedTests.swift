@@ -213,6 +213,24 @@ import Testing
         #expect(copy.answers.all.isEmpty)
     }
 
+    @Test(arguments: [true, false]) func aCopyOfTheOldTemplateTakesNoJob(isGitHubThere: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        machines.templates["Other"] = 8 << 30
+        queue(1)
+        try await add()
+        let copy = await registeredCopy()
+        if !isGitHubThere { github.change { $0.failure = { throw URLError(.notConnectedToInternet) } } }
+        _ = try await service.add(RunnerRepository(name: "owner/repo", templates: ["linux": "Other"]), token: nil)
+        if !isGitHubThere {
+            await settle()
+            #expect(!copy.isDeleted)
+            github.change { $0.failure = nil }
+        }
+        // The job still waits, and gets a copy of the other one.
+        _ = await registeredCopy(2)
+        #expect(copy.isDeleted && github.change { $0.runners[copy.name] } == nil)
+    }
+
     @Test func settingsChangeWithoutGitHubAndKeepTheToken() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         try await add(forks: true)

@@ -96,6 +96,8 @@ final class RunnerCopy {
     /// The run it says its job belongs to.
     private(set) var runID: Int?
     private var machine: UUID?
+    /// The template it was made from, as the settings named it then.
+    private var template: String?
     private var jobName: String?
     /// The job it has. Until GitHub shows one on it, the one it was made for.
     private(set) var jobID: Int
@@ -125,6 +127,9 @@ final class RunnerCopy {
     var summary: RunnerSnapshot.Job {
         .init(name: jobName ?? wanted.shownName, copy: name, isRunning: stage == .running)
     }
+
+    /// Whether the settings name another template by now, or none.
+    var isOutdated: Bool { template != source.settings.templates[family.rawValue] }
 
     // MARK: From making to deleting
 
@@ -168,6 +173,7 @@ final class RunnerCopy {
         let package = try await machines.fetchRunner(source.github.package(for: family))
         try Task.checkCancellation()
         guard let template = source.settings.templates[family.rawValue] else { throw RunnerProblem("no template is named for it") }
+        self.template = template
         let machine = try await machines.makeRunnerCopy(of: template, named: name)
         self.machine = machine
         try Task.checkCancellation()
@@ -306,7 +312,7 @@ final class RunnerCopy {
                 }
             } else {
                 looksWithoutJob = hasWork ? 0 : looksWithoutJob + 1
-                if isFinishing || looksWithoutJob >= 2 { await endUnlessBusy() }
+                if isFinishing || isOutdated || looksWithoutJob >= 2 { await endUnlessBusy() }
             }
         case .running:
             // Only a run that is over can be deleted. A job that GitHub has shown, and shows no more, is too.
