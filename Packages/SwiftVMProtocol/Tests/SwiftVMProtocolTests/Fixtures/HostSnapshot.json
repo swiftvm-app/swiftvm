@@ -102,5 +102,18 @@
       "url": "file:///Templates/Base.swiftvmtemplate/",
       "diskGrowthNote": "This system grows into the new space by itself the next time it starts."
     }
-  ]
+  ],
+  "runners": {
+    "repositories": [
+      {
+        "settings": {"name": "owner/repo", "templates": {"linux": "Base"}, "allowsForks": false, "workflows": [".github/workflows/ci.yml"]},
+        "jobs": [{"name": "build", "copy": "swiftvm-linux-7f3a9c", "isRunning": true}],
+        "queuedJobs": 1,
+        "waiting": ["test: waits, because less than 30 GB is free on this Mac's disk"],
+        "problems": ["No template named “Base”."],
+        "heldBack": {"date": 800000180, "job": "stranger", "reason": "it comes from a fork", "option": "--allow-forks"},
+        "isRemoved": false
+      }
+    ]
+  }
 }

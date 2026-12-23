@@ -28,6 +28,14 @@ public struct RunnerRepository: Codable, Sendable, Hashable {
         workflows = try container.decodeIfPresent([String].self, forKey: .workflows) ?? []
     }
 
+    /// GitHub doesn't tell upper from lower case in a repository's name.
+    public func isNamed(_ name: String) -> Bool { self.name.lowercased() == name.lowercased() }
+
+    /// What a job asks for with `runs-on` to run here, for each system that has a template.
+    public var labels: [String] {
+        GuestFamily.allCases.filter { templates[$0.rawValue] != nil }.map { "swiftvm-\($0.rawValue.lowercased())" }
+    }
+
     /// Whether `name` can be a repository's on GitHub. It becomes part of a web address, so nothing else
     /// may pass.
     public static func isValidName(_ name: String) -> Bool {
@@ -52,13 +60,14 @@ public struct RunnerRepository: Codable, Sendable, Hashable {
     }
 }
 
-/// What `serve-runners` asks for.
+/// What `serve-runners`, `add-runner` and `remove-runner` ask for. The last two are about one repository.
 public struct RunnerRequest: Codable, Sendable, Equatable {
     public var repositories: [RunnerRepository]
-    /// What to sign in to GitHub with. The daemon keeps it in memory only.
+    /// What to sign in to GitHub with. The daemon keeps it in memory for `serve-runners`, and in the
+    /// keychain for `add-runner`, which without one goes on with the token it has for the repository.
     public var token: String?
 
-    public init(repositories: [RunnerRepository], token: String?) {
+    public init(repositories: [RunnerRepository], token: String? = nil) {
         self.repositories = repositories
         self.token = token
     }

@@ -21,7 +21,7 @@ import Testing
     init() {
         let (github, machines) = (github, machines)
         // The service doesn't keep the machines, and may still be at work when a test is over.
-        service = RunnerService(machines: machines, time: clock.time) { repository, _ in withExtendedLifetime(machines) { github.client(repository) } }
+        service = RunnerService(machines: machines, directory: URL(fileURLWithPath: "/dev/null"), keychain: FakeKeychain().keychain, time: clock.time) { repository, _ in withExtendedLifetime(machines) { github.client(repository) } }
     }
 
     private func serve(
@@ -384,6 +384,17 @@ import Testing
         await untilSeen { machines.made.count == 2 }
         await look()
         #expect(machines.made.count == 2)
+    }
+
+    @Test func whatKeepsTwoSystemsWaitingIsSaidOnceForEach() async {
+        queue(1)
+        queue(2, labels: ["swiftvm-macos"])
+        machines.freeDisk = 29_000_000_000
+        _ = serve(["linux": "CI Linux", "macOS": "CI macOS"])
+        await until { events.count("less than 30 GB is free") == 2 }
+        await look()
+        await look()
+        #expect(events.count("less than 30 GB is free") == 2)
     }
 
     // MARK: Trouble with GitHub

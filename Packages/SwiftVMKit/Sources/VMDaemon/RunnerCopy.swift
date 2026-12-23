@@ -1,5 +1,6 @@
 import Foundation
 import Installers
+import Observation
 import SwiftVMProtocol
 
 /// What a new copy finds on this Mac.
@@ -56,7 +57,7 @@ protocol RunnerMachines: AnyObject {
 }
 
 /// One copy of a template: made for a job, given one by GitHub, and deleted.
-@MainActor
+@MainActor @Observable
 final class RunnerCopy {
     enum Ending: Equatable {
         /// Its job is over, however it went.
@@ -96,15 +97,17 @@ final class RunnerCopy {
     private(set) var runID: Int?
     private var machine: UUID?
     private var jobName: String?
+    /// The setting that kept its job from running.
+    private var refusal: RunnerRefusal?
     private var task: Task<Ending, Never>?
     private var calledOff: Ending?
 
     /// How often in a row GitHub had no job left for it.
-    private var looksWithoutJob = 0
+    @ObservationIgnored private var looksWithoutJob = 0
     /// Since when GitHub shows a job on it that it hasn't asked about.
-    private var unaskedSince: ContinuousClock.Instant?
+    @ObservationIgnored private var unaskedSince: ContinuousClock.Instant?
     /// Since when GitHub shows its job as over.
-    private var overSince: ContinuousClock.Instant?
+    @ObservationIgnored private var overSince: ContinuousClock.Instant?
 
     init(for job: RunnerJob, family: GuestFamily, source: RunnerSource, machines: any RunnerMachines, time: RunnerTime) {
         name = "swiftvm-\(RunnerSource.word(for: family))-" + String(format: "%06x", Int.random(in: 0..<1 << 24))
@@ -113,6 +116,11 @@ final class RunnerCopy {
         wanted = job
         self.machines = machines
         self.time = time
+    }
+
+    /// What the app and `swiftvm runner status` show of it.
+    var summary: RunnerSnapshot.Job {
+        .init(name: jobName ?? wanted.shownName, copy: name, isRunning: stage == .running)
     }
 
     // MARK: From making to deleting
@@ -199,7 +207,17 @@ final class RunnerCopy {
         guard let line = await Self.nextLine(of: hold) else { return .failed("it no longer holds its job") }
         let parts = line.split(separator: " ")
         runID = parts.count == 2 && parts[0] == "run" ? Int(parts[1]) : nil
-        switch await RunnerHold.decide(runID: runID, runner: name, repository: source.settings, github: source.github, time: time) {
+        var settings: RunnerRepository
+        var decision: RunnerHold.Decision
+        repeat {
+            // Whoever changes the settings while GitHub is asked means this job too.
+            settings = source.settings
+            decision = await RunnerHold.decide(runID: runID, runner: name, repository: settings, github: source.github, time: time)
+        } while decision == .go && settings != source.settings
+        switch decision {
+        case .refuse(let refusal):
+            self.refusal = refusal
+            return .refused(refusal.explanation)
         case .stop(let reason):
             return .refused(reason)
         case .go:
@@ -255,6 +273,7 @@ final class RunnerCopy {
         case .mustWait(let reason): source.report("\(job): waits, because \(reason)\(gone)")
         case .failed(let reason): source.report("\(job): \(name) didn't work out: \(reason)\(gone)", isProblem: true)
         }
+        if let refusal { source.holdBack(jobName ?? "A job", because: refusal) }
         if let problem { source.report(problem, isProblem: true) }
     }
 

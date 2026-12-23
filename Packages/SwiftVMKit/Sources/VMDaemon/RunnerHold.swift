@@ -11,17 +11,25 @@ enum RunnerRefusal: Equatable {
     /// Its workflow file isn't among the chosen ones.
     case workflow(String)
 
-    /// The reason, with the setting that would let it run.
-    var explanation: String {
+    /// Why it doesn't run, for the middle of a sentence.
+    var reason: String {
         switch self {
-        case .fork:
-            "it comes from a fork. --allow-forks lets such jobs run"
-        case .event(let event):
-            "anyone can cause “\(ShownText.line(event, limit: 40))” in a repository that others can see. --allow-forks lets such jobs run"
-        case .workflow(let path):
-            "its workflow file, “\(ShownText.line(path, limit: 120))”, isn't one of those named with --workflow"
+        case .fork: "it comes from a fork"
+        case .event(let event): "anyone can cause “\(ShownText.line(event, limit: 40))” in a repository that others can see"
+        case .workflow(let path): "its workflow file, “\(ShownText.line(path, limit: 120))”, isn't one of the chosen ones"
         }
     }
+
+    /// The option that would let it run.
+    var option: String {
+        switch self {
+        case .fork, .event: "--allow-forks"
+        case .workflow: "--workflow"
+        }
+    }
+
+    /// The reason, with the option.
+    var explanation: String { "\(reason). \(option) lets such jobs run" }
 }
 
 extension RunnerRepository {
@@ -61,10 +69,13 @@ struct RunnerTime: Sendable {
 /// GitHub picks the job, and nothing can be said to it about which. So a runner holds each job before
 /// anything of it has run, says which run it belongs to, and waits for the answer.
 enum RunnerHold {
+    /// All that stops a job for certain is its copy losing its power: a runner whose hook fails still runs
+    /// the steps that always run.
     enum Decision: Equatable {
         case go
-        /// The job must not run. All that stops it for certain is the copy losing its power: a runner
-        /// whose hook fails still runs the steps that always run.
+        /// One of the person's settings keeps the job from running.
+        case refuse(RunnerRefusal)
+        /// GitHub hasn't said what the job is, so it must not run either.
         case stop(String)
     }
 
@@ -97,7 +108,7 @@ enum RunnerHold {
     ) async throws -> Decision? {
         guard try await github.jobs(ofRun: runID).contains(where: { $0.runnerName == runner }) else { return nil }
         let run = try await github.run(runID)
-        if let refusal = try await repository.refusal(of: run, visibility: github.visibility()) { return .stop(refusal.explanation) }
+        if let refusal = try await repository.refusal(of: run, visibility: github.visibility()) { return .refuse(refusal) }
         return .go
     }
 }

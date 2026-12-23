@@ -91,7 +91,15 @@ import Testing
                 url: URL(fileURLWithPath: "/Volumes/VM Disk/Build.swiftvm/"), name: "Build",
                 reason: .diskNotConnected(volumeName: "VM Disk"), sshAlias: "build", ipv4Addresses: ["192.168.230.11"]
             )],
-            templates: hasMachine ? [.init(template: template, url: URL(fileURLWithPath: "/Templates/Base.swiftvmtemplate/"), diskGrowthNote: growth)] : []
+            templates: hasMachine ? [.init(template: template, url: URL(fileURLWithPath: "/Templates/Base.swiftvmtemplate/"), diskGrowthNote: growth)] : [],
+            runners: hasMachine ? RunnerSnapshot(repositories: [.init(
+                settings: RunnerRepository(name: "owner/repo", templates: ["linux": "Base"], workflows: [".github/workflows/ci.yml"]),
+                jobs: [.init(name: "build", copy: "swiftvm-linux-7f3a9c", isRunning: true)], queuedJobs: 1,
+                waiting: ["test: waits, because less than 30 GB is free on this Mac's disk"], problems: ["No template named “Base”."],
+                heldBack: .init(
+                    date: Date(timeIntervalSinceReferenceDate: 800_000_180), job: "stranger", reason: "it comes from a fork", option: "--allow-forks"
+                )
+            )]) : nil
         )
     }
 

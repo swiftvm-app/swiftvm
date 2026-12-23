@@ -53,7 +53,8 @@ extension MachineHost {
                 var copy = template
                 copy.configuration = template.configuration.forClient
                 return .init(template: copy, url: templateURL(for: template), diskGrowthNote: GuestIntegration.diskGrowthNote(for: copy.configuration))
-            }
+            },
+            runners: runners.snapshot
         )
     }
 

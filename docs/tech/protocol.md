@@ -250,6 +250,8 @@ empty string when supplying a template.
 | `install-d3dmetal` | `location path` | Ack. Install D3DMetal from the selected source. |
 | `remove-d3dmetal` | — | Ack. Remove the host's D3DMetal installation. |
 | `install-rosetta` | `isOn bool` | Ack. Requires true after the user accepts Apple's license. |
+| `add-runner` | `runner RunnerRequest` with one repository | Ack with a `note`. Checks the token with GitHub, then runs the repository's [jobs](#github-runners) in the background, also after the next login. Repeat it to replace the settings. |
+| `remove-runner` | `runner RunnerRequest` with one repository, of which only `name` counts | Ack with a `note` if a job is still running, which finishes. Deletes the token. |
 | `quit` | `cancelsCreations bool?`, `daemonOnly bool?` | Ack before host exit. `daemonOnly` skips the apps and their dialogs. Active guests, file operations and open dialogs block quit. Work in progress on new machines requires explicit cancellation. |
 | `quit-decision` | `decision string` | Ack. `leaveRunning` leaves work alone. After user confirmation, `suspend` or `shutDown` cancels pending work and stops guests, forcing a stop if needed. Retry after transitions or pending restarts. The daemon stays available. |
 
@@ -364,7 +366,9 @@ bounds give left, top, width and height in display pixels.
 ## GitHub runners
 
 RunnerRequest has `repositories [Repository]` and `token string?`, a GitHub
-token that the daemon keeps in memory only.
+token. For `serve-runners` the daemon keeps it in memory only. For `add-runner`
+it goes into the login keychain, and can be left out for a repository that is
+added already.
 
 | Repository field | Contents |
 | --- | --- |
@@ -377,6 +381,16 @@ An event has `date date`, `message string`, `isProblem bool?` and
 `ended int32?`. Only the last event has `ended`, the status for the client to
 exit with. What keeps the daemon from starting comes as such an event too, not
 in the reply. Messages can contain names from the repository.
+
+The repositories that were added are in `runners` of the
+[host state](#host-state), a RunnerSnapshot.
+
+| Object | Fields |
+| --- | --- |
+| RunnerSnapshot | `repositories [ServedRepository]`, `problem string?` (why the list couldn't be read) |
+| ServedRepository | `settings Repository`, `jobs [Job]` (those that have a copy), `queuedJobs int`, `waiting [string]` (why the next job of a system can't start yet), `problems [string]`, `heldBack HeldBack?` (the last job that a setting kept from running), `isRemoved bool` (it is here only until its last job is over) |
+| Job | `name string`, `copy string` (its machine's name), `isRunning bool` |
+| HeldBack | `date date`, `job string`, `reason string`, `option string` (what would let it run: `--allow-forks` or `--workflow`) |
 
 ## Desktop control
 
@@ -480,6 +494,7 @@ initial snapshot. Bring the app forward only when `interactive` is true.
 | `generalError Message?`, `templateProblem Message?` | Host and template errors |
 | `unavailableMachines [UnavailableMachine]` | Each has `url url`, `name string`, `sshAlias string?`, `ipv4Addresses [string]` and `reason`. Its `kind string` is `diskNotConnected` with `volumeName string?` or `unreadable` with `message string`. |
 | `templates [Template]` | Each has `template VMTemplate`, `url url?` and `diskGrowthNote string`. |
+| `runners RunnerSnapshot?` | The [repositories whose jobs run in the background](#github-runners). Missing from an older daemon. |
 
 `DeviceRule` has `vendorID u16`, `productID u16` and `name string`.
 `USBDevice` adds `id u64`, `manufacturer string?` and `serialNumber string?`.
@@ -594,6 +609,7 @@ The same objects on the socket use numeric dates.
 | `library.json` in the data folder | `VMLibrary.Index` in `VMCore/VMLibrary.swift`. Ordered `bundles [path]`, `details map<Details>?` keyed by path, `machinesDirectory path?`, `stagedBundles [path]?`. `Entry.Details` holds `id uuid`, `name string`, `sshAlias string?`, `ipv4Addresses [string]?` and `bookmark string?` (base64). |
 | `templates.json` in the data folder | `VMTemplateLibrary.Settings` in `VMCore/VMTemplate.swift`. `directory path?` and `unfinished [path]?`. The host scans the selected directory for packages. |
 | `settings.json` in the data folder | `HostSettings.Values` in `VMDaemon/HostSettings.swift`. `downloadsDirectory path?`, `deletesMachinesPermanently bool?` and the literal key `windowsGraphics.prefersDXMT bool?`. Missing values fall back to app preferences, then defaults. |
+| `runners.json` in the data folder | `RunnerSettings` in `VMControl/RunnerSettings.swift`. `repositories [Repository]`, with the [fields of a request](#github-runners). A repository without `templates` uses those called `runner-linux`, `runner-macos` and `runner-windows`. Tokens are in the login keychain, never here. |
 
 ### Machine configuration
 

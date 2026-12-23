@@ -117,6 +117,11 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         /// the connection carries a ``RunnerEvent`` per line, and ``RunnerInstruction``s back. Hanging up
         /// ends the jobs.
         case serveRunners = "serve-runners"
+        /// Run the jobs of the repository in ``ControlRequest/runner`` in the background from now on, or
+        /// give the one that is added these settings.
+        case addRunner = "add-runner"
+        /// Stop doing so. A job that is running finishes.
+        case removeRunner = "remove-runner"
 
         case createFromForm = "create-from-form"
         case distributions
@@ -375,7 +380,7 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var job: JSONValue?
     /// For `control`: what to do on the machine's desktop.
     public var control: ControlCall?
-    /// For `serve-runners`: the repositories to serve, and how to sign in to GitHub.
+    /// For `serve-runners`, `add-runner` and `remove-runner`: the repositories, and how to sign in to GitHub.
     public var runner: RunnerRequest?
     /// For `wait` and `shutdown-once`: how many seconds to wait at most.
     public var timeout: Double?

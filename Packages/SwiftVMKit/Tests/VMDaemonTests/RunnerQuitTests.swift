@@ -34,7 +34,7 @@ import VMCore
         let packages = directory.appending(path: "Downloads/GitHub Runner")
         try FileManager.default.createDirectory(at: packages, withIntermediateDirectories: true)
         try Data().write(to: packages.appending(path: "linux-arm64.tar.gz"))
-        host.runners = RunnerService(machines: host) { [github] repository, _ in github.client(repository) }
+        host.runners = RunnerService(machines: host, directory: directory, keychain: FakeKeychain().keychain) { [github] repository, _ in github.client(repository) }
     }
 
     private func machine(_ name: String, change: (inout VMConfiguration) -> Void = { _ in }) throws -> VirtualMachine {

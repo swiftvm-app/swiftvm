@@ -83,7 +83,7 @@ import Testing
                           .init(id: 80, run: 8, status: "in_progress", runner: runner)]
         }
         #expect(isStop(await decide(7)))
-        #expect(await decide(8) == .stop(RunnerRefusal.fork.explanation))
+        #expect(await decide(8) == .refuse(.fork))
         #expect(isStop(await decide(9)))
         #expect(isStop(await decide(nil)))
     }
@@ -133,7 +133,7 @@ import Testing
         }
         #expect(await decide() == .go)
         github.change { $0.visibility = "public" }
-        #expect(await decide() == .stop(RunnerRefusal.event("issue_comment").explanation))
+        #expect(await decide() == .refuse(.event("issue_comment")))
         #expect(await decide(forks: true) == .go)
     }
 }

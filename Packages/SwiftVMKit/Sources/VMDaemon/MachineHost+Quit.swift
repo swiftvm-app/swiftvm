@@ -126,7 +126,7 @@ extension MachineHost {
     /// Returns the reason the command-line tool can't quit, or closes the start gate before asking
     /// the app to terminate. No machine can start between the check and the quit.
     public func quitUnattended(cancellingCreations: Bool) -> String? {
-        guard !runners.isServing else { return "Stop `swiftvm runner serve` first." }
+        if let reason = runners.reasonNotToQuit { return reason }
         // Quitting from the command line never puts up the dialog that asks what to do with machines.
         guard !library.machines.contains(where: { $0.state.isActive || $0.isRestartPending }) else {
             return "Stop or suspend the running virtual machines first."

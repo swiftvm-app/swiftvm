@@ -260,7 +260,20 @@ extension MachineHost: RunnerMachines {
         return command
     }
 
-    // MARK: The tool's connection
+    // MARK: Requests
+
+    /// Adds a repository to those that are served in the background, or removes one.
+    func changeRunners(_ request: ControlRequest) async throws -> ControlResponse {
+        guard let runner = request.runner, let repository = runner.repositories.first, runner.repositories.count == 1 else {
+            return .failure("Name one repository.")
+        }
+        guard request.command == .addRunner else {
+            let isRunning = try await runners.remove(repository.name)
+            return ControlResponse(ok: true, note: isRunning ? "The job that is running finishes first." : nil)
+        }
+        let labels = try await runners.add(repository, token: runner.token).labels
+        return ControlResponse(ok: true, note: "Serving \(repository.name) from now on, also after you log in again: \(labels.joined(separator: ", "))")
+    }
 
     /// Serves the repositories for as long as the tool is connected. Returns once it has hung up.
     func serveRunners(_ request: RunnerRequest, connection: Int32) async {

@@ -246,6 +246,26 @@ final class FakeRunnerMachines: RunnerMachines {
     }
 }
 
+/// A keychain of nobody's.
+final class FakeKeychain: Sendable {
+    let tokens = Mutex<[String: String]>([:])
+    /// Is thrown at whoever asks.
+    let problem = Mutex<RunnerProblem?>(nil)
+
+    var keychain: RunnerKeychain {
+        RunnerKeychain(
+            read: { repository in
+                if let problem = self.problem.withLock({ $0 }) { throw problem }
+                return self.tokens.withLock { $0[repository.lowercased()] }
+            },
+            save: { token, repository in
+                if let problem = self.problem.withLock({ $0 }) { throw problem }
+                self.tokens.withLock { $0[repository.lowercased()] = token }
+            }
+        )
+    }
+}
+
 /// Time that stands still until a test moves it on.
 final class ManualTime: Sendable {
     private struct State {

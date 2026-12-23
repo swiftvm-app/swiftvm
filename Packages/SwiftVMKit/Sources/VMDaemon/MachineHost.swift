@@ -83,8 +83,8 @@ public final class MachineHost {
     /// Machines whose guest is being asked to let the guest tools read its screen right now. The app
     /// uses the guest's mouse and keyboard for that, which two askers would do across each other.
     @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
-    /// Runs GitHub Actions jobs in copies of templates, while a `swiftvm runner serve` is connected.
-    @ObservationIgnored lazy var runners = RunnerService(machines: self)
+    /// Runs GitHub Actions jobs in copies of templates.
+    @ObservationIgnored lazy var runners = RunnerService(machines: self, directory: libraryOwnership.directory)
     /// What remembers each machine's desktop between one `swiftvm control` and the next.
     @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
     /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what
