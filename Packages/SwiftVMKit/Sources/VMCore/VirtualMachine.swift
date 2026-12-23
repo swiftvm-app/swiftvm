@@ -99,7 +99,8 @@ public final class VirtualMachine: Identifiable {
     @ObservationIgnored private var isChangingPause = false
     /// How many USB devices are being handed to the guest at this moment.
     @ObservationIgnored private var usbDevicesOnTheirWay = 0
-    /// The guest's clock stood still for a while, suspended or paused, and has not been set since.
+    /// The guest's clock may be wrong and has not been set since: it stood still for a while, suspended or
+    /// paused, or the guest is Windows and has just started.
     @ObservationIgnored private var isGuestClockStale = false
     /// A Windows guest has said its setup is over, which ``finishWindowsSetup()`` follows up once the
     /// machine has stopped.
@@ -909,7 +910,9 @@ public final class VirtualMachine: Identifiable {
             }
             state = .running
             startCount += 1
-            isGuestClockStale = restoring
+            // Windows takes its hardware clock for local time, and QEMU starts that in this Mac's. A guest
+            // in another time zone is hours off until its clock is set.
+            isGuestClockStale = restoring || configuration.os.family == .windows
             clockStandstills += 1
             reachForAgent()
             if restoring {
