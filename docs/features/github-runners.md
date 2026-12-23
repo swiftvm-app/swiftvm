@@ -4,15 +4,12 @@ Run a repository's GitHub Actions jobs on your Mac. Each job gets a new copy
 of a [template](templates.md), which is deleted afterwards.
 
 ```bash
-swiftvm runner serve owner/repo --linux "CI Linux" --macos "CI macOS"
+swiftvm runner add owner/repo --linux "CI Linux" --macos "CI macOS"
+swiftvm runner status
 ```
 
-```text
-14:02:03  Serving owner/repo: swiftvm-linux, swiftvm-macos. Press Ctrl-C to stop
-14:02:11  build: starting swiftvm-linux-7f3a9c
-14:02:49  build: running in swiftvm-linux-7f3a9c
-14:06:20  build: finished. swiftvm-linux-7f3a9c is deleted
-```
+The repository is now served [in the background](#in-the-background). The same
+is in the app under **Settings → GitHub Runners**.
 
 A workflow asks for a copy by its label:
 
@@ -50,18 +47,67 @@ checks it against the checksum that GitHub lists.
 **A sign-in.** SwiftVM uses `GH_TOKEN`, or else the account that the
 [GitHub CLI](https://cli.github.com) is signed in with (`gh auth login`). The
 token needs **Administration** (write) and **Actions** (read) on the
-repository. For a classic token that is `repo`. It is kept in memory only, and
-never enters a guest.
+repository. For a classic token that is `repo`. It never enters a guest. In the
+app you paste a token instead.
+
+## In the background
+
+| Command | What it does |
+| --- | --- |
+| `swiftvm runner add <owner/repo> [options]` | Serve the repository from now on, with [options](#options) of its own. Repeat it to replace the options and the token |
+| `swiftvm runner remove <owner/repo>` | Stop serving it. A running job finishes first |
+| `swiftvm runner status` | Show each repository, its jobs, the last job that was [held back](#jobs-that-are-held-back), and what is wrong |
+
+While a repository is added, SwiftVM starts when you log in and comes back
+after a crash. This takes effect the next time you log in. If you turned
+SwiftVM off under **Login Items** in System Settings, it serves once you open
+the app or run `swiftvm`.
+
+The token is kept in your login keychain until you remove the repository. When
+GitHub no longer takes it, SwiftVM stops asking GitHub about that repository
+until you add it again or give it a new token in the app.
+
+A changed option also counts for a copy that is still waiting for its job. A
+job that is running goes on.
+
+`swiftvm quit` and `swiftvm daemon stop` are refused while a job runs. Serving
+goes on when SwiftVM starts again.
+
+## In a terminal
+
+`swiftvm runner serve` runs jobs for as long as the command does, and says what
+happens. It keeps the token in memory only.
+
+```bash
+swiftvm runner serve owner/repo --linux "CI Linux"
+```
+
+```text
+14:02:03  Serving owner/repo: swiftvm-linux. Press Ctrl-C to stop
+14:02:11  build: starting swiftvm-linux-7f3a9c
+14:02:49  build: running in swiftvm-linux-7f3a9c
+14:06:20  build: finished. swiftvm-linux-7f3a9c is deleted
+```
+
+You can name several repositories, which all get the same options. One that is
+served in the background can't be served here too.
+
+The first Ctrl-C takes no new jobs and waits for the running ones. The second
+ends them, and so does closing the terminal.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | Stopped with one Ctrl-C |
+| 130 | Stopped with a second one |
+| 1 | It couldn't start or go on. The last line says why |
 
 ## Options
 
 | Option | Meaning |
 | --- | --- |
-| `--linux <template>`, `--macos <template>`, `--windows <template>` | The template for that system's jobs, by name or UUID. Give at least one |
+| `--linux <template>`, `--macos <template>`, `--windows <template>` | The template for that system's jobs, by name or UUID. Without any, the templates called `runner-linux`, `runner-macos` and `runner-windows` are used |
 | `--allow-forks` | Also run [jobs from outside](#whose-jobs-run) |
 | `--workflow <file>` | Run only the jobs of this workflow file, such as `ci.yml`. Repeat it for more files |
-
-You can name several repositories. They all get the same options.
 
 | Label | Copies that have it |
 | --- | --- |
@@ -69,19 +115,6 @@ You can name several repositories. They all get the same options.
 | `self-hosted`, `ARM64`, and `Linux`, `macOS` or `Windows` | The same copies, so that `runs-on: [self-hosted, swiftvm-linux]` works |
 
 A job that asks for any other label isn't taken.
-
-## Stopping
-
-The first Ctrl-C takes no new jobs and waits for the running ones. The second
-ends them, and so does closing the terminal. Quitting the SwiftVM app with
-**Suspend** or **Shut Down** ends running jobs too. GitHub notices about ten
-minutes later, and then shows such a job as failed.
-
-| Exit status | Meaning |
-| --- | --- |
-| 0 | Stopped with one Ctrl-C |
-| 130 | Stopped with a second one |
-| 1 | It couldn't start or go on. The last line says why |
 
 ## Limits
 
@@ -91,6 +124,8 @@ minutes later, and then shows such a job as failed.
   guest needs a licence.
 - A copy starts only when there is enough memory next to your running
   machines, and 30 GB free on the disk. Below 5 GB, running jobs are ended.
+- Quitting the SwiftVM app with **Suspend** or **Shut Down** ends running jobs.
+  GitHub notices about ten minutes later, and then shows such a job as failed.
 - Your Mac doesn't go to sleep by itself while a job runs. A Mac that sleeps
   takes no jobs, and closing the lid during a job makes it fail.
 - Only repositories on github.com can be served.
@@ -130,8 +165,8 @@ options.
 GitHub decides which job a runner gets, and only asks for its labels. SwiftVM
 therefore holds each job before its first step until GitHub has confirmed
 where it comes from. A job that may not run is stopped there, by cutting its
-copy's power, and GitHub shows it as failed about ten minutes later. The output
-names the option that held it back.
+copy's power, and GitHub shows it as failed about ten minutes later. The output,
+`swiftvm runner status` and the app name the setting that held it back.
 
 To keep that from happening, don't give the label to jobs that you leave out:
 
@@ -146,11 +181,11 @@ runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04-arm' || '
 
 | What you see | What to do |
 | --- | --- |
-| The job stays queued on GitHub, and nothing is printed | Compare its `runs-on` with the [labels](#options) |
+| The job stays queued on GitHub, and nothing happens | Compare its `runs-on` with the [labels](#options) |
 | `waits, because …` | It starts by itself once there is room |
 | `didn't work out` | Another copy is tried, up to three for a job. Make a machine from the template and see whether it starts |
 | The runner ended without a job | Read what it printed, in `logs/runners` in the [data folder](../user-guide/settings.md#files). The last 20 logs are kept |
-| GitHub no longer takes the sign-in | Running jobs finish. Sign in again and restart the command |
+| GitHub no longer takes the sign-in | Running jobs finish. Sign in again, and repeat `runner add` or restart `runner serve` |
 
 Machines named `swiftvm-linux-…`, `swiftvm-macos-…` or `swiftvm-windows-…` are
 such copies. If SwiftVM is cut off, it deletes them the next time it starts. To

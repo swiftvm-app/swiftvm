@@ -139,7 +139,12 @@ check these locks can still take over if started second.
 ### GitHub runners
 
 `RunnerService` in `VMDaemon` serves each `swiftvm runner serve` for as long as
-its connection is open. Every 15 seconds it asks GitHub for waiting jobs, and it
+its connection is open, and the repositories in `runners.json` for as long as
+the daemon runs. Their tokens are in the login keychain, under the daemon's
+label with `.runners`. While there is one, the daemon doesn't exit when idle,
+and `DaemonAgent` gives its launchd job `RunAtLoad` and `KeepAlive` after a
+crash. The daemon rewrites that file and never reloads its own job, so a change
+counts from the next login. Every 15 seconds it asks GitHub for waiting jobs, and it
 runs at most one `RunnerCopy` per system.
 
 1. It clones the template with copy-on-write and marks the clone `isRunnerCopy`.

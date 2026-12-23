@@ -355,7 +355,7 @@ final class RunnerService {
     }
 
     static func noTemplate(for repository: String) -> String {
-        "Name a template for “\(repository)”, with --linux, --macos or --windows. There is none called runner-linux, runner-macos or runner-windows to use without"
+        "Name a template for “\(repository)”, with --linux, --macos or --windows. There is no runner-linux, runner-macos or runner-windows to fall back on"
     }
 
     /// Asks GitHub one question for each permission the token needs.

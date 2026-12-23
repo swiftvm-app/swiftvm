@@ -139,7 +139,7 @@ extension RunnerService {
     }
 
     static func howToSignIn(to repository: String) -> String {
-        "Add it again with a token that is still valid: `swiftvm runner add \(repository)`"
+        "Give it a token that is still valid, in SwiftVM's settings or with `swiftvm runner add \(repository)`"
     }
 
     /// What the app and `swiftvm runner status` show.
