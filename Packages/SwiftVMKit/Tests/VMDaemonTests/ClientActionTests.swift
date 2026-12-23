@@ -7,7 +7,7 @@ import VMCore
 @testable import VMDaemon
 
 @MainActor
-private final class ClientBackend: VMBackendProvider, VMBackend {
+final class ClientBackend: VMBackendProvider, VMBackend {
     var eventHandler: (@MainActor (VMBackendEvent) -> Void)?
     let canRequestStop = true
     var canSaveState = true

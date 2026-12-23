@@ -336,10 +336,10 @@ import Testing
 
     @Test func aFullDiskOrTooLittleMemoryStartsNothing() async {
         queue(1)
-        machines.resources.freeDisk = 29_000_000_000
+        machines.freeDisk = 29_000_000_000
         _ = serve()
         await until { events.says("less than 30 GB is free") }
-        machines.resources.freeDisk = 100_000_000_000
+        machines.freeDisk = 100_000_000_000
         machines.resources.freeMemory = 7 << 30
         await look()
         await untilSeen { events.says("too little memory") }
@@ -348,7 +348,7 @@ import Testing
         await look()
         let copy = await registeredCopy()
         // The person's machines share that disk.
-        machines.resources.freeDisk = 4_000_000_000
+        machines.freeDisk = 4_000_000_000
         await look()
         await until { copy.isDeleted }
     }
@@ -391,6 +391,19 @@ import Testing
         await look(after: .seconds(300))
         await untilSeen { events.says("GitHub answers again") }
         _ = await registeredCopy()
+    }
+
+    @Test func anOutageWhileACopyIsMadeTakesNoTries() async {
+        queue(1)
+        machines.duringStart = { [github] in github.change { $0.failure = { throw URLError(.timedOut) } } }
+        _ = serve()
+        for number in 1...4 {
+            await untilSeen { machines.made.count == number && machines.made[number - 1].isDeleted }
+            github.change { $0.failure = nil }
+        }
+        machines.duringStart = nil
+        _ = await registeredCopy(5)
+        #expect(!events.says("left alone"))
     }
 
     @Test func afterTheSignInIsRefusedTheRunningJobFinishesAndNothingStarts() async {

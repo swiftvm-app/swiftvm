@@ -4,8 +4,6 @@ import SwiftVMProtocol
 
 /// What a new copy finds on this Mac.
 struct RunnerResources {
-    /// Free space on the disk with the machines, in bytes. `nil` if it can't be told.
-    var freeDisk: UInt64?
     /// Memory that guests may still take, in bytes.
     var freeMemory: UInt64
     /// The macOS guests that are up, the person's too.
@@ -33,9 +31,13 @@ struct RunnerMustWait: Error {
 @MainActor
 protocol RunnerMachines: AnyObject {
     var runnerResources: RunnerResources { get }
+    /// Free space on the disk that copies are made on, in bytes. `nil` if it can't be told.
+    func freeRunnerDisk() async -> UInt64?
     /// The memory of a copy of `template` in bytes. Throws with what keeps the template from being used
     /// for the jobs of `family`.
     func checkRunnerTemplate(_ template: String, for family: GuestFamily) throws -> UInt64
+    /// Throws if a copy of `template` wouldn't share its disk space, and so take long and a lot of it.
+    func checkRunnerDisk(of template: String) async throws
     /// Downloads GitHub's runner, unless it is here already.
     func fetchRunner(_ package: RemoteImage) async throws -> URL
     /// Makes a machine that is marked as a runner's, and shares nothing with this Mac.
@@ -212,7 +214,7 @@ final class RunnerCopy {
     /// Waits for the runner to end, which it does after its job.
     private func follow(_ command: RunnerCommand) async -> Ending {
         for await _ in command.lines {}
-        return stage == .running ? .finished : .failed("its runner ended without a job")
+        return stage == .running ? .finished : .failed("its runner ended without a job. What it printed is in logs/runners/\(name).log in SwiftVM's folder")
     }
 
     private static func nextLine(of command: RunnerCommand) async -> String? {

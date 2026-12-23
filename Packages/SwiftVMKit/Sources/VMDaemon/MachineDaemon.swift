@@ -53,17 +53,25 @@ extension MachineHost {
             FileHandle.standardError.write(Data("swiftvm: Timed out stopping the virtual machines.\n".utf8))
             exit(EXIT_FAILURE)
         }
+        await stopMachinesForSignal(forceAt: forceAt, quitInProgress: quitInProgress)
+        exitAfterDownloads()
+    }
+
+    /// - Parameter quitInProgress: The user has just said how to quit, and that is being carried out.
+    func stopMachinesForSignal(forceAt: DispatchTime, quitInProgress: Bool) async {
         cancelCreations()
         cancelMoves()
         cancelConversions()
         cancelTemplateSaves()
+        let copies = Task { await runners.shutDown() }
         if quitInProgress {
             // Let the user's decision finish under the same deadlines. Starting a second
             // round of suspends could race the first one or override a shutdown request.
             let stopped = Observations { self.activeMachines.isEmpty }
             for await done in stopped where done { break }
         }
-        let stops = activeMachines.map { machine in
+        // A copy that was made for a GitHub job is deleted, and never saved.
+        let stops = activeMachines.filter { !$0.configuration.isRunnerCopy }.map { machine in
             Task {
                 // A long copy on another disk mustn't keep this guest from suspending.
                 let ready = Observations {
@@ -79,8 +87,8 @@ extension MachineHost {
             }
         }
         for stop in stops { await stop.value }
+        await copies.value
         await waitForWorkOnMachineFiles()
-        exitAfterDownloads()
     }
 
     private func stopAfterTimeout(_ machine: VirtualMachine) async {

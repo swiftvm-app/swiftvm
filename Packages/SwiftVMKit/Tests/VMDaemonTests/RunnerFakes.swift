@@ -178,7 +178,8 @@ final class FakeRunnerMachines: RunnerMachines {
         func endRunner() { runner.continuation.finish() }
     }
 
-    var resources = RunnerResources(freeDisk: 500_000_000_000, freeMemory: 64 << 30, macOSGuests: 0)
+    var freeDisk: UInt64? = 500_000_000_000
+    var resources = RunnerResources(freeMemory: 64 << 30, macOSGuests: 0)
     var templates: [String: UInt64] = ["CI Linux": 8 << 30, "CI macOS": 8 << 30, "CI Windows": 8 << 30]
     private(set) var copies: [UUID: Copy] = [:]
     /// Every copy there was, in order.
@@ -194,6 +195,8 @@ final class FakeRunnerMachines: RunnerMachines {
     var current: Copy? { made.last.flatMap { $0.isDeleted ? nil : $0 } }
 
     var runnerResources: RunnerResources { resources }
+    func freeRunnerDisk() async -> UInt64? { freeDisk }
+    func checkRunnerDisk(of template: String) async throws {}
 
     func checkRunnerTemplate(_ template: String, for family: GuestFamily) throws -> UInt64 {
         guard let memory = templates[template] else { throw RunnerProblem("No template named “\(template)”") }

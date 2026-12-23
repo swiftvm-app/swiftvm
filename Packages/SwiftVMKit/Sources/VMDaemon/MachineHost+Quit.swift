@@ -9,14 +9,15 @@ extension MachineHost {
         guard decision != .leaveRunning else { return }
         // A backend being constructed can't be stopped yet. A machine waiting for its old
         // backend to release its files can look stopped while it still has a restart pending.
+        // Copies that were made for GitHub jobs are nobody's to wait for: they are deleted below.
         if let busy = library.machines.first(where: {
-            $0.isRestartPending || ($0.state.isTransitioning && $0.state != .stopping)
+            !$0.configuration.isRunnerCopy && ($0.isRestartPending || ($0.state.isTransitioning && $0.state != .stopping))
         }) {
             throw VMError.invalidConfiguration("“\(busy.name)” is changing state. Try again in a moment.")
         }
         // Another client can start a guest while the quit dialog is open. Never turn
         // a request to suspend into a forced stop for a guest that can't save state.
-        if decision == .suspend, let machine = activeMachines.first(where: { !$0.canSuspend }) {
+        if decision == .suspend, let machine = activeMachines.first(where: { !$0.canSuspend && !$0.configuration.isRunnerCopy }) {
             throw VMError.invalidConfiguration("“\(machine.name)” can't be suspended. Try quitting again.")
         }
         closeDown()
@@ -24,6 +25,7 @@ extension MachineHost {
         cancelMoves()
         cancelConversions()
         cancelTemplateSaves()
+        await runners.endCopies(because: "SwiftVM was quit")
         await waitForWorkOnMachineFiles()
         cancelCreations()
         if decision == .suspend {
@@ -124,6 +126,7 @@ extension MachineHost {
     /// Returns the reason the command-line tool can't quit, or closes the start gate before asking
     /// the app to terminate. No machine can start between the check and the quit.
     public func quitUnattended(cancellingCreations: Bool) -> String? {
+        guard !runners.isServing else { return "Stop `swiftvm runner serve` first." }
         // Quitting from the command line never puts up the dialog that asks what to do with machines.
         guard !library.machines.contains(where: { $0.state.isActive || $0.isRestartPending }) else {
             return "Stop or suspend the running virtual machines first."

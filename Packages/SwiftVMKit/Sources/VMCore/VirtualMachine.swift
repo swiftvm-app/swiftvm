@@ -16,6 +16,9 @@ public final class VirtualMachine: Identifiable {
     public private(set) var state: VMState
     /// The most recent error; cleared when the user dismisses it or the next operation starts.
     public var lastError: VMErrorInfo?
+    /// What kept the last start from working, for a caller that acts on the kind of error.
+    /// ``lastError`` has it in words.
+    @ObservationIgnored public private(set) var startFailure: (any Error)?
     /// Something to tell the user that isn't an error, such as what is left for them to do. Kept apart
     /// from ``lastError`` so that an operation which clears or reports errors leaves it alone.
     public var notice: VMErrorInfo?
@@ -872,6 +875,7 @@ public final class VirtualMachine: Identifiable {
             return
         }
         lastError = nil
+        startFailure = nil
         state = restoring ? .restoring : .starting
         runtimeOwnership = ownership
         do {
@@ -922,6 +926,7 @@ public final class VirtualMachine: Identifiable {
                 onGuestStart?(self)
             }
         } catch {
+            startFailure = error
             tearDownBackend()
             console.disconnect()
             state = restoring ? .suspended : .stopped

@@ -225,9 +225,8 @@ final class RunnerService {
         for copy in ending { await copy.waitUntilDeleted() }
     }
 
-    /// Ends everything, because the daemon does.
+    /// Ends everything, because the daemon does. No machine may start any more when this is called.
     func shutDown() async {
-        for session in sessions { session.isFinishing = true }
         await endCopies(because: "SwiftVM quits")
         for session in sessions { close(session, 1, "SwiftVM quit") }
     }
@@ -246,7 +245,10 @@ final class RunnerService {
             guard !served.contains(settings.name.lowercased()) else { throw RunnerProblem("“\(settings.name)” is served already") }
             let families = GuestFamily.allCases.filter { settings.templates[$0.rawValue] != nil }
             guard !families.isEmpty else { throw RunnerProblem("Name a template for “\(settings.name)”, with --linux, --macos or --windows") }
-            for family in families { _ = try machines.checkRunnerTemplate(settings.templates[family.rawValue]!, for: family) }
+            for (family, template) in families.compactMap({ family in settings.templates[family.rawValue].map { (family, $0) } }) {
+                _ = try machines.checkRunnerTemplate(template, for: family)
+                try await machines.checkRunnerDisk(of: template)
+            }
             session.sources.append(RunnerSource(settings: settings, github: connect(settings.name, token), session: session))
         }
         for source in session.sources {
@@ -279,7 +281,8 @@ final class RunnerService {
     // MARK: Polling
 
     private func poll(_ source: RunnerSource) async {
-        if let free = machines.runnerResources.freeDisk, free < Self.diskToGoOn {
+        let freeDisk = await machines.freeRunnerDisk()
+        if let freeDisk, freeDisk < Self.diskToGoOn {
             for copy in copies { copy.end(.calledOff("less than 5 GB is free on this Mac's disk")) }
         }
         let session = source.session
@@ -303,7 +306,7 @@ final class RunnerService {
         } catch {
             return
         }
-        startCopies()
+        startCopies(freeDisk: freeDisk)
     }
 
     /// Lets the jobs that run come to their end. No question can be asked about them any more.
@@ -319,14 +322,14 @@ final class RunnerService {
     // MARK: Starting
 
     /// Starts a copy for the oldest job of each system that has none running.
-    private func startCopies() {
+    private func startCopies(freeDisk: UInt64?) {
         for family in GuestFamily.allCases where !copies.contains(where: { $0.family == family }) {
             let waiting = sessions.filter { !$0.isFinishing }.flatMap(\.sources).compactMap { source in
                 source.queue.first { $0.family == family }.map { (source: source, job: $0.job) }
             }
             guard let next = waiting.min(by: { $0.job.id < $1.job.id }) else { continue }
             if let pause = pausedUntil[family], time.now() < pause { continue }
-            if let reason = reasonToWait(next.source.settings.templates[family.rawValue] ?? "", family) {
+            if let reason = reasonToWait(next.source.settings.templates[family.rawValue] ?? "", family, freeDisk: freeDisk) {
                 let message = "\(next.job.shownName): waits, because \(reason)"
                 if next.source.saidToWait != message { next.source.report(message) }
                 next.source.saidToWait = message
@@ -341,7 +344,7 @@ final class RunnerService {
     }
 
     /// What a new copy has to wait for: the person's machines come first.
-    private func reasonToWait(_ template: String, _ family: GuestFamily) -> String? {
+    private func reasonToWait(_ template: String, _ family: GuestFamily, freeDisk: UInt64?) -> String? {
         let resources = machines.runnerResources
         guard resources.allowsStarting else { return "SwiftVM quits" }
         let memory: UInt64
@@ -350,7 +353,7 @@ final class RunnerService {
         } catch {
             return error.localizedDescription
         }
-        if let free = resources.freeDisk, free < Self.diskToStart { return "less than 30 GB is free on this Mac's disk" }
+        if let freeDisk, freeDisk < Self.diskToStart { return "less than 30 GB is free on this Mac's disk" }
         // Copies that are still being made don't show among the machines that are up.
         let coming = copies.filter { !$0.hasStarted }
         if family == .macOS, resources.macOSGuests + coming.filter({ $0.family == .macOS }).count >= Self.macOSGuestLimit {
