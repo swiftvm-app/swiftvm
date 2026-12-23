@@ -64,8 +64,9 @@ SwiftVM off under **Login Items** in System Settings, it serves once you open
 the app or run `swiftvm`.
 
 The token is kept in your login keychain until you remove the repository. When
-GitHub no longer takes it, SwiftVM stops asking GitHub about that repository
-until you add it again or give it a new token in the app.
+GitHub refuses it, SwiftVM takes no new jobs and asks again every five minutes.
+After the third refusal in a row it stops asking, until you add the repository
+again or give it a new token in the app.
 
 A changed option also counts for a copy that is still waiting for its job. A
 job that is running goes on.

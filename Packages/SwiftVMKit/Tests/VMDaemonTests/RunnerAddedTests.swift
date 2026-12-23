@@ -203,8 +203,7 @@ import Testing
         copy.ask(1)
         await until { !copy.answers.all.isEmpty }
         github.change { $0.failure = { (401, [:], "") } }
-        await untilSeen { shown?.problems.isEmpty == false }
-        #expect(shown?.problems.contains { $0.contains("runner add owner/repo") } == true)
+        await untilSeen { shown?.problems.contains { $0.contains("runner add owner/repo") } == true }
         #expect(!copy.isDeleted && service.isServing)
         copy.endRunner()
         await until { copy.isDeleted }
@@ -219,6 +218,26 @@ import Testing
         try await add()
         #expect(shown?.problems.isEmpty == true)
         _ = await registeredCopy(2)
+    }
+
+    @Test func oneRefusalIsAskedAboutAgainAndNoJobIsTakenMeanwhile() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        queue(1)
+        try await add()
+        let copy = await registeredCopy()
+        github.change { $0.failure = { (401, [:], "") } }
+        await untilSeen { shown?.problems.contains { $0.contains("asks again") } == true }
+        github.change { $0.failure = nil }
+        await until { copy.isDeleted && service.copies.isEmpty }
+        let asked = github.change { $0.requests.count }
+        for _ in 1..<20 {
+            await until { clock.isAwaited(.seconds(15)) }
+            clock.advance(.seconds(15))
+        }
+        await until { clock.isAwaited(.seconds(15)) }
+        #expect(github.change { $0.requests.count } == asked && machines.made.count == 1)
+        _ = await registeredCopy(2)
+        #expect(shown?.problems.isEmpty == true)
     }
 
     @Test func aKeychainThatRefusesIsShownAndTriedAgain() async throws {

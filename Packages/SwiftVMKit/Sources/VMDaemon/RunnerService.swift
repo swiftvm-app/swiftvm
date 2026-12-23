@@ -31,6 +31,8 @@ final class RunnerSource {
     @ObservationIgnored var nextPoll: ContinuousClock.Instant?
     @ObservationIgnored private var pause = Duration.seconds(15)
     private var problem: RunnerGitHubError?
+    /// How often GitHub refused the token since it last answered.
+    @ObservationIgnored var refusals = 0
     /// What last went wrong with a copy, until a job goes well.
     var trouble: String?
 
@@ -61,7 +63,7 @@ final class RunnerSource {
         (queue, tries, named, saidToWait, heldBack, trouble) = ([], [:], [], [:], nil, nil)
         guard let github else { return }
         self.github = github
-        (problem, nextPoll, pause) = (nil, nil, .seconds(15))
+        (problem, nextPoll, pause, refusals) = (nil, nil, .seconds(15), 0)
     }
 
     // MARK: Labels
@@ -115,7 +117,7 @@ final class RunnerSource {
     // MARK: Trouble
 
     func recovered() {
-        (nextPoll, pause) = (nil, .seconds(15))
+        (nextPoll, pause, refusals) = (nil, .seconds(15), 0)
         guard problem != nil else { return }
         problem = nil
         say("GitHub answers again")
@@ -144,7 +146,11 @@ final class RunnerSource {
 
     /// What is wrong between SwiftVM and GitHub.
     var problems: [String] {
-        [session.signInProblem, session.isSignedOut ? nil : problem?.localizedDescription, trouble].compactMap { $0 }
+        var asking = session.isSignedOut ? nil : problem?.localizedDescription
+        if asking != nil, session.isAdded, problem == .signInRefused {
+            asking = "GitHub refused the token. SwiftVM asks again within five minutes, and takes no new jobs until then"
+        }
+        return [session.signInProblem, asking, trouble].compactMap { $0 }
     }
 }
 
@@ -196,6 +202,10 @@ final class RunnerSession {
 final class RunnerService {
     /// How many copies may come to nothing before a job is left alone.
     static let triesForAJob = 3
+    /// How often in a row GitHub has to refuse the token of a repository that was added, five minutes
+    /// apart, before it isn't asked any more. GitHub has refused good ones while it had trouble, and
+    /// there may be nobody to sign in again.
+    static let refusalsToSignOut = 3
     private static let gigabyte: UInt64 = 1_000_000_000
     /// A job fills its copy's disk, and the copy is on the same disk as the person's machines.
     private static let diskToStart = 30 * gigabyte
@@ -412,13 +422,21 @@ final class RunnerService {
             source.recovered()
         } catch RunnerGitHubError.signInRefused {
             // There may be another token by now.
-            if github === source.github { signOut(session) }
+            if github === source.github { signInRefused(of: source) }
         } catch let error as RunnerGitHubError {
             source.failed(error, now: time.now())
         } catch {
             return
         }
         startCopies(freeDisk: freeDisk)
+    }
+
+    private func signInRefused(of source: RunnerSource) {
+        let session = source.session
+        source.refusals += 1
+        guard session.isAdded, source.refusals < Self.refusalsToSignOut else { return signOut(session) }
+        source.failed(.signInRefused, now: time.now())
+        for copy in copies(of: session) where copy.stage != .running { copy.end(.unneeded) }
     }
 
     /// Lets the jobs that run come to their end. No question can be asked about them any more.
