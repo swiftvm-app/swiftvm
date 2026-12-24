@@ -678,6 +678,7 @@ public final class QEMUBackend: VMBackend {
                 } catch {
                     // It also refuses to remove one that has gone already.
                     let isThere = (try? await monitor.execute("qom-list", ["path": .string("/machine/peripheral/\(device)")])) != nil
+                    guard self?.removals[device]?.id == removal.id else { return }
                     self?.finishRemoval(of: device, isGone: !isThere)
                 }
             }
