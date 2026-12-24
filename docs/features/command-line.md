@@ -75,9 +75,9 @@ pending upgrade on stderr. An older CLI keeps a newer daemon.
 
 | Command | What it does |
 | --- | --- |
-| `list` | List machines, including creations in progress and failed attempts |
+| `list [--json]` | List machines, including creations in progress and failed attempts. With `--json`, print them [as JSON](#json-for-scripts) |
 | `watch [--json]` | Show current state and changes until Ctrl-C. With `--json`, read one snapshot followed by one JSON event per line |
-| `info <machine>` | Show one machine in detail |
+| `info <machine> [--json]` | Show one machine in detail. With `--json`, print it [as JSON](#json-for-scripts) |
 | `stats [<machine>]` | Show how much CPU and memory the running machines use on your Mac, or one machine |
 | `create <system> [options]` | Create a machine and start it, unless `--no-start` is given |
 | `create --template <template> [options]` | Create a machine from a [template](templates.md#creating-a-machine-from-one) |
@@ -146,6 +146,40 @@ Use `swiftvm scripts debian-13` to list only those for Debian 13.
 With `--template`, the machine keeps the template's system and account, and
 only `--name`, `--cpus`, `--memory`, `--disk`, `--location`, and `--no-start`
 apply. `--disk` then grows the disk beyond the template's.
+
+### JSON for scripts
+
+Add `--json` at the end of `list` or `info` to get one line of JSON:
+
+```bash
+swiftvm list --json | jq -r '.machines[] | select(.state == "running") | .name'
+swiftvm info web-server --json | jq -r .address
+```
+
+`list` prints an object with two arrays, `machines` and `creations`. `info` prints one
+machine with the fields it has in `machines`, and `details`:
+
+```json
+{"address":"192.168.64.5","cpuCount":2,"details":{"location":"/Users/me/VMs/Web Server.swiftvm","snapshotCount":1},"diskAllocated":4831838208,"diskCapacity":34359738368,"family":"linux","id":"6F0C1B52-3D0A-4E57-9C39-0B7E5C1D2A44","memorySize":4294967296,"name":"Web Server","sshAlias":"web-server","state":"running","system":"Ubuntu 26.04 LTS","usage":{"cpuPercent":3.5,"memoryBytes":2147483648}}
+```
+
+`details` is shortened here. It has what `info` shows, such as `networkMode`, `drives`,
+`sharedFolders`, `forwards` and `guestTools`.
+
+- Sizes are in bytes. `usage.cpuPercent` counts one of your Mac's cores as 100.
+- `id` stays the same when a machine is renamed or moved.
+- `state` is `stopped`, `starting`, `running`, `paused`, `suspending`, `suspended`,
+  `restoring` or `stopping`. A stopped machine can have an `address` too, the one kept for it.
+- `family` is `macOS`, `linux` or `windows`.
+- A creation has a `name`, `system` and `status`, a `fraction` from 0 to 1 when progress is
+  known, and an `error` once it has failed.
+- A field without a value is left out. Later versions can add fields.
+- `system` and a creation's `status` and `error` are texts for people. Their wording can change.
+
+The exit status is 0 when the JSON was printed. Otherwise it is 1, with the reason on
+stderr and nothing on stdout.
+
+After `start`, `stop` or `network`, check the exit status, then read `info --json`.
 
 ## Power
 
