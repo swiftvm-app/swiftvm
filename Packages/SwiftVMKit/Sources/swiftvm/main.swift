@@ -8,9 +8,9 @@ import VMDaemon
 let usage = """
 Usage: swiftvm <command> [arguments]
 
-  list                              List virtual machines, and those still being created
+  list [--json]                     List virtual machines, and those still being created, optionally as JSON
   watch [--json]                    Show current state and changes until Ctrl-C, optionally as JSON lines
-  info <machine>                    Show one machine in detail
+  info <machine> [--json]           Show one machine in detail, optionally as JSON
   stats [<machine>]                 Show how much of this Mac's processor and memory the running
                                     machines take, or one machine. 100% CPU is one of this Mac's cores
   create <system> [options]         Create a machine and start it. Then `swiftvm wait` until it is ready
@@ -555,8 +555,13 @@ case "daemon":
     }
 
 case "list", "ls":
+    guard let printsJSON = MachineJSON.isRequested(in: arguments, after: 0) else { fail("Usage: swiftvm list [--json]") }
     let listed = send(ControlRequest(command: .list))
-    printTable(listed.machines, creations: listed.creations ?? [])
+    if printsJSON {
+        MachineJSON.show(MachineJSON.Listing(listed))
+    } else {
+        printTable(listed.machines, creations: listed.creations ?? [])
+    }
 
 case "watch":
     Watch.run(arguments)
@@ -704,7 +709,12 @@ case "share", "unshare":
     printTable(send(ControlRequest(command: command, machine: machine, share: parameters)).machines)
 
 case "info":
-    if let machine = send(ControlRequest(command: .info, machine: requireMachine())).machines.first {
+    guard let printsJSON = MachineJSON.isRequested(in: arguments, after: 1) else { fail("Usage: swiftvm info <machine> [--json]") }
+    let machine = send(ControlRequest(command: .info, machine: requireMachine())).machines.first
+    if printsJSON {
+        guard let machine else { fail("The app didn't return the machine.") }
+        MachineJSON.show(machine)
+    } else if let machine {
         printDetails(of: machine)
     }
 
