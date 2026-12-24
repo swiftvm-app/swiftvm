@@ -48,6 +48,13 @@ import Testing
         #expect(try MachineJSON.text(MachineJSON.Listing(response)) == #"{"creations":[],"machines":[]}"#)
     }
 
+    @Test func aFailedWriteIsNotTakenForSuccess() throws {
+        let unwritable = open("/dev/null", O_RDONLY)
+        try #require(unwritable >= 0)
+        defer { close(unwritable) }
+        #expect(throws: ControlSocketError.system("write", EBADF)) { try MachineJSON.write(["Box"], to: unwritable) }
+    }
+
     @Test func jsonComesLastOrIsRefused() {
         #expect(MachineJSON.isRequested(in: ["--json"], after: 0) == true)
         #expect(MachineJSON.isRequested(in: ["Box", "--json"], after: 1) == true)

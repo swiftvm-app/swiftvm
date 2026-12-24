@@ -30,9 +30,14 @@ enum MachineJSON {
 
     static func show(_ value: some Encodable) {
         do {
-            print(try text(value))
+            try write(value, to: STDOUT_FILENO)
         } catch {
             fail(error.localizedDescription)
         }
+    }
+
+    /// Not with `print`, which doesn't say when it couldn't write.
+    static func write(_ value: some Encodable, to descriptor: Int32) throws {
+        try ControlSocket.writeLine(Data(text(value).utf8), to: descriptor)
     }
 }
