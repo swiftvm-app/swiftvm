@@ -235,7 +235,7 @@ build_libraries() {
     )
     unpack pixman-0.46.4.tar.gz pixman
     meson_build "$sources/pixman" -Da64-neon=enabled -Dtests=disabled -Ddemos=disabled
-    unpack glib-2.90.3.tar.xz glib
+    unpack glib-2.90.3.tar.xz glib "$native/glib-pipe2.patch"
     meson_build "$sources/glib" -Dtests=false -Dintrospection=disabled -Ddtrace=disabled -Dbsymbolic_functions=false \
         "-Dc_args=-I$prefix/include" "-Dc_link_args=-L$prefix/lib"
 
@@ -412,6 +412,37 @@ copy_libraries() {
     done
 }
 
+# Imports newer than the app's macOS which the code checks for before it uses them, as file:name.
+checked_imports=()
+# Prints what the Mach-O file $1 imports that came after the macOS the app runs on. There, a weak import
+# is missing and crashes what calls it, and any other keeps the file from loading. clang knows from the
+# SDK's headers when each came. It can't tell for what no header declares, nor for C++.
+newer_imports() {
+    local architecture answer
+    for architecture in $(lipo -archs "$1"); do
+        # The last line is there to be told about, which shows that clang got through all of them.
+        nm -arch "$architecture" -m -u "$1" | awk -v file="${1:t}" -v checked=" ${checked_imports[*]} " '
+            BEGIN { print "#import <Foundation/Foundation.h>\n#import <sqlite3.h>\n#import <zlib.h>" }
+            / external _/ {
+                library = name = $0
+                sub(/.*\(from /, "", library); sub(/\).*/, "", library)
+                sub(/.* external _/, "", name); sub(/ .*/, "", name)
+                class = sub(/^OBJC_CLASS_\$_/, "", name)
+                sub(/\$.*/, "", name)
+                if (/ weak external / && index(checked, " " file ":" name " ")) next
+                if (!seen[library]++) print "#if __has_include(<" library "/" library ".h>)\n#import <" library "/" library ".h>\n#endif"
+                uses = uses "void use" NR "(void) { " (class ? "[" name " class]" : "(void)&" name) "; }\n"
+            }
+            END { print uses "void newer(void) __attribute__((availability(macos, introduced=9999)));\nvoid use(void) { newer(); }" }
+        ' > "$work/imports.m"
+        # What no header declares is an error to it, so it always fails.
+        answer=$({ xcrun -sdk macosx clang -arch "$architecture" -fmodules -fsyntax-only -ferror-limit=0 -fno-spell-checking \
+            -Wunguarded-availability "$work/imports.m" 2>&1 || true; } | sed -nE "s/.*: '([^']+)' is only available on (macOS [0-9.]+) or newer.*/\1 (\2)/p")
+        [[ $answer == *"newer (macOS 9999)" ]] || fail "There is no telling whether ${1:t} needs a later macOS than the app."
+        print -r -- "$answer" | sed '$d'
+    done | sort -u
+}
+
 package() {
     local source_dir=$sources/qemu
     out=$work/QEMU
@@ -430,7 +461,7 @@ package() {
     cp "$prefix/bin/swtpm" "$out/bin/"
     # What nothing links, as these are opened while QEMU runs: ANGLE by epoxy, and DXMT and
     # d3dmetal-native by virglrenderer.
-    local name file search_path minimum
+    local name file search_path minimum newer
     local opened=(libSwiftVMDisplay.dylib libEGL.dylib libGLESv2.dylib)
     [[ $direct3d != yes ]] || opened+=(libdxmt-native.dylib libd3dmetal-native.dylib)
     for name in $opened; do
@@ -464,6 +495,8 @@ package() {
         minimum=$(vtool -show-build "$file" | awk '$1 == "minos" { print $2; exit }')
         [[ $(printf '%s\n%s\n' "$minimum" "$MACOSX_DEPLOYMENT_TARGET" | sort -V | tail -1) == "$MACOSX_DEPLOYMENT_TARGET" ]] \
             || fail "${file:t} needs macOS $minimum, and the app runs on $MACOSX_DEPLOYMENT_TARGET."
+        newer=$(newer_imports "$file")
+        [[ -z $newer ]] || fail "${file:t} uses ${newer//$'\n'/, }, and the app runs on macOS $MACOSX_DEPLOYMENT_TARGET."
     done
 
     # The firmware comes padded to the 64 MB of the machine's flash, almost all of it zeros. The program

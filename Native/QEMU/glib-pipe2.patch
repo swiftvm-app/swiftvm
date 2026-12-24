@@ -1,0 +1,26 @@
+Look for pipe2 in the header that declares it. macOS 27 brought it. Asked without the header, the linker
+finds it in the macOS 27 SDK for earlier macOS too, where a call to it jumps to address 0. That kept QEMU
+from starting. Reported as https://gitlab.gnome.org/GNOME/glib/-/issues/4064.
+
+--- a/meson.build
++++ b/meson.build
+@@ -748,7 +748,6 @@
+   'memmem',
+   'mmap',
+   'newlocale',
+-  'pipe2',
+   'poll',
+   'prlimit',
+   'readlink',
+@@ -845,6 +844,11 @@
+ # Export the information about free_sized() so we can correctly define a macro
+ # wrapper around g_free()/g_free_sized() depending on whether it’s available
+ glibconfig_conf.set('G_HAVE_FREE_SIZED', have_func_free_sized)
++
++# Check that pipe2() is usable; must use header, which says that it needs macOS 27.
++if cc.has_function('pipe2', prefix : '#include <unistd.h>')
++  glib_conf.set('HAVE_PIPE2', 1)
++endif
+ 
+ # Check that stpcpy() is usable; must use header.
+ # See:
