@@ -28,13 +28,15 @@ public struct HostSnapshot: Codable, Sendable, Equatable {
     public let templateProblem: VMErrorInfo?
     public let unavailableMachines: [UnavailableMachine]
     public let templates: [Template]
+    /// The repositories that are served in the background. `nil` from a daemon older than this.
+    public let runners: RunnerSnapshot?
 
     private enum CodingKeys: String, CodingKey {
         case settings, machinesDirectory, defaultMachinesDirectory, templatesDirectory, defaultTemplatesDirectory
         case isTemplatesDirectoryMissing, defaultDownloadsDirectory, isUsingDefaultDownloadsDirectory
         case isSSHIncludeInstalled, subnet, hostAddress, usb, qemu, windowsGraphics, isBridgingEntitled, bridgedInterfaces
         case isNestedVirtualizationSupported, isLinuxRosettaInstalled, cpuCount, maximumGuestMemorySize, maximumDiskGigabytes
-        case recommendations, generalError, templateProblem, unavailableMachines, templates
+        case recommendations, generalError, templateProblem, unavailableMachines, templates, runners
     }
 
     public init(
@@ -45,7 +47,8 @@ public struct HostSnapshot: Codable, Sendable, Equatable {
         isBridgingEntitled: Bool, bridgedInterfaces: [ControlResponse.NetworkInterface],
         isNestedVirtualizationSupported: Bool, isLinuxRosettaInstalled: Bool,
         cpuCount: Int, maximumGuestMemorySize: UInt64, maximumDiskGigabytes: Int, recommendations: [Recommendation],
-        generalError: VMErrorInfo?, templateProblem: VMErrorInfo?, unavailableMachines: [UnavailableMachine], templates: [Template]
+        generalError: VMErrorInfo?, templateProblem: VMErrorInfo?, unavailableMachines: [UnavailableMachine], templates: [Template],
+        runners: RunnerSnapshot? = nil
     ) {
         self.settings = settings
         self.machinesDirectory = machinesDirectory
@@ -73,6 +76,7 @@ public struct HostSnapshot: Codable, Sendable, Equatable {
         self.templateProblem = templateProblem
         self.unavailableMachines = unavailableMachines
         self.templates = templates
+        self.runners = runners
     }
 
     public struct Settings: Codable, Sendable, Equatable {

@@ -23,6 +23,10 @@ extension MachineHost {
                 await StateSubscription(host: self, connection: connection).run(features: request.features ?? [])
             })
         }
+        if request.command == .serveRunners {
+            guard let runner = request.runner else { return (.failure("Missing the repositories to serve."), nil) }
+            return (ControlResponse(ok: true), { connection in await self.serveRunners(runner, connection: connection) })
+        }
         guard let identifier = request.machine else { return (.failure("Missing machine name."), nil) }
         guard let machine = findMachine(identifier) else { return (notFound(identifier), nil) }
         switch request.command {

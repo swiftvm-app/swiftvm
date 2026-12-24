@@ -141,6 +141,11 @@ extension MachineHost {
         case .installRosetta:
             guard request.isOn == true else { return .failure("Confirm Apple's Rosetta license before installing.") }
             try await windowsGraphics.installRosetta()
+        case .addRunner, .removeRunner:
+            return try await changeRunners(request)
+        case .makeRunnerImage:
+            guard let image = request.runner?.image else { return .failure("Name the system to build an image of.") }
+            try runnerImages.build(image)
         default:
             return nil
         }

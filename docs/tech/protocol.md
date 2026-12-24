@@ -250,6 +250,9 @@ empty string when supplying a template.
 | `install-d3dmetal` | `location path` | Ack. Install D3DMetal from the selected source. |
 | `remove-d3dmetal` | — | Ack. Remove the host's D3DMetal installation. |
 | `install-rosetta` | `isOn bool` | Ack. Requires true after the user accepts Apple's license. |
+| `add-runner` | `runner RunnerRequest` with one repository | Ack with a `note`. Checks the token with GitHub, then runs the repository's [jobs](#github-runners) in the background, also after the next login. Repeat it to replace the settings. |
+| `remove-runner` | `runner RunnerRequest` with one repository, of which only `name` counts | Ack with a `note` if a job is still running, which finishes. Deletes the token. |
+| `make-runner-image` | `runner.image RunnerImageRequest` | Ack at once. Builds the template `runner-<system>`, whose progress is in the [host state](#github-runners). Fails when there is one and `replaces` isn't true |
 | `quit` | `cancelsCreations bool?`, `daemonOnly bool?` | Ack before host exit. `daemonOnly` skips the apps and their dialogs. Active guests, file operations and open dialogs block quit. Work in progress on new machines requires explicit cancellation. |
 | `quit-decision` | `decision string` | Ack. `leaveRunning` leaves work alone. After user confirmation, `suspend` or `shutDown` cancels pending work and stops guests, forcing a stop if needed. Retry after transitions or pending restarts. The daemon stays available. |
 
@@ -273,6 +276,7 @@ empty string when supplying a template.
 | `job` | `machine string`, `job Job` | Summary, then [job frames](#job-frames). Requires connected guest tools offering that operation. |
 | `control` | `machine string`, `control ControlCall` | Summary, then a [desktop outcome](#desktop-control) in job frames. Send nothing after the request. |
 | `subscribe` | — | Ack, then one [state event](#state-stream) per line. Use a separate connection for commands. |
+| `serve-runners` | `runner RunnerRequest` | Ack, then one [runner event](#github-runners) per line. Send `{"finish":true}` as a line to take no new jobs. Closing the connection ends running jobs. |
 
 Both `job` and `control` require a running, unlocked guest with automation
 allowed. Closing the connection requests cancellation. A stream failure
@@ -359,6 +363,45 @@ Each Part has `id string`, `role string`, `identifier string?`, `name string?`,
 `permission` outputs JSON with `isAllowed bool`, `scale double` (pixels per
 point), `settings [int]?` and `sheet [int]?`. These rectangles and tree
 bounds give left, top, width and height in display pixels.
+
+## GitHub runners
+
+RunnerRequest has `repositories [Repository]` and `token string?`, a GitHub
+token. For `serve-runners` the daemon keeps it in memory only. For `add-runner`
+it goes into the login keychain, and can be left out for a repository that is
+added already.
+
+| Repository field | Contents |
+| --- | --- |
+| `name string` | `owner/repo` on github.com |
+| `templates map<string>` | A template's name or UUID by system: `linux`, `macOS` or `windows` |
+| `allowsForks bool?` | Run jobs from forks and from events outsiders can influence. Default false |
+| `workflows [string]?` | Run only these workflow files, such as `.github/workflows/ci.yml`. Default all |
+
+A `make-runner-image` request has no repositories, but an `image`:
+
+| RunnerImageRequest field | Contents |
+| --- | --- |
+| `system string` | `linux`, `macOS` or `windows` |
+| `replaces bool?` | Build a new template although there is one, which goes once the new one is saved. Default false |
+| `xcodePath string?` | For macOS: absolute path of the Xcode to copy into it. Default Apple's Command Line Tools |
+| `includesBuildTools bool?` | For Windows: add Visual Studio Build Tools, whose licence the client's user accepts by this. Default false |
+
+An event has `date date`, `message string`, `isProblem bool?` and
+`ended int32?`. Only the last event has `ended`, the status for the client to
+exit with. What keeps the daemon from starting comes as such an event too, not
+in the reply. Messages can contain names from the repository.
+
+The repositories that were added are in `runners` of the
+[host state](#host-state), a RunnerSnapshot.
+
+| Object | Fields |
+| --- | --- |
+| RunnerSnapshot | `repositories [ServedRepository]`, `images [Image]` (templates that are being built, or couldn't be; one is gone once its template is there), `problem string?` (why the list couldn't be read) |
+| Image | `system string`, `machine string` (the machine it is made in, whose creation tells more while there is one), `step string`, `problem string?` (it came to nothing) |
+| ServedRepository | `settings Repository`, `jobs [Job]` (those that have a copy), `queuedJobs int`, `waiting [string]` (why the next job of a system can't start yet), `problems [string]`, `heldBack HeldBack?` (the last job that a setting kept from running), `isRemoved bool` (it is here only until its last job is over) |
+| Job | `name string`, `copy string` (its machine's name), `isRunning bool` |
+| HeldBack | `date date`, `job string`, `reason string`, `option string` (what would let it run: `--allow-forks` or `--workflow`) |
 
 ## Desktop control
 
@@ -462,6 +505,7 @@ initial snapshot. Bring the app forward only when `interactive` is true.
 | `generalError Message?`, `templateProblem Message?` | Host and template errors |
 | `unavailableMachines [UnavailableMachine]` | Each has `url url`, `name string`, `sshAlias string?`, `ipv4Addresses [string]` and `reason`. Its `kind string` is `diskNotConnected` with `volumeName string?` or `unreadable` with `message string`. |
 | `templates [Template]` | Each has `template VMTemplate`, `url url?` and `diskGrowthNote string`. |
+| `runners RunnerSnapshot?` | The [repositories whose jobs run in the background](#github-runners). Missing from an older daemon. |
 
 `DeviceRule` has `vendorID u16`, `productID u16` and `name string`.
 `USBDevice` adds `id u64`, `manufacturer string?` and `serialNumber string?`.
@@ -576,6 +620,7 @@ The same objects on the socket use numeric dates.
 | `library.json` in the data folder | `VMLibrary.Index` in `VMCore/VMLibrary.swift`. Ordered `bundles [path]`, `details map<Details>?` keyed by path, `machinesDirectory path?`, `stagedBundles [path]?`. `Entry.Details` holds `id uuid`, `name string`, `sshAlias string?`, `ipv4Addresses [string]?` and `bookmark string?` (base64). |
 | `templates.json` in the data folder | `VMTemplateLibrary.Settings` in `VMCore/VMTemplate.swift`. `directory path?` and `unfinished [path]?`. The host scans the selected directory for packages. |
 | `settings.json` in the data folder | `HostSettings.Values` in `VMDaemon/HostSettings.swift`. `downloadsDirectory path?`, `deletesMachinesPermanently bool?` and the literal key `windowsGraphics.prefersDXMT bool?`. Missing values fall back to app preferences, then defaults. |
+| `runners.json` in the data folder | `RunnerSettings` in `VMControl/RunnerSettings.swift`. `repositories [Repository]`, with the [fields of a request](#github-runners). A repository without `templates` uses those called `runner-linux`, `runner-macos` and `runner-windows`. Tokens are in the login keychain, never here. |
 
 ### Machine configuration
 
@@ -595,6 +640,7 @@ omit `ssh.identityFile` even in snapshots and templates. Apply edits through
 | `clipboard Clipboard`, `automation AutomationConfiguration` | Clipboard has `isShared bool` and `includesAcceleratedLinux bool`. AutomationConfiguration has `isAllowed bool`. |
 | `boot Boot`, `usb USBConfiguration` | Boot has `secureBoot bool`, `rosetta bool`, `nestedVirtualization bool`, `tpm bool`. USBConfiguration has `autoConnect [DeviceRule]`. |
 | `ssh SSH` | `alias string`, `user string`, `port u16`, `identityFile path?` |
+| `isRunnerCopy bool` | Default false. The machine was made for a GitHub job. The daemon deletes it after the job, or when it next starts. A clone has false, and so do a machine made from a template of it and one that was moved or added from elsewhere. |
 | `installation Installation` | `attachesSeedImage bool`, `isProvisioned bool`, `hasHostTimeZone bool`, `hasReportedSetupFailure bool`, `hasDisplayDriver bool`, `hasAcceleratedDisplayDriver bool`, `setupMedia [uuid]` |
 
 ## Conformance fixtures

@@ -63,11 +63,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         alert.messageText = active.count == 1
             ? "“\(active[0].name)” is still running."
             : "\(active.count) virtual machines are still running."
-        let canSuspend = active.allSatisfy(\.canSuspend)
-        alert.informativeText = canSuspend
-            ? "Suspend saves their state so they pick up where they left off."
-            : "At least one virtual machine can't be suspended."
-        alert.informativeText += " Shut Down turns them off without saving state. A virtual machine without guest tools stops at once."
+        // The copies that run GitHub jobs are deleted either way.
+        let canSuspend = active.allSatisfy { $0.canSuspend || $0.configuration.isRunnerCopy }
+        let copies = active.count { $0.configuration.isRunnerCopy }
+        var text: [String] = []
+        if copies > 0 { text.append("Suspending or shutting down ends running GitHub jobs and deletes the copies they run in.") }
+        if copies < active.count {
+            text.append(canSuspend
+                ? "Suspend saves \(copies > 0 ? "the others’" : "their") state so they pick up where they left off."
+                : "At least one virtual machine can't be suspended.")
+            text.append("Shut Down turns them off without saving state. A virtual machine without guest tools stops at once.")
+        }
+        alert.informativeText = text.joined(separator: " ")
         if active.contains(where: { !$0.usbDevices.isEmpty }) {
             alert.informativeText += " Suspending or shutting down returns their USB devices to this Mac."
         }

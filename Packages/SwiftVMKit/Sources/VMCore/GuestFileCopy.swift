@@ -53,6 +53,12 @@ extension VirtualMachine {
         }
     }
 
+    /// Sends files from this Mac, under their own names, as a tar archive to the input of a command in the
+    /// guest, and returns once the command has ended. Calling it off stops both.
+    public func send(_ files: [URL], to command: GuestJob.Exec) async throws {
+        try await GuestFileCopy.send(files, over: openJob(.exec(command)))
+    }
+
     /// Copies files and folders from this Mac into the guest for its clipboard, under their own names: into
     /// the folder of the copy, named `copy` under ``GuestClipboardFolder`` in the home folder of whoever is
     /// logged in at the guest's screen. The names in the archive begin with that folder, which unpacking it

@@ -136,6 +136,41 @@ installations of `swiftvm` resolve symlinks to find the executable in
 folder and `package.lock` protects each machine. An older copy that doesn't
 check these locks can still take over if started second.
 
+### GitHub runners
+
+`RunnerService` in `VMDaemon` serves each `swiftvm runner serve` for as long as
+its connection is open, and the repositories in `runners.json` for as long as
+the daemon runs. Their tokens are in the login keychain, under the daemon's
+label with `.runners`. While there is one, the daemon doesn't exit when idle,
+and `DaemonAgent` gives its launchd job `RunAtLoad` and `KeepAlive` after a
+crash. The daemon rewrites that file and never reloads its own job, so a change
+counts from the next login. Every 15 seconds it asks GitHub for waiting jobs, and it
+runs at most one `RunnerCopy` per system.
+
+1. It clones the template with copy-on-write and marks the clone `isRunnerCopy`.
+2. It starts the clone, checks its clock, and copies GitHub's runner and
+   SwiftVM's scripts into it over the guest tools.
+3. It registers the runner with GitHub for a single job, and starts it.
+4. A hook in the guest holds the job before its first step and reports the run's
+   ID. `RunnerHold` asks GitHub about that run and applies the repository's
+   settings. It trusts nothing else the guest says.
+5. It cuts the clone's power and deletes it, whatever happened. A refused job
+   ends here too: after a hook that fails, GitHub's runner still runs steps
+   marked `if: always()`.
+
+Only machines with the `isRunnerCopy` mark are deleted, never by name.
+`VMLibrary` takes the mark off a machine that is added from elsewhere, was moved
+or renamed on disk, or comes back with its disk. The next daemon deletes the
+copies that a crash left behind. A quit or a signal deletes them instead of
+suspending them. The runner's output is kept in `logs/runners` in the data folder.
+
+`RunnerImages` builds the templates: it creates a machine with a random
+password, has a `runner-image-*` script set it up as root, shuts it down, saves
+it as a template and deletes it. The script closes every way to sign in to the
+machine over the network, since each copy has the same password. An older
+template goes only once the new one is saved. After a failure the machine
+stays, unmarked, like one the person made.
+
 ### Client requests
 
 Send `subscribe` on a separate connection for the initial snapshot and

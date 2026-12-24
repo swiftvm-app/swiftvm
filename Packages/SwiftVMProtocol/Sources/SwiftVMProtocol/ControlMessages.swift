@@ -113,6 +113,18 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         /// Have a macOS guest let its guest tools read the screen, by answering its question with
         /// ``ControlRequest/password``.
         case allowAccessibility = "allow-accessibility"
+        /// Run the GitHub Actions jobs of the repositories in ``ControlRequest/runner``. After the answer,
+        /// the connection carries a ``RunnerEvent`` per line, and ``RunnerInstruction``s back. Hanging up
+        /// ends the jobs.
+        case serveRunners = "serve-runners"
+        /// Run the jobs of the repository in ``ControlRequest/runner`` in the background from now on, or
+        /// give the one that is added these settings.
+        case addRunner = "add-runner"
+        /// Stop doing so. A job that is running finishes.
+        case removeRunner = "remove-runner"
+        /// Start building the template that ``RunnerRequest/image`` asks for. How that goes is in the host's
+        /// state.
+        case makeRunnerImage = "make-runner-image"
 
         case createFromForm = "create-from-form"
         case distributions
@@ -371,6 +383,9 @@ public struct ControlRequest: Codable, Sendable, Equatable {
     public var job: JSONValue?
     /// For `control`: what to do on the machine's desktop.
     public var control: ControlCall?
+    /// For `serve-runners`, `add-runner` and `remove-runner`: the repositories, and how to sign in to GitHub.
+    /// For `make-runner-image`: the image.
+    public var runner: RunnerRequest?
     /// For `wait` and `shutdown-once`: how many seconds to wait at most.
     public var timeout: Double?
     /// For `shutdown-once`: `agent` or `power-button`, with no fallback to another mechanism.
@@ -392,8 +407,10 @@ public struct ControlRequest: Codable, Sendable, Equatable {
         networkMode: String? = nil, bridgedInterfaceIdentifier: String? = nil, macAddress: String? = nil,
         shutdownMechanism: String? = nil, changes: ConfigurationChanges? = nil, messageID: UUID? = nil,
         creationID: UUID? = nil, decision: QuitDecision? = nil, scriptSource: String? = nil,
-        itemID: UUID? = nil, folders: [ShareParameters]? = nil, interactive: Bool? = nil, deletePermanently: Bool? = nil
+        itemID: UUID? = nil, folders: [ShareParameters]? = nil, interactive: Bool? = nil, deletePermanently: Bool? = nil,
+        runner: RunnerRequest? = nil
     ) {
+        self.runner = runner
         self.interactive = interactive
         self.deletePermanently = deletePermanently
         self.itemID = itemID
@@ -452,7 +469,7 @@ extension ControlRequest {
 extension ControlRequest.Command {
     /// Whether a successful answer is followed by a byte stream instead of further requests.
     public var opensStream: Bool {
-        self == .subscribe || self == .console || self == .vsock || self == .job || self == .control
+        self == .subscribe || self == .console || self == .vsock || self == .job || self == .control || self == .serveRunners
     }
 }
 

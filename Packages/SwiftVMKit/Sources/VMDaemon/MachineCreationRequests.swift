@@ -109,13 +109,15 @@ public struct MacInstallRequest {
     /// Add the host's SSH key to the account once the guest is up.
     let installsSSHKey: Bool
     let selectedSSHKey: SSHKeyManager.KeyPair?
+    /// Have macOS let the guest tools read the desktop, for `swiftvm control`.
+    let allowsReadingDesktop: Bool
     /// The folder to keep the machine in. `nil` is the folder for new machines.
     let location: URL?
 
     public init(
         name: String, image: MacRestoreImage?, cpuCount: Int, memorySize: UInt64, diskCapacity: UInt64,
         account: GuestProvisioning?, installsSSHKey: Bool, selectedSSHKey: SSHKeyManager.KeyPair? = nil,
-        location: URL? = nil
+        allowsReadingDesktop: Bool = true, location: URL? = nil
     ) {
         self.name = name
         self.image = image
@@ -125,6 +127,7 @@ public struct MacInstallRequest {
         self.account = account
         self.installsSSHKey = installsSSHKey
         self.selectedSSHKey = selectedSSHKey
+        self.allowsReadingDesktop = allowsReadingDesktop
         self.location = location
     }
 

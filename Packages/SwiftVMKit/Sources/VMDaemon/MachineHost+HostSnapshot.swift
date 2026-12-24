@@ -14,6 +14,8 @@ extension MachineHost {
         case .d3dMetal: .d3dMetal
         case nil: nil
         }
+        var runnerSnapshot = runners.snapshot
+        runnerSnapshot.images = runnerImages.shown
         return HostSnapshot(
             settings: .init(
                 downloadsDirectory: downloader.cacheDirectory, deletesMachinesPermanently: settings.deletesMachinesPermanently,
@@ -53,7 +55,8 @@ extension MachineHost {
                 var copy = template
                 copy.configuration = template.configuration.forClient
                 return .init(template: copy, url: templateURL(for: template), diskGrowthNote: GuestIntegration.diskGrowthNote(for: copy.configuration))
-            }
+            },
+            runners: runnerSnapshot
         )
     }
 

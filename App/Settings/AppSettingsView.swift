@@ -3,7 +3,7 @@ import SwiftVMProtocol
 
 /// The panes of the app's settings.
 nonisolated enum AppSettingsPane: String, SettingsPane {
-    case general, storage, network, graphics, commandLine
+    case general, storage, network, graphics, runners, commandLine
 
     var title: String {
         switch self {
@@ -11,6 +11,7 @@ nonisolated enum AppSettingsPane: String, SettingsPane {
         case .storage: "Storage"
         case .network: "Network"
         case .graphics: "Graphics"
+        case .runners: "GitHub Runners"
         case .commandLine: "Command Line"
         }
     }
@@ -21,6 +22,7 @@ nonisolated enum AppSettingsPane: String, SettingsPane {
         case .storage: "externaldrive.fill"
         case .network: "network"
         case .graphics: "square.stack.3d.up.fill"
+        case .runners: "hammer.fill"
         case .commandLine: "apple.terminal.fill"
         }
     }
@@ -31,6 +33,7 @@ nonisolated enum AppSettingsPane: String, SettingsPane {
         case .storage: .blue
         case .network: .green
         case .graphics: .purple
+        case .runners: .orange
         case .commandLine: Color(white: 0.22)
         }
     }
@@ -41,6 +44,7 @@ nonisolated enum AppSettingsPane: String, SettingsPane {
         case .storage: "Where virtual machines, templates and downloaded images are kept."
         case .network: "The network virtual machines share, and reaching them with ssh."
         case .graphics: "Direct3D and OpenGL in Windows machines that draw with your Mac's GPU."
+        case .runners: "Run the GitHub Actions jobs of your repositories on this Mac."
         case .commandLine: "Create, start and connect to virtual machines from Terminal."
         }
     }
@@ -80,6 +84,9 @@ private struct AppSettingsForm: View {
         if host.qemu.canAccelerateWindowsGraphics {
             panes.append(.graphics)
         }
+        if host.runners != nil {
+            panes.append(.runners)
+        }
         if model.commandLineToolURL != nil {
             panes.append(.commandLine)
         }
@@ -118,6 +125,11 @@ private struct AppSettingsForm: View {
         case .graphics:
             direct3D12Section
             direct3DSection
+        case .runners:
+            if let runners = host.runners {
+                RunnersSettingsSection(runners: runners)
+                RunnerImagesSection(images: runners.images)
+            }
         case .commandLine:
             if let tool {
                 commandLineSection(tool)

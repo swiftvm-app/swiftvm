@@ -82,6 +82,20 @@ import Testing
         #expect(saved.reverted(to: old).networkInterfaces == saved.networkInterfaces)
     }
 
+    @Test func onlyTheMachineMadeForARunnerIsMarkedForDeletion() throws {
+        let old = Data(#"{"id":"7B0C8D56-3A8E-4B43-9C0E-0C5E7B2B8A11","name":"swiftvm-linux-7f3a9c","os":{"family":"linux"},"cpuCount":2,"memorySize":4294967296}"#.utf8)
+        #expect(try !JSONDecoder().decode(VMConfiguration.self, from: old).isRunnerCopy)
+
+        var runner = sample()
+        runner.isRunnerCopy = true
+        let saved = try JSONDecoder().decode(VMConfiguration.self, from: JSONEncoder().encode(runner))
+        #expect(saved.isRunnerCopy)
+        // What someone makes of it is an ordinary machine, also after going back to a snapshot it brought along.
+        let clone = saved.duplicated(name: "Mine", sshAlias: "mine")
+        #expect(!clone.isRunnerCopy)
+        #expect(!clone.reverted(to: VMSnapshot(name: "Before", includesMemory: false, configuration: saved)).isRunnerCopy)
+    }
+
     @Test func knowsWhichGuestsMountSharedFoldersThemselves() {
         var linux = sample()
         #expect(!linux.mountsSharedFoldersAutomatically)

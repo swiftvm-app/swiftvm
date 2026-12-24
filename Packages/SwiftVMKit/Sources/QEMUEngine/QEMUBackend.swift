@@ -850,6 +850,13 @@ public final class QEMUBackend: VMBackend {
         // With no leftover marker there is nothing to end. Avoid briefly competing with this
         // controller's first start while startup's asynchronous cleanup passes through idle machines.
         guard FileManager.default.fileExists(atPath: Self.pidFile(in: bundle).path) else { return }
+        // A QEMU that was left behind still has the claim it was handed. No other controller ever has a
+        // copy that was made for a GitHub job, so that one is ended without asking whose it is.
+        if configuration.isRunnerCopy {
+            await QEMUProcess.endLeftover(pidFile: pidFile(in: bundle), machineID: configuration.id)
+            await TPMEmulator.endLeftover(in: bundle)
+            return
+        }
         let ownership = try PackageOwnership(in: bundle, configuration: configuration)
         defer { withExtendedLifetime(ownership) {} }
         await QEMUProcess.endLeftover(pidFile: pidFile(in: bundle), machineID: configuration.id)

@@ -28,6 +28,8 @@ final class DaemonIdleMonitor {
     // actor runs again must invalidate the old deadline.
     private nonisolated let idle = Mutex(DaemonIdleExit())
     private var timer: Task<Void, Never>?
+    /// When the daemon exits, unless something comes up.
+    var deadline: ContinuousClock.Instant? { idle.withLock { $0.deadline } }
 
     init(host: MachineHost) {
         self.host = host
@@ -42,7 +44,8 @@ final class DaemonIdleMonitor {
     /// one counter update at each end. Only a full five minutes of idle time wakes the timer.
     func observeHost() {
         withObservationTracking {
-            let active = !host.activeMachines.isEmpty
+            // A repository that was added is asked about for as long as it is there.
+            let active = !host.activeMachines.isEmpty || host.runners.isServing
             let creating = !host.creationsInProgress.isEmpty
             let working = host.isWorkingOnMachineFiles
             idle.withLock { $0.hostChanged(active: active, creating: creating, workingOnFiles: working) }
@@ -54,10 +57,10 @@ final class DaemonIdleMonitor {
 
     private func armTimer() {
         timer?.cancel()
-        guard let deadline = idle.withLock({ $0.deadline }) else { return }
+        guard let deadline else { return }
         timer = Task {
             do { try await Task.sleep(until: deadline) } catch { return }
-            guard !Task.isCancelled, idle.withLock({ $0.deadline == deadline }),
+            guard !Task.isCancelled, self.deadline == deadline,
                   !host.isClosingDown, !host.isQuittingUnattended,
                   host.quitUnattended(cancellingCreations: false) == nil else { return }
             await host.finishQuitWithoutApp()

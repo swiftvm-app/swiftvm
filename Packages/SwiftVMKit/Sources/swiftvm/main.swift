@@ -93,6 +93,31 @@ Usage: swiftvm <command> [arguments]
                                     taken while it was shut down
   rename-template <template> <new name>
   delete-template <template>        Move a template to the Trash. Machines made from it stay as they are
+  runner serve <owner/repo>... [--linux <template>] [--macos <template>] [--windows <template>]
+       [--allow-forks] [--workflow <file>]
+                                    Run the GitHub Actions jobs of these repositories until Ctrl-C, each in
+                                    a new copy of the template for its system that is deleted afterwards.
+                                    A job asks for one with runs-on: swiftvm-linux, swiftvm-macos or
+                                    swiftvm-windows. Signs in with GH_TOKEN, or else as `gh` does. The
+                                    first Ctrl-C lets running jobs finish, the second ends them.
+                                    With --allow-forks, anyone who can open a pull request can run code in
+                                    the copy, which reaches your home network. To decide run by run, have
+                                    GitHub ask for approval, in the repository's Settings > Actions > General.
+                                    With --workflow, which can be repeated, run only the jobs of that file,
+                                    such as ci.yml. Without a template, use those called runner-linux,
+                                    runner-macos and runner-windows
+  runner add <owner/repo> [the options of serve]
+                                    Serve this repository in the background from now on, also after you log
+                                    in again. Its token goes into your login keychain. Repeat it to replace
+                                    the options and the token
+  runner remove <owner/repo>        Stop serving it. A running job finishes first
+  runner status                     Show the repositories that were added, their jobs and what is wrong
+  runner image linux|macos|windows [--replace] [--xcode <Xcode.app>] [--build-tools]
+                                    Build the template runner-<system> for such jobs: Ubuntu with Docker,
+                                    macOS with Homebrew and Apple's Command Line Tools or this Xcode, or
+                                    Windows with Git and PowerShell 7. --build-tools adds Visual Studio Build
+                                    Tools, and accepts their licence. --replace builds a new one although
+                                    there is one
   plug <machine> | unplug <machine> Plug the machine's network cable in, or pull it
   network-interfaces               List host interfaces available for bridging
   network <machine> shared         Use SwiftVM's shared NAT network (machine must be shut down)
@@ -184,6 +209,7 @@ Machines
   open, delete, clone, move
   snapshot, snapshots, revert, delete-snapshot, rename-snapshot
   templates, save-template, rename-template, delete-template
+  runner                        Run GitHub Actions jobs in copies of templates
   resize, compression, share, unshare, attach, eject, usb, install-tools, automation, lock, share-clipboard
 
 Network
@@ -534,6 +560,9 @@ case "list", "ls":
 
 case "watch":
     Watch.run(arguments)
+
+case "runner":
+    Runner.run(arguments)
 
 case "stop", "shutdown-once":
     Stop.run(commandName, arguments)

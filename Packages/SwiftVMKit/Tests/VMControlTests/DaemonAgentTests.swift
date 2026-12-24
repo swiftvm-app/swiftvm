@@ -73,6 +73,27 @@ import Testing
         #expect(plist["MachServices"] as? [String: Bool] == ["com.swiftvm.app.dev.host.home-2cb5be30.display": true])
     }
 
+    @Test func itStartsAtLoginOnlyWhileARepositoryIsServed() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var agent = DaemonAgent(identity: .development, program: "/tool", environment: ["SWIFTVM_HOME": directory.path])
+        agent.agents = directory.appending(path: "LaunchAgents")
+        func installed() throws -> NSDictionary { try NSDictionary(contentsOf: agent.install(), error: ()) }
+
+        #expect(try installed()["RunAtLoad"] == nil && installed()["KeepAlive"] == nil)
+        var runners = RunnerSettings()
+        runners.set(RunnerRepository(name: "owner/repo", templates: ["linux": "CI"]))
+        try runners.save(in: directory)
+        #expect(try installed()["RunAtLoad"] as? Bool == true)
+        #expect(try installed()["KeepAlive"] as? [String: Bool] == ["Crashed": true])
+        #expect(try installed()["ProgramArguments"] as? [String] == ["/tool", "daemon"])
+
+        runners.remove("owner/repo")
+        try runners.save(in: directory)
+        #expect(try installed()["RunAtLoad"] == nil && installed()["KeepAlive"] == nil)
+    }
+
     @Test func theTwoAppsHaveSeparateJobsWithoutAnOverride() {
         let app = DaemonAgent(identity: .release, program: "/tool", environment: [:])
         let dev = DaemonAgent(identity: .development, program: "/tool", environment: ["SWIFTVM_HOME": ""])

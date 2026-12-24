@@ -16,6 +16,9 @@ public final class VirtualMachine: Identifiable {
     public private(set) var state: VMState
     /// The most recent error; cleared when the user dismisses it or the next operation starts.
     public var lastError: VMErrorInfo?
+    /// What kept the last start from working, for a caller that acts on the kind of error.
+    /// ``lastError`` has it in words.
+    @ObservationIgnored public private(set) var startFailure: (any Error)?
     /// Something to tell the user that isn't an error, such as what is left for them to do. Kept apart
     /// from ``lastError`` so that an operation which clears or reports errors leaves it alone.
     public var notice: VMErrorInfo?
@@ -851,6 +854,7 @@ public final class VirtualMachine: Identifiable {
     private func performStart(inRecovery: Bool = false, carryingOn: Bool = false, retaining claim: PackageOwnership? = nil) async {
         guard state == .stopped || state == .suspended, isStartAllowed() else { return }
         let restoring = state == .suspended
+        startFailure = nil
         let ownership: PackageOwnership
         do {
             if let claim {
@@ -867,6 +871,7 @@ public final class VirtualMachine: Identifiable {
                 try ownership.requireRuntimeResource(bundle.efiVariableStoreURL.lastPathComponent)
             }
         } catch {
+            startFailure = error
             // Contention or a stale view says nothing about whether saved memory can be resumed.
             report(error, title: "Couldn't start “\(name)”")
             return
@@ -922,6 +927,7 @@ public final class VirtualMachine: Identifiable {
                 onGuestStart?(self)
             }
         } catch {
+            startFailure = error
             tearDownBackend()
             console.disconnect()
             state = restoring ? .suspended : .stopped

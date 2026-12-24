@@ -83,6 +83,10 @@ public final class MachineHost {
     /// Machines whose guest is being asked to let the guest tools read its screen right now. The app
     /// uses the guest's mouse and keyboard for that, which two askers would do across each other.
     @ObservationIgnored var machinesBeingAllowed: Set<UUID> = []
+    /// Runs GitHub Actions jobs in copies of templates.
+    @ObservationIgnored lazy var runners = RunnerService(machines: self, directory: libraryOwnership.directory)
+    /// Builds the templates for them.
+    @ObservationIgnored lazy var runnerImages = RunnerImages(host: self)
     /// What remembers each machine's desktop between one `swiftvm control` and the next.
     @ObservationIgnored var machineControllers: [UUID: (run: Int, controller: MachineController)] = [:]
     /// Set once the app has agreed to quit for the command-line tool, where there is nobody to ask what
@@ -172,6 +176,11 @@ public final class MachineHost {
         // Whatever was being created when the app last quit can't be finished.
         library.removeStagedBundles()
         library.load()
+        // Those on the Virtualization framework ended with the daemon that ran them. One on QEMU may
+        // still run, and is deleted below once it doesn't.
+        for machine in library.machines where machine.configuration.engine == .virtualization {
+            removeLeftoverRunnerCopy(machine)
+        }
         // Nothing is shown of a machine that an app before this one left running on QEMU as it crashed,
         // and its disk would be copied while it writes to it.
         let leftovers = library.machines.filter { $0.configuration.engine == .qemu }
@@ -179,6 +188,8 @@ public final class MachineHost {
             for machine in leftovers where !machine.state.isActive {
                 do {
                     try await QEMUBackend.endLeftover(of: machine.configuration, in: machine.bundle)
+                    // Its folder can stay claimed for a moment after QEMU is gone.
+                    if machine.configuration.isRunnerCopy { try await deleteRunnerCopy(machine.id) }
                 } catch {
                     machine.lastError = VMErrorInfo(title: "Couldn't claim “\(machine.name)”", message: error.localizedDescription)
                 }

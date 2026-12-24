@@ -124,7 +124,8 @@
           "hasAcceleratedDisplayDriver": false,
           "setupMedia": []
         },
-        "createdAt": 800000000
+        "createdAt": 800000000,
+        "isRunnerCopy": false
       },
       "state": "running",
       "activity": "savingTemplate",
@@ -185,7 +186,8 @@
               "hasAcceleratedDisplayDriver": false,
               "setupMedia": []
             },
-            "createdAt": 800000000
+            "createdAt": 800000000,
+            "isRunnerCopy": false
           }
         }
       ],
@@ -319,13 +321,28 @@
                 "hasAcceleratedDisplayDriver": false,
                 "setupMedia": []
               },
-              "createdAt": 800000000
+              "createdAt": 800000000,
+              "isRunnerCopy": false
             }
           },
           "url": "file:///Templates/Base.swiftvmtemplate/",
           "diskGrowthNote": "This system grows into the new space by itself the next time it starts."
         }
-      ]
+      ],
+      "runners": {
+        "repositories": [
+          {
+            "settings": {"name": "owner/repo", "templates": {"linux": "Base"}, "allowsForks": false, "workflows": [".github/workflows/ci.yml"]},
+            "jobs": [{"name": "build", "copy": "swiftvm-linux-7f3a9c", "isRunning": true}],
+            "queuedJobs": 1,
+            "waiting": ["test: waits, because less than 30 GB is free on this Mac's disk"],
+            "problems": ["No template named “Base”."],
+            "heldBack": {"date": 800000180, "job": "stranger", "reason": "it comes from a fork", "option": "--allow-forks"},
+            "isRemoved": false
+          }
+        ],
+        "images": [{"system": "linux", "machine": "runner-linux-image", "step": "Installing tools", "problem": "It failed."}]
+      }
     }
   },
   {"event": "openWindow", "payload": "A1B2C3D4-2A67-4A5E-AE0C-D224D1CA923D"},
