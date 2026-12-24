@@ -29,6 +29,7 @@ public final class QEMUBackend: VMBackend {
     /// The guest's disk is still empty and an installer disc is plugged in: the disc only starts when a
     /// key is pressed, which nobody is there to do.
     private let pressesKeyToBootInstaller: Bool
+    private let resetUSBDevice: @MainActor (USBDevice.ID) async -> Void
 
     private let redraw = Redraw()
     package private(set) var displays: QEMUDisplaySource?
@@ -56,6 +57,8 @@ public final class QEMUBackend: VMBackend {
     private var drives: [UUID: RemovableImage] = [:]
     /// The USB port of each drive and disk on USB, by its identifier, which a restore puts them back in.
     private var usbPorts: [UUID: Int] = [:]
+    /// The USB devices of this Mac that the guest has.
+    private lazy var usbDevices = makeUSBDevices()
     /// The console's line, while it is relayed.
     private var consoleLine: ConsoleLine?
     private var isRunning = false
@@ -68,13 +71,18 @@ public final class QEMUBackend: VMBackend {
     private var isMonitorClosed = false
     private var hasReportedExit = false
     /// Who waits for QEMU to say a device is gone, by the device's ID.
-    private var removals: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var removals: [String: Removal] = [:]
+    private struct Removal {
+        let id = UUID()
+        var waiting: [CheckedContinuation<Bool, Never>] = []
+    }
     /// What was asked of the mouse and the keyboard last. The next thing waits for it.
     private var turn = Task<Void, Never> {}
 
     init(
         configuration: VMConfiguration, bundle: VMBundle, ownership: PackageOwnership, installation: QEMUInstallation, adapter: DisplayAdapter,
-        directX: DirectXBackend = .dxmt, network: VmnetNetwork?, console: SerialConsole.GuestEnd, pressesKeyToBootInstaller: Bool
+        directX: DirectXBackend = .dxmt, network: VmnetNetwork?, console: SerialConsole.GuestEnd, pressesKeyToBootInstaller: Bool,
+        resetUSBDevice: @escaping @MainActor (USBDevice.ID) async -> Void
     ) throws {
         self.configuration = configuration
         self.bundle = bundle
@@ -82,6 +90,7 @@ public final class QEMUBackend: VMBackend {
         self.installation = installation
         self.adapter = adapter
         self.directX = directX
+        self.resetUSBDevice = resetUSBDevice
         self.network = network
         self.console = console
         self.pressesKeyToBootInstaller = pressesKeyToBootInstaller
@@ -417,6 +426,12 @@ public final class QEMUBackend: VMBackend {
         guard canSaveState else { throw QEMUError.refused("The GPU cannot save running graphics state.") }
         guard let monitor else { throw VMError.notRunning(name: configuration.name) }
         try? FileManager.default.removeItem(at: url)
+        try await usbDevices.unplugged(lost: { eventHandler?(.usbDeviceDisconnected($0)) }) {
+            try await saveMemory(to: url, over: monitor)
+        }
+    }
+
+    private func saveMemory(to url: URL, over monitor: QMPConnection) async throws {
         // QEMU can't save its USB sound card, which is unplugged for the moment saving takes.
         if configuration.audio.outputEnabled {
             await removeDevice(QEMUCommandLine.audioDeviceID)
@@ -470,7 +485,7 @@ public final class QEMUBackend: VMBackend {
             shutdownReason = event.data["reason"]?.string
         case "DEVICE_DELETED":
             if let device = event.data["device"]?.string {
-                finishRemoval(of: device)
+                finishRemoval(of: device, isGone: true)
             }
         case "VSERPORT_CHANGE":
             // The agent's side of its line was closed, or opened anew: what was open on it is gone.
@@ -537,6 +552,7 @@ public final class QEMUBackend: VMBackend {
             process.forceKill()
             _ = await process.waitForExit(timeout: .seconds(5))
         }
+        await usbDevices.letGo()
         // It ends by itself once QEMU has: this is for a start that failed before QEMU was there.
         if let tpm, !tpm.hasExited, !(await tpm.waitForExit(timeout: .seconds(2))) {
             tpm.forceKill()
@@ -561,7 +577,7 @@ public final class QEMUBackend: VMBackend {
             await port.close()
         }
         closeDiskExports()
-        for waiting in removals.values.joined() { waiting.resume() }
+        for waiting in removals.values.flatMap(\.waiting) { waiting.resume(returning: true) }
         removals = [:]
     }
 
@@ -577,7 +593,7 @@ public final class QEMUBackend: VMBackend {
 
     public func attachRemovableImage(_ image: RemovableImage) async throws {
         guard let monitor else { throw VMError.notRunning(name: configuration.name) }
-        guard let port = QEMUCommandLine.freeUSBPort(besides: usbPorts.values) else {
+        guard let port = freeUSBPort else {
             throw VMError.invalidConfiguration("“\(configuration.name)” has no free USB port for “\(image.name)”. Eject another drive first.")
         }
         try await monitor.execute("blockdev-add", QEMUCommandLine.imageNode(for: image))
@@ -610,32 +626,72 @@ public final class QEMUBackend: VMBackend {
         usbPorts[id] = nil
     }
 
-    /// Unplugs a device, and returns once QEMU says the guest has let go of it, or after a while.
-    private func removeDevice(_ device: String) async {
-        guard let monitor else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+    // MARK: USB devices
+
+    private func makeUSBDevices() -> HostUSBDevices {
+        HostUSBDevices(
+            find: { HostUSBAddress(of: $0) },
+            plugIn: { [weak self] device in
+                guard let monitor = self?.monitor else { throw QEMUError.disconnected }
+                try await monitor.execute("device_add", device)
+            },
+            unplug: { [weak self] id in await self?.removeDevice(id) ?? true },
+            reset: resetUSBDevice
+        )
+    }
+
+    private var freeUSBPort: Int? {
+        QEMUCommandLine.freeUSBPort(besides: Array(usbPorts.values) + usbDevices.ports)
+    }
+
+    public func attachUSBDevice(_ device: USBDevice) async throws {
+        guard monitor != nil else { throw VMError.notRunning(name: configuration.name) }
+        guard let port = freeUSBPort else {
+            throw VMError.invalidConfiguration("“\(configuration.name)” has no free USB port for “\(device.name)”. Eject a drive first.")
+        }
+        try await usbDevices.attach(device, port: port)
+    }
+
+    public func detachUSBDevice(_ id: USBDevice.ID) async throws {
+        try await usbDevices.detach(id)
+    }
+
+    /// Unplugs a device, and returns once QEMU says the guest has let go of it, or after a while. Says
+    /// whether it is gone.
+    @discardableResult
+    private func removeDevice(_ device: String) async -> Bool {
+        // A QEMU that has gone has no devices.
+        guard let monitor else { return true }
+        return await withCheckedContinuation { continuation in
             // Who asks for it while it is on its way waits for the same.
-            let isUnderWay = removals[device] != nil
-            removals[device, default: []].append(continuation)
-            guard !isUnderWay else { return }
+            if removals[device] != nil {
+                removals[device]?.waiting.append(continuation)
+                return
+            }
+            let removal = Removal(waiting: [continuation])
+            removals[device] = removal
             Task { [weak self] in
                 do {
                     try await monitor.execute("device_del", ["id": .string(device)])
                 } catch {
-                    self?.finishRemoval(of: device)
+                    // It also refuses to remove one that has gone already.
+                    let isThere = (try? await monitor.execute("qom-list", ["path": .string("/machine/peripheral/\(device)")])) != nil
+                    self?.finishRemoval(of: device, isGone: !isThere)
                 }
             }
             // A guest that never lets go doesn't keep anyone waiting for long, nor the machine with them.
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(10))
-                self?.finishRemoval(of: device)
+                // The device may have been plugged in and out again since.
+                guard self?.removals[device]?.id == removal.id else { return }
+                self?.finishRemoval(of: device, isGone: false)
             }
         }
     }
 
-    private func finishRemoval(of device: String) {
-        for waiting in removals.removeValue(forKey: device) ?? [] {
-            waiting.resume()
+    private func finishRemoval(of device: String, isGone: Bool) {
+        for waiting in removals.removeValue(forKey: device)?.waiting ?? [] {
+            waiting.resume(returning: isGone)
         }
     }
 

@@ -1,0 +1,14 @@
+Cancel transfers on bulk streams, which darwin_abort_transfers() already knows how to do. They were
+refused as of an unknown type, so a drive that uses UAS kept its transfers, and QEMU waited for them.
+Not reported to libusb. UTM found the same (https://github.com/utmapp/UTM/pull/8131).
+
+--- a/libusb/os/darwin_usb.c
++++ b/libusb/os/darwin_usb.c
+@@ -2569,6 +2569,7 @@
+   case LIBUSB_TRANSFER_TYPE_CONTROL:
+     return cancel_control_transfer(itransfer);
+   case LIBUSB_TRANSFER_TYPE_BULK:
++  case LIBUSB_TRANSFER_TYPE_BULK_STREAM:
+   case LIBUSB_TRANSFER_TYPE_INTERRUPT:
+   case LIBUSB_TRANSFER_TYPE_ISOCHRONOUS:
+     return darwin_abort_transfers (itransfer);

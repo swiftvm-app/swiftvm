@@ -1120,9 +1120,10 @@ public final class VirtualMachine: Identifiable {
         let wasRunning = state == .running
         state = .suspending
         do {
-            // The guest's USB devices stay where they are until it has stopped: if this fails, it
-            // carries on with them. They aren't part of what is saved. This Mac has them back once the
-            // guest is gone, and the guest finds them unplugged when it comes back.
+            // If this fails, the guest carries on with its USB devices: they stay where they are until it
+            // has stopped, or the engine plugs them in again. They aren't part of what is saved. This
+            // Mac has them back once the guest is gone, and the guest finds them unplugged when it comes
+            // back.
             if wasRunning {
                 try await backend.pause()
             }

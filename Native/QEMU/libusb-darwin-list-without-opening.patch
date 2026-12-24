@@ -1,0 +1,188 @@
+Take the device descriptor and the configuration of each device from what macOS keeps in its registry.
+libusb 1.0.30 opens every USB device to list them, seizes it if it can, and may set its configuration
+or wake it. QEMU lists all of this Mac's devices to find the one that a guest is handed. A device that
+macOS has no descriptor for is left out, instead of being asked.
+
+After libusb's own "darwin: Create device descriptor from OS cached values"
+(https://github.com/libusb/libusb/commit/1bdbf3ca, for issue 1564), which isn't in a release and falls back to opening
+the device.
+
+--- a/libusb/os/darwin_usb.c
++++ b/libusb/os/darwin_usb.c
+@@ -1139,9 +1139,9 @@
+     if (dev->dev_descriptor.bNumConfigurations == 1)
+       /* to avoid problems with some devices get the configurations value from the configuration descriptor */
+       dev->active_config = dev->first_config;
+-    else
+-      /* devices with more than one configuration should work with GetConfiguration */
+-      (*darwin_device)->GetConfiguration (darwin_device, &dev->active_config);
++    else if (!get_ioregistry_value_number (dev->service, CFSTR("kUSBCurrentConfiguration"), kCFNumberSInt8Type, &dev->active_config))
++      /* asking the device itself would send it a request */
++      dev->active_config = dev->first_config;
+   } else
+     /* not configured */
+     dev->active_config = 0;
+@@ -1151,138 +1151,37 @@
+   return LIBUSB_SUCCESS;
+ }
+ 
+-static IOReturn darwin_request_descriptor (usb_device_t device, UInt8 desc, UInt8 desc_index, void *buffer, size_t buffer_size) {
+-  IOUSBDevRequestTO req;
+-
+-  assert(buffer_size <= UINT16_MAX);
+-
+-  memset (buffer, 0, buffer_size);
+-
+-  /* Set up request for descriptor/ */
+-  req.bmRequestType = USBmakebmRequestType(kUSBIn, kUSBStandard, kUSBDevice);
+-  req.bRequest      = kUSBRqGetDescriptor;
+-  req.wValue        = (UInt16)(desc << 8);
+-  req.wIndex        = desc_index;
+-  req.wLength       = (UInt16)buffer_size;
+-  req.pData         = buffer;
+-  req.noDataTimeout = 20;
+-  req.completionTimeout = 100;
+-
+-  return (*device)->DeviceRequestTO (device, &req);
+-}
+-
+ static enum libusb_error darwin_cache_device_descriptor (struct libusb_context *ctx, struct darwin_cached_device *dev) {
+   usb_device_t device = dev->device;
+-  int retries = 1;
+-  long delay = 30000; /* microseconds */
+-  int unsuspended = 0, try_unsuspend = 1, try_reconfigure = 1;
+-  int is_open = 0;
+-  IOReturn ret = 0, ret2;
+-  UInt8 bDeviceClass;
+-  UInt16 idProduct, idVendor;
++  IOUSBDeviceDescriptor *desc = &dev->dev_descriptor;
++  UInt16 bcdUSB, bcdDevice, idVendor, idProduct;
+ 
+   dev->can_enumerate = 0;
+ 
+-  (*device)->GetDeviceClass (device, &bDeviceClass);
++  /* What macOS read from the device when it was plugged in. Nothing is asked of the device itself, and it
++   * isn't opened: listing goes over every device of this Mac, and each but one is somebody else's. */
++  if (!get_ioregistry_value_number (dev->service, CFSTR("bcdUSB"), kCFNumberSInt16Type, &bcdUSB) ||
++      !get_ioregistry_value_number (dev->service, CFSTR("bMaxPacketSize0"), kCFNumberSInt8Type, &desc->bMaxPacketSize0)) {
++    usbi_dbg (ctx, "macOS has no device descriptor for this device. skipping device");
++    return LIBUSB_ERROR_NO_DEVICE;
++  }
++
++  (*device)->GetDeviceVendor (device, &idVendor);
+   (*device)->GetDeviceProduct (device, &idProduct);
+-  (*device)->GetDeviceVendor (device, &idVendor);
+-
+-  /* According to Apple's documentation the device must be open for DeviceRequest but we may not be able to open some
+-   * devices and Apple's USB Prober doesn't bother to open the device before issuing a descriptor request.  Still,
+-   * to follow the spec as closely as possible, try opening the device */
+-  is_open = ((*device)->USBDeviceOpenSeize(device) == kIOReturnSuccess);
+-
+-  do {
+-    /**** retrieve device descriptor ****/
+-    ret = darwin_request_descriptor (device, kUSBDeviceDesc, 0, &dev->dev_descriptor, sizeof(dev->dev_descriptor));
+-
+-    if (kIOReturnOverrun == ret && kUSBDeviceDesc == dev->dev_descriptor.bDescriptorType)
+-      /* received an overrun error but we still received a device descriptor */
+-      ret = kIOReturnSuccess;
+-
+-    if (kIOUSBVendorIDAppleComputer == idVendor) {
+-      /* NTH: don't bother retrying or unsuspending Apple devices */
+-      break;
+-    }
+-
+-    if (kIOReturnSuccess == ret && (0 == dev->dev_descriptor.bNumConfigurations ||
+-                                    0 == dev->dev_descriptor.bcdUSB)) {
+-      /* work around for incorrectly configured devices */
+-      if (try_reconfigure && is_open) {
+-        usbi_dbg(ctx, "descriptor appears to be invalid. resetting configuration before trying again...");
+-
+-        /* set the first configuration */
+-        (*device)->SetConfiguration(device, 1);
+-
+-        /* don't try to reconfigure again */
+-        try_reconfigure = 0;
+-      }
+-
+-      ret = kIOUSBPipeStalled;
+-    }
+-
+-    if (kIOReturnSuccess != ret && is_open && try_unsuspend) {
+-      /* device may be suspended. unsuspend it and try again */
+-#if MAX_DEVICE_VERSION >= 320
+-      if (get_device_interface_version() >= 320) {
+-        UInt32 info = 0;
+-
+-        /* IOUSBFamily 320+ provides a way to detect device suspension but earlier versions do not */
+-        (void)(*IODEVICE_V(device, 320))->GetUSBDeviceInformation (device, &info);
+-
+-        /* note that the device was suspended */
+-        if (info & (1U << kUSBInformationDeviceIsSuspendedBit) || 0 == info)
+-          try_unsuspend = 1;
+-      }
+-#endif
+-
+-      if (try_unsuspend) {
+-        /* try to unsuspend the device */
+-        ret2 = (*device)->USBDeviceSuspend (device, 0);
+-        if (kIOReturnSuccess != ret2) {
+-          /* prevent log spew from poorly behaving devices.  this indicates the
+-             os actually had trouble communicating with the device */
+-          usbi_dbg(ctx, "could not retrieve device descriptor. failed to unsuspend: %s",darwin_error_str(ret2));
+-        } else
+-          unsuspended = 1;
+-
+-        try_unsuspend = 0;
+-      }
+-    }
+-
+-    if (kIOReturnSuccess != ret) {
+-      usbi_dbg(ctx, "kernel responded with code: 0x%08x. sleeping for %ld ms before trying again", ret, delay/1000);
+-      /* sleep for a little while before trying again */
+-      struct timespec full_delay = {delay / 1000000, (delay * 1000) % 1000000000};
+-      nanosleep(&full_delay, NULL);
+-    }
+-  } while (kIOReturnSuccess != ret && retries--);
+-
+-  if (unsuspended)
+-    /* resuspend the device */
+-    (void)(*device)->USBDeviceSuspend (device, 1);
+-
+-  if (is_open)
+-    (void) (*device)->USBDeviceClose (device);
+-
+-  if (ret != kIOReturnSuccess) {
+-    /* a debug message was already printed out for this error */
+-    if (LIBUSB_CLASS_HUB == bDeviceClass)
+-      usbi_dbg (ctx, "could not retrieve device descriptor %.4x:%.4x: %s (%x). skipping device",
+-                idVendor, idProduct, darwin_error_str (ret), ret);
+-    else
+-      usbi_warn (ctx, "could not retrieve device descriptor %.4x:%.4x: %s (%x). skipping device",
+-                 idVendor, idProduct, darwin_error_str (ret), ret);
+-    return darwin_to_libusb (ret);
+-  }
+-
+-  /* catch buggy hubs (which appear to be virtual). Apple's own USB prober has problems with these devices. */
+-  if (libusb_le16_to_cpu (dev->dev_descriptor.idProduct) != idProduct) {
+-    /* not a valid device */
+-    usbi_warn (NULL, "idProduct from iokit (%04x) does not match idProduct in descriptor (%04x). skipping device",
+-               idProduct, libusb_le16_to_cpu (dev->dev_descriptor.idProduct));
+-    return LIBUSB_ERROR_NO_DEVICE;
+-  }
++  (*device)->GetDeviceReleaseNumber (device, &bcdDevice);
++  desc->bLength = LIBUSB_DT_DEVICE_SIZE;
++  desc->bDescriptorType = LIBUSB_DT_DEVICE;
++  desc->bcdUSB = libusb_cpu_to_le16 (bcdUSB);
++  desc->idVendor = libusb_cpu_to_le16 (idVendor);
++  desc->idProduct = libusb_cpu_to_le16 (idProduct);
++  desc->bcdDevice = libusb_cpu_to_le16 (bcdDevice);
++  (*device)->GetDeviceClass (device, &desc->bDeviceClass);
++  (*device)->GetDeviceSubClass (device, &desc->bDeviceSubClass);
++  (*device)->GetDeviceProtocol (device, &desc->bDeviceProtocol);
++  (*device)->USBGetManufacturerStringIndex (device, &desc->iManufacturer);
++  (*device)->USBGetProductStringIndex (device, &desc->iProduct);
++  (*device)->USBGetSerialNumberStringIndex (device, &desc->iSerialNumber);
++  (*device)->GetNumberOfConfigurations (device, &desc->bNumConfigurations);
+ 
+   usbi_dbg (ctx, "cached device descriptor:");
+   usbi_dbg (ctx, "  bDescriptorType:    0x%02x", dev->dev_descriptor.bDescriptorType);

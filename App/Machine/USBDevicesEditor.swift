@@ -149,7 +149,7 @@ struct USBDevicesPopover: View {
 /// How devices get here and what attaching one means, under the list.
 struct USBDevicesFootnote: View {
     var body: some View {
-        Text("\(USBDevicesHint.howToGiveOne) An attached device is gone from this Mac until it is detached. Eject a drive in the guest before detaching it or pulling it out.")
+        Text("\(USBDevicesHint.howToGiveOne) An attached device is gone from this Mac until it is detached. Eject a drive in the guest before detaching it or pulling it out. If it is empty when you next use it, plug it in again.")
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

@@ -129,9 +129,11 @@ public final class MachineHost {
                 self?.remapReservedAddresses(from: previous)
             }
             let graphics = windowsGraphics
+            let accessories = usbAccessories
             let qemu = QEMUBackendProvider(
                 networkManager: networkManager, installation: qemuInstallation,
-                directXHost: { graphics.currentHost() }
+                directXHost: { graphics.currentHost() },
+                resetUSBDevice: { await accessories.reset($0) }
             )
             let router = BackendRouter(providers: [
                 .virtualization: VZBackendProvider(networkManager: networkManager, usbAccessories: usbAccessories),

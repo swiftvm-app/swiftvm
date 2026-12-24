@@ -42,7 +42,7 @@ export MACOSX_DEPLOYMENT_TARGET=26.0
 configure_options=(
     --target-list=aarch64-softmmu --without-default-features
     --enable-hvf --disable-tcg --enable-coreaudio --enable-pixman --enable-fdt=internal --enable-virtfs
-    --enable-vnc --enable-spice --enable-opengl --enable-virglrenderer --enable-tpm
+    --enable-vnc --enable-spice --enable-opengl --enable-virglrenderer --enable-tpm --enable-libusb
     --disable-docs --disable-tools --disable-werror --enable-trace-backends=nop
 )
 
@@ -222,6 +222,15 @@ build_libraries() {
     (
         cd "$sources/pcre2"
         [[ -f Makefile ]] || ./configure --prefix="$prefix" --libdir="$prefix/lib" --disable-static --disable-dependency-tracking --enable-jit
+        make -j"$jobs"
+        make install
+    )
+    # What QEMU hands a guest this Mac's USB devices with.
+    unpack libusb-1.0.30.tar.bz2 libusb "$native"/libusb-*.patch
+    (
+        # pipe2 came with macOS 27, and configure finds it whatever macOS the result is to run on.
+        cd "$sources/libusb"
+        [[ -f Makefile ]] || ac_cv_func_pipe2=no ./configure --prefix="$prefix" --libdir="$prefix/lib" --disable-static --disable-dependency-tracking
         make -j"$jobs"
         make install
     )
@@ -570,13 +579,14 @@ everything else here. licenses/sources.tsv names every source that went in, with
 qemu-graphics.patch and qemu-hvf-ipa-granule.patch carry graphics acceleration on macOS
 over from UTM's QEMU (github.com/utmapp/qemu). qemu-tpm-crb.patch adds the TPM CRB device that
 Windows on Arm needs, after UTM's "tpm: introduce TPM CRB SysBus device". qemu-vnc-refresh.patch adjusts VNC's
-refresh timing for a local display.
+refresh timing for a local display. The libusb-*.patch and qemu-usb-host-*.patch files keep QEMU to the one USB device
+that a guest is handed, and fix how it opens that device and lets go of it.
 
 bin/swtpm is swtpm (BSD 3-Clause), the TPM 2.0 of Windows guests, on libtpms (BSD 3-Clause).
 
 The libraries in lib/ are glib, pixman, OpenSSL, PCRE2, gettext's libintl, SPICE, GStreamer,
-json-glib, libjpeg-turbo, libepoxy, virglrenderer (with directx-native's headers, Apache 2.0),
-ANGLE, libtpms and swtpm's own, all built from those sources. SPICE, GStreamer, glib and
+json-glib, libjpeg-turbo, libusb, libepoxy, virglrenderer (with directx-native's headers, Apache 2.0),
+ANGLE, libtpms and swtpm's own, all built from those sources. SPICE, GStreamer, glib, libusb and
 libintl are under the GNU Lesser General Public License 2.1 or later. libSwiftVMDisplay is
 CocoaSpice (Apache 2.0) with SwiftVM's display code. The firmware in share/ is EDK II, as it
 comes with QEMU's source. The licences are in licenses/.
@@ -601,6 +611,7 @@ github.com/osy/kvm-guest-drivers-windows v0.5." >> "$out/README.txt"
     [[ $tpm_types == *emulator* ]] || fail "The QEMU that was built has no TPM emulator."
     local devices=$("$out/bin/qemu-system-aarch64" -device help 2>&1 || true)
     [[ $devices == *'"tpm-crb-device"'* ]] || fail "The QEMU that was built has no TPM CRB device."
+    [[ $devices == *'"usb-host"'* ]] || fail "The QEMU that was built can't hand a guest USB devices."
     "$out/bin/swtpm" socket --print-capabilities > /dev/null || fail "The swtpm that was built doesn't run."
     if [[ $direct3d == yes ]]; then
         [[ $(lipo -archs "$out/bin/virgl_render_server") == *x86_64* && $(lipo -archs "$out/lib/libd3dmetal-native.dylib") == x86_64 ]] \

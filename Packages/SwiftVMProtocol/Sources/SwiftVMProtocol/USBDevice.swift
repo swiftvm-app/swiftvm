@@ -108,9 +108,10 @@ extension USBConfiguration {
 
 /// What to tell someone who is looking for a USB device that isn't in the list.
 public enum USBDevicesHint {
-    /// macOS decides which app a USB device is used with, and asks the person at the Mac.
+    /// macOS decides which app a USB device is used with, and asks the person at the Mac. Its menu lists
+    /// the host, which is what asks for the devices, by the name of the host's bundle.
     public static var howToGiveOne: String {
-        "To use a USB device in a virtual machine, plug it in and choose “Use with \(AppIdentity.current.name)” for it in the Virtual Machine Accessories menu, in the menu bar."
+        "To use a USB device in a virtual machine, plug it in, click the cable plug in the menu bar (Virtual Machine Accessories), and choose “\(AppIdentity.current.name) Host” for it. macOS remembers the choice."
     }
 
     public static func unavailable(reason: String?) -> String {

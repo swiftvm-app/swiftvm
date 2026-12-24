@@ -265,7 +265,7 @@ empty string when supplying a template.
 | `bridgedInterfaceIdentifier string?`, `macAddress string?` | Shut down first. An empty identifier selects shared networking. |
 | `outputEnabled bool?`, `inputEnabled bool?` | Speaker and microphone settings apply on the next boot. |
 | `capturesSystemKeys bool?`, `allowsAutomation bool?`, `sharesClipboard bool?` | Keyboard capture and automation apply live. Linux on Apple virtualization must shut down for clipboard changes. |
-| `usbDevice string?`, `connectsAutomatically bool?` | Supply both for Apple virtualization. Use a present device's decimal ID or a saved `vendor:product` to remove a rule. |
+| `usbDevice string?`, `connectsAutomatically bool?` | Supply both. Use a present device's decimal ID or a saved `vendor:product` to remove a rule. |
 
 ### Streams
 

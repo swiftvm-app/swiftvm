@@ -134,15 +134,20 @@ Install the [guest tools](../features/guest-tools.md), or
 
 ## The USB button is missing
 
-Physical USB devices work with macOS and Linux guests, and need a build with
-a provisioning profile. Releases have one; builds you make yourself may not. See
+Physical USB devices need macOS 27 or newer and a build with a provisioning
+profile. Releases have one; builds you make yourself may not. See
 [Building](../tech/building.md#usb-devices).
 
 ## A USB device isn't listed
 
-macOS decides which app uses a device. Open **Virtual Machine Accessories** in
-the menu bar and set the device to SwiftVM. See
+macOS decides which app uses a device. Click the cable plug in the menu bar
+(**Virtual Machine Accessories**) and choose **SwiftVM Host** for the device. See
 [USB devices](../features/usb-devices.md).
+
+## A USB drive is empty after it was ejected in Windows
+
+Unplug it and plug it in again. Ejecting tells the drive to stop, and some
+start again only then.
 
 ## A snapshot can't be taken
 

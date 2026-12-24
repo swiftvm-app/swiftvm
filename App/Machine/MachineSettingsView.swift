@@ -10,8 +10,7 @@ nonisolated enum MachineSettingsPane: String, SettingsPane {
         var panes: [Self] = [.general, .hardware, .storage, .sharing, .network, .ssh]
         // A copy that isn't signed for USB devices has none to show, but a machine may have been
         // told elsewhere to take some by itself, and that can be taken back here.
-        // QEMU isn't handed USB devices: only the Virtualization framework's machines take them.
-        if configuration.engine == .virtualization, usb != .notSigned || !configuration.usb.autoConnect.isEmpty {
+        if usb != .notSigned || !configuration.usb.autoConnect.isEmpty {
             panes.append(.usb)
         }
         panes += [.keyboard, .automation]

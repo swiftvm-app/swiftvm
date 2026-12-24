@@ -1,0 +1,155 @@
+Fixes of QEMU's own to usb-host, made after 11.1.2. They end uses of freed memory when a device is pulled
+out or a transfer can't be submitted, a crash as a device is plugged in, and a read past the end of a table
+for a device with an odd interface number. The first four are in 11.1.4, and the last is on master:
+
+https://gitlab.com/qemu-project/qemu/-/commit/e1b7f5e2 (issue 3975)
+https://gitlab.com/qemu-project/qemu/-/commit/322894ee
+https://gitlab.com/qemu-project/qemu/-/commit/59cb5109 (issue 3595)
+https://gitlab.com/qemu-project/qemu/-/commit/a8633856
+https://gitlab.com/qemu-project/qemu/-/commit/fb033140 (issue 3189)
+
+--- a/hw/usb/host-libusb.c	2026-09-29 15:33:20
++++ b/hw/usb/host-libusb.c	2026-12-24 12:28:22
+@@ -67,6 +67,10 @@
+ typedef struct USBHostIsoXfer USBHostIsoXfer;
+ typedef struct USBHostIsoRing USBHostIsoRing;
+ 
++typedef struct libusb_config_descriptor libusb_config_descriptor;
++G_DEFINE_AUTOPTR_CLEANUP_FUNC(libusb_config_descriptor,
++                            libusb_free_config_descriptor)
++
+ struct USBAutoFilter {
+     uint32_t bus_num;
+     uint32_t addr;
+@@ -867,7 +871,7 @@
+         [USB_ENDPOINT_XFER_INT]     = "int",
+     };
+     USBDevice *udev = USB_DEVICE(s);
+-    struct libusb_config_descriptor *conf;
++    g_autoptr(libusb_config_descriptor) conf = NULL;
+     const struct libusb_interface_descriptor *intf;
+     const struct libusb_endpoint_descriptor *endp;
+ #ifdef HAVE_STREAMS
+@@ -893,6 +897,11 @@
+          * then correct the alternate setting value if necessary.
+          */
+         intf = &conf->interface[i].altsetting[0];
++        if (intf->bInterfaceNumber >= USB_MAX_INTERFACES) {
++            trace_usb_host_parse_error(s->bus_num, s->addr,
++                                       "invalid interface number");
++            continue;
++        }
+         alt = udev->altsetting[intf->bInterfaceNumber];
+ 
+         if (alt != 0) {
+@@ -928,7 +937,7 @@
+             usb_ep_set_max_packet_size(udev, pid, ep,
+                                        endp->wMaxPacketSize);
+             usb_ep_set_type(udev, pid, ep, type);
+-            usb_ep_set_ifnum(udev, pid, ep, i);
++            usb_ep_set_ifnum(udev, pid, ep, intf->bInterfaceNumber);
+             usb_ep_set_halted(udev, pid, ep, 0);
+ #ifdef HAVE_STREAMS
+             if (type == LIBUSB_TRANSFER_TYPE_BULK &&
+@@ -941,8 +950,17 @@
+ #endif
+         }
+     }
++}
+ 
+-    libusb_free_config_descriptor(conf);
++static void usb_host_reset_state(USBDevice *udev)
++{
++    int i;
++
++    for (i = 0; i < USB_MAX_INTERFACES; i++) {
++        udev->altsetting[i] = 0;
++    }
++    udev->ninterfaces = 0;
++    udev->configuration = 0;
+ }
+ 
+ static int usb_host_open(USBHostDevice *s, libusb_device *dev, int hostfd)
+@@ -996,6 +1014,7 @@
+     libusb_get_device_descriptor(dev, &s->ddesc);
+     usb_host_get_port(s->dev, s->port, sizeof(s->port));
+ 
++    usb_host_reset_state(udev);
+     usb_ep_init(udev);
+     usb_host_ep_update(s);
+ 
+@@ -1271,6 +1290,21 @@
+         QTAILQ_REMOVE(&hostdevs, s, next);
+     }
+     usb_host_close(s);
++    /*
++     * Delete bottom halves after usb_host_close().  During close,
++     * libusb callbacks (usb_host_req_complete_ctrl/data) can call
++     * usb_host_nodev() which lazily creates bh_nodev.  If we
++     * deleted them before close, a newly created BH would leak and
++     * fire after unrealize, dereferencing freed USBHostDevice.
++     */
++    if (s->bh_nodev) {
++        qemu_bh_delete(s->bh_nodev);
++        s->bh_nodev = NULL;
++    }
++    if (s->bh_postld) {
++        qemu_bh_delete(s->bh_postld);
++        s->bh_postld = NULL;
++    }
+ }
+ 
+ static void usb_host_cancel_packet(USBDevice *udev, USBPacket *p)
+@@ -1341,14 +1375,10 @@
+ static int usb_host_claim_interfaces(USBHostDevice *s, int configuration)
+ {
+     USBDevice *udev = USB_DEVICE(s);
+-    struct libusb_config_descriptor *conf;
++    g_autoptr(libusb_config_descriptor) conf = NULL;
+     int rc, i, claimed;
+ 
+-    for (i = 0; i < USB_MAX_INTERFACES; i++) {
+-        udev->altsetting[i] = 0;
+-    }
+-    udev->ninterfaces   = 0;
+-    udev->configuration = 0;
++    usb_host_reset_state(udev);
+ 
+     usb_host_detach_kernel(s);
+ 
+@@ -1379,7 +1409,6 @@
+     udev->ninterfaces   = conf->bNumInterfaces;
+     udev->configuration = configuration;
+ 
+-    libusb_free_config_descriptor(conf);
+     return USB_RET_SUCCESS;
+ }
+ 
+@@ -1523,6 +1552,13 @@
+                                  CONTROL_TIMEOUT);
+     rc = libusb_submit_transfer(r->xfer);
+     if (rc != 0) {
++        /*
++         * Free the request to avoid a dangling r->p pointer.
++         * When libusb_submit_transfer fails the caller (xHCI) may
++         * free the XHCITransfer that holds the USBPacket r->p points
++         * to, so we must remove r from s->requests before returning.
++         */
++        usb_host_req_free(r);
+         p->status = USB_RET_NODEV;
+         trace_usb_host_req_complete(s->bus_num, s->addr, p,
+                                     p->status, p->actual_length);
+@@ -1617,6 +1653,13 @@
+ 
+     rc = libusb_submit_transfer(r->xfer);
+     if (rc != 0) {
++        /*
++         * Free the request to avoid a dangling r->p pointer.
++         * When libusb_submit_transfer fails the caller (xHCI) may
++         * free the XHCITransfer that holds the USBPacket r->p points
++         * to, so we must remove r from s->requests before returning.
++         */
++        usb_host_req_free(r);
+         p->status = USB_RET_NODEV;
+         trace_usb_host_req_complete(s->bus_num, s->addr, p,
+                                     p->status, p->actual_length);

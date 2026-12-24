@@ -285,8 +285,7 @@ account name and password you chose during creation.
 - Windows uses QEMU, included with SwiftVM, with hardware acceleration for the
   processor. GPU acceleration is experimental; graphics compatibility and
   performance vary. See [Graphics acceleration](#graphics-acceleration).
-- Physical USB devices and microphone input are not supported. Disc and disk
-  images can still be attached as [removable drives](disks.md).
+- Microphone input is not supported.
 - Display resizing requires someone to be logged in. The sign-in screen keeps
   its previous size.
 - [Seamless Mode](#seamless-mode) supports Windows guests only, on your Mac's
