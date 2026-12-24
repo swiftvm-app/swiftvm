@@ -21,7 +21,7 @@ import Testing
     @Test func usbIsOfferedOnlyWhereDevicesCanBeGivenOrTakenBack() {
         let rule = USBConfiguration.DeviceRule(vendorID: 1, productID: 2, name: "Key")
         #expect(MachineSettingsPane.panes(for: configuration(linux, engine: .virtualization), usb: .available).contains(.usb))
-        #expect(!MachineSettingsPane.panes(for: configuration(linux, engine: .qemu), usb: .available).contains(.usb))
+        #expect(MachineSettingsPane.panes(for: configuration(linux, engine: .qemu), usb: .available).contains(.usb))
         #expect(!MachineSettingsPane.panes(for: configuration(linux, engine: .virtualization), usb: .notSigned).contains(.usb))
         // A machine that takes devices by itself keeps the pane, so that they can be taken back.
         let withRule = configuration(linux, engine: .virtualization, usb: USBConfiguration(autoConnect: [rule]))

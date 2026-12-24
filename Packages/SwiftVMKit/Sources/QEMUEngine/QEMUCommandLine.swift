@@ -431,6 +431,20 @@ public struct QEMUCommandLine: Sendable {
         ]
     }
 
+    static func usbDeviceID(for id: USBDevice.ID) -> String {
+        "usb-host-\(id)"
+    }
+
+    /// A USB device of this Mac. QEMU opens the one at this address of this bus, and only if it is of
+    /// this make (`Native/QEMU/qemu-usb-host-exact.patch`).
+    static func usbDevice(_ id: USBDevice.ID, at address: HostUSBAddress, port: Int) -> [String: QMPValue] {
+        [
+            "driver": "usb-host", "id": .string(usbDeviceID(for: id)), "bus": "usb.0", "port": .string(String(port)),
+            "hostbus": .number(Double(address.bus)), "hostaddr": .number(Double(address.address)),
+            "vendorid": .number(Double(address.vendorID)), "productid": .number(Double(address.productID)),
+        ]
+    }
+
     public static func networkDeviceID(at index: Int) -> String {
         "nic\(index)"
     }

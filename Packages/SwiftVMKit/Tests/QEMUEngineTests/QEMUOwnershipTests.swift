@@ -67,7 +67,7 @@ import VMCore
         defer { console.disconnect() }
         let backend = try QEMUBackend(
             configuration: configuration, bundle: bundle, ownership: owner, installation: installation, adapter: .framebuffer,
-            network: nil, console: console.connect(), pressesKeyToBootInstaller: false
+            network: nil, console: console.connect(), pressesKeyToBootInstaller: false, resetUSBDevice: { _ in }
         )
         await #expect(throws: POSIXError(.ENOENT)) { try await backend.start(options: .init(savedState: bundle.savedStateURL)) }
         #expect(try SavedStateHeader.read(from: bundle.savedStateURL).hasTPM)

@@ -1,0 +1,50 @@
+Make a new interface to a device each time it is opened. From macOS 27 on, the person at the Mac gives a
+device to an app, and interfaces made before that stop working. QEMU has listed the devices long before,
+so it couldn't open one that is given while its guest runs.
+
+Reported as https://github.com/libusb/libusb/issues/1996, by the author of
+github.com/allisonfm85/accessible-virtual-machine, whose patch makes a new interface once opening has failed.
+
+--- a/libusb/os/darwin_usb.c
++++ b/libusb/os/darwin_usb.c
+@@ -1583,6 +1583,8 @@
+   return LIBUSB_SUCCESS;
+ }
+ 
++static int darwin_reload_device (struct libusb_device_handle *dev_handle);
++
+ static int darwin_open (struct libusb_device_handle *dev_handle) {
+   struct darwin_device_handle_priv *priv = usbi_get_device_handle_priv(dev_handle);
+   struct darwin_cached_device *dpriv = DARWIN_CACHED_DEVICE(dev_handle->dev);
+@@ -1592,6 +1594,12 @@
+     if (!dpriv->device) {
+       usbi_err(HANDLE_CTX(dev_handle), "device interface is NULL, cannot open");
+       return LIBUSB_ERROR_NO_DEVICE;
++    }
++    /* The interface was made when the device was listed. One made before macOS gave the device to an app
++     * doesn't open it any more, although the device is still the same one in the registry. */
++    kresult = darwin_reload_device (dev_handle);
++    if (kresult != LIBUSB_SUCCESS) {
++      return (int) kresult;
+     }
+     /* try to open the device */
+     kresult = (*dpriv->device)->USBDeviceOpenSeize (dpriv->device);
+@@ -2887,11 +2895,16 @@
+ 
+ static int darwin_reload_device (struct libusb_device_handle *dev_handle) {
+   struct darwin_cached_device *dpriv = DARWIN_CACHED_DEVICE(dev_handle->dev);
++  usb_device_t device = NULL;
+   enum libusb_error err;
+ 
+   usbi_mutex_lock(&darwin_cached_devices_mutex);
+-  (*dpriv->device)->Release(dpriv->device);
+-  err = darwin_device_from_service (HANDLE_CTX (dev_handle), dpriv->service, &dpriv->device);
++  err = darwin_device_from_service (HANDLE_CTX (dev_handle), dpriv->service, &device);
++  /* without a new one the old one stays, so that the next open can try again */
++  if (device) {
++    (*dpriv->device)->Release(dpriv->device);
++    dpriv->device = device;
++  }
+   usbi_mutex_unlock(&darwin_cached_devices_mutex);
+ 
+   return err;

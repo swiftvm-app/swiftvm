@@ -11,14 +11,18 @@ public final class QEMUBackendProvider: VMBackendProvider {
     private let installation: QEMUInstallation?
     /// What on this Mac decides where Windows' Direct3D is drawn, as it is when a machine starts.
     public var directXHost: @MainActor () -> DirectXHost
+    /// Has this Mac reset a USB device that a guest had.
+    private let resetUSBDevice: @MainActor (USBDevice.ID) async -> Void
 
     public init(
         networkManager: NetworkManager, installation: QEMUInstallation?,
-        directXHost: @escaping @MainActor () -> DirectXHost = { DirectXHost() }
+        directXHost: @escaping @MainActor () -> DirectXHost = { DirectXHost() },
+        resetUSBDevice: @escaping @MainActor (USBDevice.ID) async -> Void = { _ in }
     ) {
         self.networkManager = networkManager
         self.installation = installation
         self.directXHost = directXHost
+        self.resetUSBDevice = resetUSBDevice
     }
 
     /// Whether this copy of the app can run machines on QEMU.
@@ -80,7 +84,8 @@ public final class QEMUBackendProvider: VMBackendProvider {
             return try QEMUBackend(
                 configuration: configuration, bundle: machine.bundle, ownership: ownership, installation: installation, adapter: adapter,
                 directX: directX, network: network, console: console,
-                pressesKeyToBootInstaller: Self.bootsInstaller(configuration, bundle: machine.bundle)
+                pressesKeyToBootInstaller: Self.bootsInstaller(configuration, bundle: machine.bundle),
+                resetUSBDevice: resetUSBDevice
             )
         } catch {
             networkManager.release(user: machine.id)

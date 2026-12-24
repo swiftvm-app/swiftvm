@@ -72,9 +72,8 @@ Choose **Settings…** in a machine's menu, or the gear in its window's toolbar.
 Shut down the machine to change processors, memory, display, audio, or startup
 settings. Linux clipboard settings require a shutdown only without graphics
 acceleration. Shared folders,
-port forwards, removable images, and supported USB devices can change while
-the machine runs. Microphone input and physical USB devices are unavailable
-for Windows guests.
+port forwards, removable images, and USB devices can change while the machine
+runs. Microphone input is unavailable for Windows guests.
 
 ## Files
 

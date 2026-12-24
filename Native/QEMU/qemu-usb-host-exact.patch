@@ -1,0 +1,60 @@
+Open the one device that hostbus and hostaddr name, and no other. A Mac has a bus 0, which QEMU took for
+"any bus": it then looked for a match every two seconds and opened the first device with that address,
+whichever bus it was on. vendorid and productid, when given, have to fit the device as well.
+
+Looking for devices by itself is left out. SwiftVM hands a guest only what the person gave it.
+
+--- a/hw/usb/host-libusb.c
++++ b/hw/usb/host-libusb.c
+@@ -1232,10 +1232,9 @@
+         }
+     } else
+ #endif
+-    if (s->match.addr && s->match.bus_num &&
+-        !s->match.vendor_id &&
+-        !s->match.product_id &&
+-        !s->match.port) {
++    if (s->match.addr && !s->match.port) {
++        struct libusb_device_descriptor ddesc;
++
+         s->needs_autoscan = false;
+         ldev = usb_host_find_ref(s->match.bus_num,
+                                  s->match.addr);
+@@ -1244,6 +1243,15 @@
+                        s->match.bus_num, s->match.addr);
+             return;
+         }
++        /* The address may have gone to another device since it was looked up. */
++        if (libusb_get_device_descriptor(ldev, &ddesc) != 0 ||
++            (s->match.vendor_id && s->match.vendor_id != ddesc.idVendor) ||
++            (s->match.product_id && s->match.product_id != ddesc.idProduct)) {
++            libusb_unref_device(ldev);
++            error_setg(errp, "host usb device %d:%d isn't the one asked for",
++                       s->match.bus_num, s->match.addr);
++            return;
++        }
+         rc = usb_host_open(s, ldev, 0);
+         libusb_unref_device(ldev);
+         if (rc < 0) {
+@@ -1252,9 +1260,8 @@
+             return;
+         }
+     } else {
+-        s->needs_autoscan = true;
+-        QTAILQ_INSERT_TAIL(&hostdevs, s, next);
+-        usb_host_auto_check(NULL);
++        error_setg(errp, "a host usb device takes hostbus and hostaddr");
++        return;
+     }
+ 
+     s->exit.notify = usb_host_exit_notifier;
+@@ -1848,6 +1855,9 @@
+     struct libusb_device_descriptor ddesc;
+     int i, n;
+ 
++    if (QTAILQ_EMPTY(&hostdevs)) {
++        return;
++    }
+     if (usb_host_init() != 0) {
+         return;
+     }

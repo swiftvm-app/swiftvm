@@ -1,0 +1,35 @@
+Know the speed of a 20 Gb/s device, which libusb reports since 1.0.28. It was looked up past the end of
+the tables, and what was found there became the device's speed. Not reported to QEMU, whose master has the same tables.
+
+--- a/hw/usb/host-libusb.c
++++ b/hw/usb/host-libusb.c
+@@ -182,6 +182,9 @@
+ #if LIBUSB_API_VERSION >= 0x01000106
+ # define HAVE_SUPER_PLUS 1
+ #endif
++#if LIBUSB_API_VERSION >= 0x0100010A
++# define HAVE_SUPER_PLUS_X2 1
++#endif
+ 
+ static const char *speed_name[] = {
+     [LIBUSB_SPEED_UNKNOWN] = "?",
+@@ -192,6 +195,9 @@
+ #ifdef HAVE_SUPER_PLUS
+     [LIBUSB_SPEED_SUPER_PLUS] = "5000+",
+ #endif
++#ifdef HAVE_SUPER_PLUS_X2
++    [LIBUSB_SPEED_SUPER_PLUS_X2] = "5000+",
++#endif
+ };
+ 
+ static const unsigned int speed_map[] = {
+@@ -201,6 +207,9 @@
+     [LIBUSB_SPEED_SUPER]   = USB_SPEED_SUPER,
+ #ifdef HAVE_SUPER_PLUS
+     [LIBUSB_SPEED_SUPER_PLUS] = USB_SPEED_SUPER,
++#endif
++#ifdef HAVE_SUPER_PLUS_X2
++    [LIBUSB_SPEED_SUPER_PLUS_X2] = USB_SPEED_SUPER,
+ #endif
+ };
+ 

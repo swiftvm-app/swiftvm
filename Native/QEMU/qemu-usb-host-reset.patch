@@ -1,0 +1,79 @@
+Keep a device that a guest resets. On macOS 27 only the service that gives devices to apps may reset one.
+libusb reports the refusal as it does a device that is gone, and QEMU then took the device from the guest:
+whatever a guest resets, as each does with a drive that doesn't answer in time, was lost to it.
+
+The device is told to start over instead: its endpoints are cleared, after the reset that the Bulk-Only
+Transport has for drives (3.1 and 5.3.4 of the USB Mass Storage Class specification). Not reported to QEMU.
+
+--- a/hw/usb/host-libusb.c
++++ b/hw/usb/host-libusb.c
+@@ -1686,9 +1686,49 @@
+     }
+ }
+ 
++/*
++ * Have the device give up what it was in the middle of. A drive whose transfer
++ * was cut off waits for the rest of it, and answers nothing else until then.
++ */
++static void usb_host_recover(USBHostDevice *s)
++{
++    USBDevice *udev = USB_DEVICE(s);
++    g_autoptr(libusb_config_descriptor) conf = NULL;
++    const struct libusb_interface_descriptor *intf;
++    int i, e, alt, rc;
++
++    if (libusb_get_active_config_descriptor(s->dev, &conf) != 0) {
++        return;
++    }
++    for (i = 0; i < conf->bNumInterfaces; i++) {
++        intf = &conf->interface[i].altsetting[0];
++        if (intf->bInterfaceNumber >= USB_MAX_INTERFACES ||
++            !s->ifs[intf->bInterfaceNumber].claimed) {
++            continue;
++        }
++        alt = udev->altsetting[intf->bInterfaceNumber];
++        if (alt < conf->interface[i].num_altsetting) {
++            intf = &conf->interface[i].altsetting[alt];
++        }
++        if (intf->bInterfaceClass == USB_CLASS_MASS_STORAGE &&
++            intf->bInterfaceProtocol == 0x50) {
++            /* Bulk-Only Mass Storage Reset */
++            rc = libusb_control_transfer(s->dh, 0x21, 0xff, 0,
++                                         intf->bInterfaceNumber, NULL, 0, 1000);
++            if (rc == LIBUSB_ERROR_NO_DEVICE) {
++                return;
++            }
++        }
++        for (e = 0; e < intf->bNumEndpoints; e++) {
++            libusb_clear_halt(s->dh, intf->endpoint[e].bEndpointAddress);
++        }
++    }
++}
++
+ static void usb_host_handle_reset(USBDevice *udev)
+ {
+     USBHostDevice *s = USB_HOST_DEVICE(udev);
++    uint8_t status[2];
+     int rc;
+ 
+     if (!s->allow_one_guest_reset && !s->allow_all_guest_resets) {
+@@ -1702,7 +1742,18 @@
+ 
+     rc = libusb_reset_device(s->dh);
+     if (rc != 0) {
+-        usb_host_nodev(s);
++        /*
++         * macOS keeps resetting to whoever has the device to itself, which is
++         * its own service for a device that was given to an app. libusb says
++         * the same then as for a device that is gone, so ask the device.
++         */
++        usb_host_recover(s);
++        rc = libusb_control_transfer(s->dh, LIBUSB_ENDPOINT_IN,
++                                     LIBUSB_REQUEST_GET_STATUS, 0, 0,
++                                     status, sizeof(status), 1000);
++        if (rc == LIBUSB_ERROR_NO_DEVICE) {
++            usb_host_nodev(s);
++        }
+     }
+ }
+ 

@@ -134,7 +134,6 @@ through virglrenderer to your Mac's GPU. That changes a few things:
   `LIBGL_ALWAYS_SOFTWARE=1` it draws on the machine's processors instead.
 - The guest tools talk to the daemon over a serial line instead of a socket
   device. `swiftvm ssh --vsock` goes through them, to the SSH server on port 22.
-- USB devices can't be handed to it.
 
 The option needs a copy of SwiftVM built with QEMU, which releases are. It is
 chosen when the machine is created and stays with it.

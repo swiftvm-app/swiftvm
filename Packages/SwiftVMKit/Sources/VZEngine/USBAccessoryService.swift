@@ -1,6 +1,7 @@
 import AccessoryAccess
 import Foundation
 import IOKit
+import IOUSBHost
 import Security
 import SwiftVMProtocol
 
@@ -68,6 +69,25 @@ public final class USBAccessoryService {
     @available(macOS 27, *)
     func accessory(for id: USBDevice.ID) -> AAUSBAccessory? {
         accessories[id] as? AAUSBAccessory
+    }
+
+    /// Resets a device that a guest on QEMU had, as Apple's virtualization does with one that a guest lets
+    /// go of. QEMU can't: macOS lets only the app that a device was given to do that, once nobody else
+    /// has it open. The device then comes back as a new one.
+    public func reset(_ id: USBDevice.ID) async {
+        guard #available(macOS 27, *), let accessory = accessory(for: id) else { return }
+        await Self.reset(accessory)
+    }
+
+    @available(macOS 27, *)
+    @concurrent
+    private static func reset(_ accessory: AAUSBAccessory) async {
+        do {
+            try await accessory.open(serviceQueue: nil).reset()
+        } catch {
+            // It was pulled out, or stays as the guest left it. Plugging it in again does the same.
+            try? await accessory.close()
+        }
     }
 
     @available(macOS 27, *)

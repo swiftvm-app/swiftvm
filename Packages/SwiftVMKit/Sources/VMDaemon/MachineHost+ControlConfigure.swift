@@ -80,7 +80,7 @@ extension MachineHost {
         if let address = changes.macAddress { try selectMACAddress(address, for: machine, in: &edited) }
         var automaticDevice: USBDevice?
         if changes.usbDevice != nil || changes.connectsAutomatically != nil {
-            guard edited.engine == .virtualization, let device = changes.usbDevice, let enabled = changes.connectsAutomatically else {
+            guard let device = changes.usbDevice, let enabled = changes.connectsAutomatically else {
                 throw VMError.invalidConfiguration("Choose a USB device and whether it connects automatically.")
             }
             if !enabled, edited.usb.autoConnect.contains(where: { $0.id == device }) {

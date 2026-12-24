@@ -86,10 +86,17 @@ See [Networking](../features/networking.md) for addresses and port forwarding.
 - The accessibility tree requires a logged-in desktop session. Linux needs
   `python3-gi` and `gir1.2-atspi-2.0`; macOS requires permission in the guest.
   Windows does not support this feature.
-- Windows does not support physical USB passthrough, microphone input, or
-  Secure Boot. Its TPM is swtpm, which runs next to QEMU, as the CRB device
-  Windows on Arm drives (`Native/QEMU/qemu-tpm-crb.patch`). It has no
-  endorsement key certificate, and BitLocker can't use it without Secure Boot.
+- Windows does not support microphone input or Secure Boot. Its TPM is swtpm,
+  which runs next to QEMU, as the CRB device Windows on Arm drives
+  (`Native/QEMU/qemu-tpm-crb.patch`). It has no endorsement key certificate, and
+  BitLocker can't use it without Secure Boot.
+- Physical USB devices reach guests on QEMU through its `usb-host` and libusb,
+  patched to open only the device that was handed over
+  (`Native/QEMU/qemu-usb-host-exact.patch`). Others get them from Apple's
+  virtualization.
+- On macOS 27, QEMU can't reset a device that was given to the app. The app does
+  so once QEMU has let go of it, and the device comes back as a new one. A drive
+  that was cut off while it was written to answers nothing until then.
   See [Windows limitations](../features/windows-guests.md#limitations).
 
 See [Guest tools](../features/guest-tools.md) and
