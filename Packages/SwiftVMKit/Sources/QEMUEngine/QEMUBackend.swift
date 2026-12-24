@@ -48,7 +48,7 @@ public final class QEMUBackend: VMBackend {
     private var process: QEMUProcess?
     /// The machine's TPM, while it has one.
     private var tpm: QEMUProcess?
-    private var monitor: QMPConnection?
+    var monitor: QMPConnection?
     private var battery: QEMUBattery?
     private var agentChannel: AgentChannel?
     private var ports: [VmnetPort] = []
@@ -596,6 +596,9 @@ public final class QEMUBackend: VMBackend {
         guard let port = freeUSBPort else {
             throw VMError.invalidConfiguration("“\(configuration.name)” has no free USB port for “\(image.name)”. Eject another drive first.")
         }
+        // Taken before QEMU is asked, so that nothing else that is attached meanwhile gets the same port.
+        usbPorts[image.id] = port
+        defer { if drives[image.id] == nil { usbPorts[image.id] = nil } }
         try await monitor.execute("blockdev-add", QEMUCommandLine.imageNode(for: image))
         do {
             for device in QEMUCommandLine.imageDevices(for: image, port: port) {
@@ -615,7 +618,6 @@ public final class QEMUBackend: VMBackend {
             throw error
         }
         drives[image.id] = image
-        usbPorts[image.id] = port
     }
 
     public func detachRemovableImage(_ id: UUID) async throws {

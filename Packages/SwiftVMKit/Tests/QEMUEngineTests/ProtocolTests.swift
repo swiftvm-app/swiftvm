@@ -1,6 +1,8 @@
 import Foundation
 import GuestChannel
+import SwiftVMProtocol
 import Testing
+import VMCore
 @testable import QEMUEngine
 
 /// Waits a few seconds at most for `signal`, on a thread that may wait.
@@ -94,6 +96,61 @@ private final class Peer: @unchecked Sendable {
         let opening = Task { try await connection.open() }
         shutdown(qemu.descriptor, SHUT_RDWR)
         await #expect(throws: QEMUError.disconnected) { try await opening.value }
+    }
+}
+
+@Suite struct QEMUDriveTests {
+    /// QEMU answers neither of the first two before it has been asked for both, and refuses the third.
+    @Test(.timeLimit(.minutes(1))) @MainActor func drivesAttachedAtTheSameTimeGetPortsOfTheirOwn() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "swiftvm-ports-\(UUID()).swiftvm")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let configuration = VMConfiguration(name: "Box", os: GuestOS(family: .linux), cpuCount: 2, memorySize: 1 << 30, disks: [])
+        let bundle = try VMBundle.create(at: directory, configuration: configuration)
+        let console = SerialConsole()
+        defer { console.disconnect() }
+        let backend = try QEMUBackend(
+            configuration: configuration, bundle: bundle, ownership: PackageOwnership(in: bundle, configuration: configuration),
+            installation: QEMUInstallation(program: directory.appending(path: "missing"), dataDirectory: directory), adapter: .framebuffer,
+            network: nil, console: console.connect(), pressesKeyToBootInstaller: false, resetUSBDevice: { _ in }
+        )
+        let (app, qemu) = Peer.pair()
+        let ports = EventLog()
+        let server = Thread {
+            func next() -> (id: Any, command: String, arguments: [String: Any])? {
+                guard let message = try? JSONSerialization.jsonObject(with: Data(qemu.readLine().utf8)) as? [String: Any] else { return nil }
+                return (message["id"] ?? 0, message["execute"] as? String ?? "", message["arguments"] as? [String: Any] ?? [:])
+            }
+            func accept(_ id: Any) { qemu.write("{\"return\": {}, \"id\": \(id)}\r\n") }
+            qemu.write("{\"QMP\": {\"version\": {}, \"capabilities\": []}}\r\n")
+            if let capabilities = next() { accept(capabilities.id) }
+            let first = [next(), next()]
+            for asked in first { if let asked { accept(asked.id) } }
+            var drives = 2
+            while let asked = next() {
+                if asked.command == "device_add", let port = asked.arguments["port"] as? String { ports.add(port) }
+                if asked.command == "blockdev-add" { drives += 1 }
+                if asked.command == "blockdev-add", drives == 3 {
+                    qemu.write("{\"error\": {\"class\": \"GenericError\", \"desc\": \"no\"}, \"id\": \(asked.id)}\r\n")
+                } else {
+                    accept(asked.id)
+                }
+            }
+        }
+        server.start()
+        let monitor = QMPConnection(descriptor: app)
+        defer { monitor.close() }
+        try await monitor.open()
+        backend.monitor = monitor
+
+        let images = (1...4).map { RemovableImage(path: "/\($0).img", readOnly: true) }
+        async let one: Void = backend.attachRemovableImage(images[0])
+        async let two: Void = backend.attachRemovableImage(images[1])
+        _ = try await (one, two)
+        await #expect(throws: QEMUError.refused("no")) { try await backend.attachRemovableImage(images[2]) }
+        try await backend.attachRemovableImage(images[3])
+        // The one that was refused didn't keep its port.
+        let first = try #require(QEMUCommandLine.freeUSBPort(besides: []))
+        #expect(Set(ports.names) == Set((first..<first + 3).map(String.init)))
     }
 }
 

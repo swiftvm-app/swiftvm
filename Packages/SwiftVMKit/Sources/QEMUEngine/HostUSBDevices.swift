@@ -102,9 +102,11 @@ final class HostUSBDevices {
             try await save()
         } catch {
             for entry in out {
+                attached[entry.device.id] = nil
                 do {
                     try await attach(entry.device, port: entry.port)
                 } catch {
+                    await reset(entry.device.id)
                     lost(entry.device.id)
                 }
             }

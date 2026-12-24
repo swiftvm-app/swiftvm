@@ -10,13 +10,17 @@ struct HostUSBDevicesTests {
     private final class FakeQEMU {
         var plugged: [String: [String: QMPValue]] = [:]
         var refusesToPlugIn = false
+        var isPulledOut = false
         var stuck: Set<String> = []
         var reset: [USBDevice.ID] = []
         lazy var devices = makeDevices()
 
         private func makeDevices() -> HostUSBDevices {
             HostUSBDevices(
-                find: { HostUSBAddress(bus: 0, address: Int($0.id), vendorID: Int($0.vendorID), productID: Int($0.productID)) },
+                find: { [unowned self] in
+                    guard !isPulledOut else { return nil }
+                    return HostUSBAddress(bus: 0, address: Int($0.id), vendorID: Int($0.vendorID), productID: Int($0.productID))
+                },
                 plugIn: { [unowned self] device in
                     guard !refusesToPlugIn else { throw QEMUError.refused("no") }
                     plugged[device["id"]?.string ?? ""] = device
@@ -88,15 +92,23 @@ struct HostUSBDevicesTests {
             try await qemu.devices.unplugged(lost: { _ in Issue.record("Nothing was lost.") }) { throw Full() }
         }
         #expect(qemu.plugged["usb-host-7"]?["port"] == "4")
+    }
 
+    /// Its port is free again, and it is reset, as after any other time a guest lets go of it.
+    @Test(arguments: [true, false])
+    func aDeviceThatCanNotBeGivenBackIsLetGoOf(isPulledOut: Bool) async throws {
+        let qemu = FakeQEMU()
+        try await qemu.devices.attach(stick, port: 4)
         var lost: [USBDevice.ID] = []
         await #expect(throws: Full.self) {
             try await qemu.devices.unplugged(lost: { lost.append($0) }) {
-                qemu.refusesToPlugIn = true
+                qemu.isPulledOut = isPulledOut
+                qemu.refusesToPlugIn = !isPulledOut
                 throw Full()
             }
         }
         #expect(lost == [stick.id])
+        #expect(qemu.reset == [stick.id])
         #expect(qemu.devices.ports.isEmpty)
     }
 }
