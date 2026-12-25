@@ -289,9 +289,10 @@ and **Full Disk Access**. The agent is at `/usr/local/lib/swiftvm/swiftvm-agent`
 press ⇧⌘G in the panel that adds it.
 
 macOS may still ask, in a window of its own, when a command first uses
-something these don't cover, such as the camera or the microphone. About once a
-month it also asks again whether **swiftvm-agent** may record the screen without
-the window picker. `look` shows the question, and `click Allow` answers it.
+something these don't cover, such as the camera or the microphone. `look` shows
+the question, and `click Allow` answers it. About once a month macOS also asks
+again whether **swiftvm-agent** may record the screen without the window picker;
+running `control desk allow` again answers that one.
 
 ## Turning it off
 

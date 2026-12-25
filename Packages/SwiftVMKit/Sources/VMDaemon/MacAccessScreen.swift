@@ -27,32 +27,55 @@ nonisolated enum MacAccessScreen {
     static let sidebarWidth = 231.0
     static let titleHeight = 60.0
 
-    /// Everything is in the display's pixels.
+    /// Where to click to answer what the system asks by itself about the guest tools, over whatever else is
+    /// there. It has no window the guest tools could name, so the program, the question and the button have
+    /// to sit as they do in one dialog. Everything is in the display's pixels.
+    static func answerToPrompt(lines: [ScreenText.Line], scale: Double) -> CGPoint? {
+        let read = lines.map { (text: ScreenText.letters(of: $0.text), frame: $0.frame) }
+        let name = ScreenText.letters(of: MacGuestTools.listedName)
+        for (question, answer) in [("wouldliketorecord", "opensystemsettings"), ("bypassthesystemprivate", "allow")] {
+            guard let asks = read.first(where: { $0.text.contains(question) })?.frame,
+                  read.contains(where: {
+                      $0.text.contains(name) && abs($0.frame.midX - asks.midX) < 100 * scale
+                          && (0...30 * scale).contains(asks.midY - $0.frame.midY)
+                  }),
+                  let button = read.first(where: {
+                      $0.text == answer && abs($0.frame.midX - asks.midX) < 180 * scale
+                          && (0...260 * scale).contains($0.frame.midY - asks.midY)
+                  })?.frame
+            else { continue }
+            return CGPoint(x: button.midX, y: button.midY)
+        }
+        return nil
+    }
+
+    /// Everything is in the display's pixels. `sheet` is what System Settings has in front of its
+    /// window: its questions are answered there and nowhere else, so that no other program's words on
+    /// the screen get an answer, or the password.
     static func next(
-        for access: GuestJob.Permission.Access, lines: [ScreenText.Line], window: CGRect, scale: Double
+        for access: GuestJob.Permission.Access, lines: [ScreenText.Line], window: CGRect, sheet: CGRect?, scale: Double
     ) -> Step {
         let read = lines.map { (text: ScreenText.letters(of: $0.text), frame: $0.frame) }
         let name = ScreenText.letters(of: MacGuestTools.listedName)
-        // A question about another program is for the person at the screen.
-        let isOurs = read.contains { $0.text.contains(name) }
         func line(_ texts: String...) -> CGRect? { read.first { texts.contains($0.text) }?.frame }
-        func says(_ text: String) -> Bool { read.contains { $0.text.contains(text) } }
         func click(_ frame: CGRect) -> Step { .click(CGPoint(x: frame.midX, y: frame.midY)) }
 
-        if line("modifysettings") != nil { return .enterPassword }
-        if isOurs {
-            // What the system says by itself, over whatever else is there.
-            if says("wouldliketorecord"), let button = line("opensystemsettings") { return click(button) }
-            if says("bypassthesystemprivate"), let button = line("allow") { return click(button) }
-            if let button = line("overridesystemprotections", "bypasssystemprotections") { return click(button) }
-            if says("reviewwhatthisappwillbeableto") {
-                if let button = line("ok") { return click(button) }
-                if let button = line("allowsystemappprotectionoverride", "turnonfulldiskaccess") {
+        let asked = read.filter { sheet?.contains($0.frame) == true }
+        func inSheet(_ texts: String...) -> CGRect? { asked.first { texts.contains($0.text) }?.frame }
+        if inSheet("modifysettings") != nil, asked.contains(where: { $0.text.contains("privacysecurity") }) {
+            return .enterPassword
+        }
+        if asked.contains(where: { $0.text.contains(name) }) {
+            if let button = inSheet("overridesystemprotections", "bypasssystemprotections") { return click(button) }
+            if asked.contains(where: { $0.text.contains("reviewwhatthisappwillbeableto") }) {
+                if let button = inSheet("ok") { return click(button) }
+                if let button = inSheet("allowsystemappprotectionoverride", "turnonfulldiskaccess") {
                     return .confirm(CGPoint(x: button.midX, y: button.midY))
                 }
                 return .wait
             }
         }
+        if let button = answerToPrompt(lines: lines, scale: scale) { return .click(button) }
         if line("cancel") != nil, line("add") != nil, line("favorites", "recents") != nil { return .choosePath }
         if let choose = line("chooseapp") {
             let listed = read.first { $0.text == name && $0.frame.minY > choose.maxY && $0.frame.minY < choose.maxY + 100 * scale }

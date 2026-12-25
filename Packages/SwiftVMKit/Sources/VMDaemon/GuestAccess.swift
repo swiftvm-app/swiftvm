@@ -25,7 +25,8 @@ extension MachineHost {
 
     /// Has macOS in `machine`'s guest let the guest tools read what is on its screen as a tree of its
     /// parts and act on them, and, with guest tools that can ask for it, record the screen and have
-    /// Full Disk Access. Returns once it does, and at once if it did already.
+    /// Full Disk Access. Returns once it does. What is allowed already is left as it is, but whether
+    /// macOS still asks about the window picker takes up to twenty seconds to see.
     ///
     /// - Parameter sessionPatience: How long the guest tools in the session of whoever is logged in get
     ///   to answer. They start with a login, which a guest that has only just come up is still at.
@@ -53,6 +54,11 @@ extension MachineHost {
         for access in accesses {
             try await allow(access, on: machine, password: password, sessionPatience: sessionPatience)
         }
+        // Looked at each time: the list can allow it while macOS still has this to ask, after a setup
+        // that stopped short, and again about once a month.
+        if accesses.contains(.screenRecording) {
+            try await approveScreenRecording(on: machine)
+        }
         automationSetupProblems[machine.id] = nil
     }
 
@@ -63,6 +69,11 @@ extension MachineHost {
     ) async throws {
         var state = try await permissionState(access, of: machine, sessionPatience: sessionPatience)
         guard !state.isAllowed else { return }
+        // The banners that setting up leaves lie over the switches at the end of this list, and a click
+        // there opens what they are about. With accessibility allowed, the guest tools can close them.
+        if access == .screenRecording {
+            _ = try? await machine.collect(MacGuestAgent.dismissSetupNotifications, patience: 20)
+        }
         // A guest that had nothing to do has turned its display off, and shows no settings on it.
         try await machine.press(.init(keys: ["shift"]))
         state = try await permission(.ask, access, on: machine)
@@ -73,9 +84,6 @@ extension MachineHost {
             throw error
         }
         _ = try? await permission(.finish, access, on: machine)
-        if access == .screenRecording {
-            await approveScreenRecording(on: machine)
-        }
     }
 
     /// What System Settings › Privacy & Security calls the list that has the switch for `access`.
@@ -107,11 +115,7 @@ extension MachineHost {
                 throw AccessError.failed("macOS in “\(machine.name)” didn't come to allow the guest tools. If something lies over System Settings, or the screen is locked, see to that and try again. Or in the guest, turn on swiftvm-agent under System Settings › Privacy & Security › \(list).")
             }
             let window = CGRect(x: settings[0], y: settings[1], width: settings[2], height: settings[3])
-            var step = MacAccessScreen.Step.wait
-            // Recognition sometimes fails on a picture of a window that is still being drawn.
-            if let image = try await machine.frame().image, let lines = try? await ScreenText.lines(in: image) {
-                step = MacAccessScreen.next(for: access, lines: lines, window: window, scale: state.scale)
-            }
+            let step = try await nextStep(for: access, on: machine, state: state)
             switch step {
             case .click(let place):
                 scrolls = 0
@@ -125,6 +129,9 @@ extension MachineHost {
                 // The question is there before it listens: what is typed while it still slides into
                 // place is lost, and the rest is no password.
                 try await Task.sleep(for: .milliseconds(1500))
+                // Looked at again: the keys go to whatever is in front by now.
+                state = try await permission(.check, access, on: machine)
+                guard try await nextStep(for: access, on: machine, state: state) == .enterPassword else { continue }
                 try await machine.press(.init(text: password, keys: ["Return"]))
                 hasGivenPassword = true
                 _ = try await waitForPermission(access, on: machine, for: .seconds(8)) { $0.isAllowed }
@@ -175,19 +182,41 @@ extension MachineHost {
         try await machine.pointer(.init(action: .scroll, x: x, y: y, deltaY: 10))
     }
 
-    /// macOS asks once more, the first time a program records the screen past its window picker. The app
-    /// has that happen, and says yes, while it has the screen. No question is no failure.
-    private func approveScreenRecording(on machine: VirtualMachine) async {
-        let capture = "f=$(mktemp -u /private/tmp/swiftvm-capture.XXXXXXXX).png; /usr/sbin/screencapture -x \"$f\"; rm -f \"$f\""
+    private func nextStep(
+        for access: GuestJob.Permission.Access, on machine: VirtualMachine, state: GuestPermissionState
+    ) async throws -> MacAccessScreen.Step {
+        // Recognition sometimes fails on a picture of a window that is still being drawn.
+        guard let image = try await machine.frame().image, let lines = try? await ScreenText.lines(in: image) else { return .wait }
+        func rectangle(_ sides: [Int]?) -> CGRect? {
+            sides.flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
+        }
+        return MacAccessScreen.next(
+            for: access, lines: lines, window: rectangle(state.settings) ?? .zero, sheet: rectangle(state.sheet), scale: state.scale
+        )
+    }
+
+    /// macOS asks once more before a program records the screen past its window picker. The app has that
+    /// happen, and says yes, while it has the screen. No question is no failure.
+    private func approveScreenRecording(on machine: VirtualMachine) async throws {
+        // One pixel: the picture is for nothing, and stays behind if this stops half way.
+        let capture = "f=$(mktemp -u /private/tmp/swiftvm-capture.XXXXXXXX).png; /usr/sbin/screencapture -x -R0,0,1,1 \"$f\"; rm -f \"$f\""
         _ = try? await machine.collect(.exec(.init(arguments: ["/bin/sh", "-c", capture])), patience: 20)
-        let deadline = ContinuousClock.now + .seconds(8)
+        let scale = try await permission(.check, .screenRecording, on: machine).scale
+        // The question comes a while after the picture, longer on a guest that has only just been set up.
+        let deadline = ContinuousClock.now + .seconds(20)
+        var isAsking = false
         while ContinuousClock.now < deadline, machine.state == .running {
-            try? await Task.sleep(for: .seconds(1))
-            guard let image = try? await machine.frame().image, let lines = try? await ScreenText.lines(in: image) else { continue }
-            if case .click(let place) = MacAccessScreen.next(for: .screenRecording, lines: lines, window: .zero, scale: 1) {
-                try? await click(place, on: machine)
-                return
+            try await Task.sleep(for: .seconds(1))
+            guard let image = try await machine.frame().image, let lines = try? await ScreenText.lines(in: image) else { continue }
+            guard let place = MacAccessScreen.answerToPrompt(lines: lines, scale: scale) else {
+                if isAsking { return }
+                continue
             }
+            isAsking = true
+            try await click(place, on: machine)
+        }
+        guard !isAsking else {
+            throw AccessError.failed("macOS in “\(machine.name)” keeps asking whether swiftvm-agent may record the screen. Choose Allow in the guest.")
         }
     }
 

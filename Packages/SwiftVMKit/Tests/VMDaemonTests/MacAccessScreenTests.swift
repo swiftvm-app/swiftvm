@@ -12,28 +12,43 @@ struct MacAccessScreenTests {
         .init(text: text, frame: CGRect(x: x, y: y, width: 200, height: 26))
     }
 
+    /// What the settings put in front of their window for a question.
+    private let sheet = CGRect(x: 740, y: 224, width: 1080, height: 1156)
+
     private func next(_ lines: [ScreenText.Line], access: GuestJob.Permission.Access = .accessibility) -> MacAccessScreen.Step {
-        MacAccessScreen.next(for: access, lines: lines, window: window, scale: 2)
+        MacAccessScreen.next(for: access, lines: lines, window: window, sheet: sheet, scale: 2)
     }
 
     @Test func acknowledgesOnlyWhatIsAskedAboutTheGuestTools() {
-        let question = [line("To continue, review what this app will be able to do.", y: 560), line("OK", x: 1650, y: 700)]
-        #expect(next(question + [line("your data from “swiftvm-agent”.", y: 520)]) == .click(CGPoint(x: 1750, y: 713)))
+        let question = [line("To continue, review what this app will be able to do.", y: 560), line("OK", x: 1600, y: 700)]
+        #expect(next(question + [line("your data from “swiftvm-agent”.", y: 520)]) == .click(CGPoint(x: 1700, y: 713)))
         #expect(next(question + [line("your data from “Terminal”.", y: 520)]) == .wait)
     }
 
     @Test func confirmsOnceNothingIsLeftToAcknowledge() {
         let lines = [
             line("your data from \"swiftvm-agent\"."), line("To continue, review what this app will be able to do."),
-            line("Turn On Full Disk Access", x: 800, y: 1340),
+            line("Turn On Full Disk Access", x: 800, y: 1300),
         ]
-        #expect(next(lines, access: .fullDiskAccess) == .confirm(CGPoint(x: 900, y: 1353)))
+        #expect(next(lines, access: .fullDiskAccess) == .confirm(CGPoint(x: 900, y: 1313)))
     }
 
     @Test func givesThePasswordWhereItIsAsked() {
         // The question's own words name what the buttons before it say.
-        let lines = [line("Allow “swiftvm-agent” to"), line("override system protections so"), line("Modify Settings")]
+        let lines = [line("Allow “swiftvm-agent” to"), line("apps? Privacy & Security is"), line("Modify Settings")]
         #expect(next(lines) == .enterPassword)
+        // Another program's window that says the same, with no sheet of the settings around it.
+        #expect(MacAccessScreen.next(for: .accessibility, lines: lines, window: window, sheet: nil, scale: 2) == .wait)
+    }
+
+    @Test func allowsOnlyTheDialogThatNamesTheGuestTools() {
+        let asks = line("bypass the system private", x: 1064, y: 500)
+        let allow = line("Allow", x: 1180, y: 860)
+        let ours = [line("“swiftvm-agent” is requesting to", x: 1064, y: 462), asks, allow]
+        #expect(MacAccessScreen.answerToPrompt(lines: ours, scale: 2) == CGPoint(x: 1280, y: 873))
+        // The name is on the screen, but in a list behind another program's question.
+        let another = [line("“Zoom” is requesting to", x: 1064, y: 462), line("swiftvm-agent", x: 1100, y: 1200), asks, allow]
+        #expect(MacAccessScreen.answerToPrompt(lines: another, scale: 2) == nil)
     }
 
     @Test func addsTheGuestToolsToAListThatDoesNotNameThem() {

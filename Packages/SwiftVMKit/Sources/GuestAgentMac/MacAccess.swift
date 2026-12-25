@@ -5,19 +5,23 @@ import GuestChannel
 /// What macOS lets this program do, and so every command it runs: macOS holds the program that started
 /// a command answerable for what the command does.
 enum MacAccess {
-    /// `swiftvm-agent access <check|ask> <access>`: a process of its own, because macOS goes on giving
-    /// one that runs the answer about recording the screen that it got first.
+    /// `swiftvm-agent access <check|ask> <access>`: a process of its own, because macOS can go on giving
+    /// one that runs the answer it got first.
     static let mode = "access"
 
     static func isAllowed(_ access: GuestJob.Permission.Access) -> Bool {
-        access == .accessibility ? AXIsProcessTrusted() : run("check", access)
+        run("check", access)
     }
 
     /// Asks the system, which is what puts this program on the settings' list for `access`, or among what
     /// the list offers to add. There is no asking for Full Disk Access.
     static func ask(_ access: GuestJob.Permission.Access) {
         if access == .accessibility {
-            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            var options: [String: Any] = ["AXTrustedCheckOptionPrompt": true]
+            if let (target, all) = everyApplication() {
+                options[target] = all
+            }
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         } else if access == .screenRecording {
             _ = run("ask", access)
         }
@@ -28,7 +32,7 @@ enum MacAccess {
         guard arguments.count == 2, let access = GuestJob.Permission.Access(rawValue: arguments[1]) else { return 64 }
         switch access {
         case .accessibility:
-            return AXIsProcessTrusted() ? 0 : 1
+            return isTrustedForEveryApplication() ? 0 : 1
         case .screenRecording:
             if arguments[0] == "ask" { return CGRequestScreenCaptureAccess() ? 0 : 1 }
             return CGPreflightScreenCaptureAccess() ? 0 : 1
@@ -39,6 +43,26 @@ enum MacAccess {
             close(descriptor)
             return 0
         }
+    }
+
+    /// Whether macOS lets this program use every application. From 27.3 one that was let use only some
+    /// of them passes `AXIsProcessTrusted()` as well.
+    private static func isTrustedForEveryApplication() -> Bool {
+        guard let (target, all) = everyApplication() else { return AXIsProcessTrusted() }
+        return AXIsProcessTrustedWithOptions([target: all] as CFDictionary)
+    }
+
+    /// The option that asks about every application, and its value, where the system has them. They are
+    /// looked up as the program runs: the SDK it is built with may be older than macOS 27.3.
+    private static func everyApplication() -> (String, String)? {
+        func constant(_ name: String) -> String? {
+            // `RTLD_DEFAULT`, which Swift doesn't import.
+            dlsym(UnsafeMutableRawPointer(bitPattern: -2), name)?.assumingMemoryBound(to: CFString.self).pointee as String?
+        }
+        guard let target = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let all = constant("kAXTrustedCheckTargetAllApplications")
+        else { return nil }
+        return (target, all)
     }
 
     private static func run(_ action: String, _ access: GuestJob.Permission.Access) -> Bool {
