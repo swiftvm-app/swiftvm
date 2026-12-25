@@ -292,7 +292,8 @@ macOS may still ask, in a window of its own, when a command first uses
 something these don't cover, such as the camera or the microphone. `look` shows
 the question, and `click Allow` answers it. About once a month macOS also asks
 again whether **swiftvm-agent** may record the screen without the window picker;
-running `control desk allow` again answers that one.
+running `swiftvm control desk allow --password 'the account password'` again
+answers that one.
 
 ## Turning it off
 

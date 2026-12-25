@@ -49,6 +49,8 @@ struct MacAccessScreenTests {
         // The name is on the screen, but in a list behind another program's question.
         let another = [line("“Zoom” is requesting to", x: 1064, y: 462), line("swiftvm-agent", x: 1100, y: 1200), asks, allow]
         #expect(MacAccessScreen.answerToPrompt(lines: another, scale: 2) == nil)
+        let namesake = [line("“not-swiftvm-agent” is requesting to", x: 1064, y: 462), asks, allow]
+        #expect(MacAccessScreen.answerToPrompt(lines: namesake, scale: 2) == nil)
     }
 
     @Test func addsTheGuestToolsToAListThatDoesNotNameThem() {

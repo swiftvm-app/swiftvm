@@ -33,11 +33,13 @@ nonisolated enum MacAccessScreen {
     static func answerToPrompt(lines: [ScreenText.Line], scale: Double) -> CGPoint? {
         let read = lines.map { (text: ScreenText.letters(of: $0.text), frame: $0.frame) }
         let name = ScreenText.letters(of: MacGuestTools.listedName)
+        // The sentence has to begin with the guest tools' name: another program's may hold it too.
+        let subjects = [name + "wouldliketorecord", name + "isrequestingto"]
         for (question, answer) in [("wouldliketorecord", "opensystemsettings"), ("bypassthesystemprivate", "allow")] {
             guard let asks = read.first(where: { $0.text.contains(question) })?.frame,
                   read.contains(where: {
-                      $0.text.contains(name) && abs($0.frame.midX - asks.midX) < 100 * scale
-                          && (0...30 * scale).contains(asks.midY - $0.frame.midY)
+                      line in subjects.contains { line.text.hasPrefix($0) } && abs(line.frame.midX - asks.midX) < 100 * scale
+                          && (0...30 * scale).contains(asks.midY - line.frame.midY)
                   }),
                   let button = read.first(where: {
                       $0.text == answer && abs($0.frame.midX - asks.midX) < 180 * scale
