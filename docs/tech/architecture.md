@@ -299,8 +299,9 @@ it says, so they stay from look to look. A number from an earlier look is looked
 again before it is used if the screen may have changed. The AT-SPI helper on Linux
 stays running with its libraries loaded, and answers each job from a fork of itself.
 
-`swiftvm control <machine> allow` grants the macOS guest tools permission through
-System Settings in the guest, using the supplied administrator password.
+`swiftvm control <machine> allow` grants the macOS guest tools Accessibility,
+screen recording and Full Disk Access through System Settings in the guest, using
+the supplied administrator password. The commands they run inherit these.
 See [Automation](../features/automation.md) for commands and requirements.
 
 ## Networking

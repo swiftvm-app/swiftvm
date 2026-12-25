@@ -75,6 +75,7 @@ macOS Recovery.
 - `swiftvm` can [run commands in the guest](automation.md), see its screen,
   and use its mouse and keyboard. The last three work in any macOS guest,
   whatever its version, also at the login screen. To know what is on the
-  screen by its parts, macOS wants a say-so in the guest, once:
+  screen by its parts, and for commands to record the screen or open every
+  file, macOS wants a say-so in the guest, once:
   [`swiftvm control <machine> allow`](automation.md#macos-guests) gives it.
 - A copy of a Mac gets its own serial number.

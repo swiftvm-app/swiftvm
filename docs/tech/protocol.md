@@ -182,7 +182,7 @@ and `allowsOtherDevices bool` (false for host-only access).
 | `share-clipboard` | `machine string`, `isOn bool` | Details. Linux on Apple virtualization requires shutdown to change sharing. |
 | `automation` | `machine string`, `isOn bool` | Details. Allow or deny automation from the Mac. |
 | `lock` | `machine string`, `isOn bool`, `password string?` | Details. Lock the guest against the Mac. Unlocking requires an administrator password. |
-| `allow-accessibility` | `machine string`, `password string` | Details. Authorize the guest tools to read the macOS desktop with the account password. |
+| `allow-accessibility` | `machine string`, `password string` | Details. Authorize the guest tools on macOS to read the desktop, record the screen and open every file, with the account password. |
 
 For `unshare`, `eject` and `unforward`, `machine uuid` with `itemID uuid`
 replaces the path or port parameters and returns Ack. Use the ID from the
@@ -193,7 +193,7 @@ a serial number or a name. Use the ID to resolve ambiguity.
 
 Connected tools can reinstall themselves if they offer `exec` and the
 machine allows automation. Otherwise macOS and Linux use SSH, and Windows
-needs the disc. A macOS password also requests accessibility access.
+needs the disc. A macOS password also requests those permissions.
 
 ### Creation and setup
 
@@ -353,7 +353,7 @@ guest's features separately from the control handshake.
 | `keys` | `text string?`, `keys [string]?` | Type literal text or key chords such as `ctrl+c`. |
 | `tree` | `application string?`, `depth int?`, `all bool?`, `front bool?` | Read the accessibility tree. Filter by application, limit depth, include containers or expand only the front application. |
 | `element` | `element string`, `action string`, `text string?`, `actionName string?` | Use a tree part's ID to `press` an optional named action, `set` text or `focus`. |
-| `permission` | `action string` | `check`, `ask` for accessibility access or `finish` the interaction. |
+| `permission` | `action string`, `access string?` | `check`, `ask` for an access or `finish` the interaction. `access` is `accessibility` (the default), `screenRecording` or `fullDiskAccess`. Send the last two only to an agent that offers `full-access`. |
 
 `tree` outputs JSON with `applications [Part]` and `truncated bool?`.
 Each Part has `id string`, `role string`, `identifier string?`, `name string?`,

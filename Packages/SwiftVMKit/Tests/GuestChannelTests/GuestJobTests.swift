@@ -31,6 +31,8 @@ import Testing
         #expect(text(.element(.init(action: .press, element: "12/0", actionName: "showMenu")))
             == #"{"action":"press","actionName":"showMenu","element":"12/0","type":"element"}"# + "\n")
         #expect(text(.permission(.init(action: .ask))) == #"{"action":"ask","type":"permission"}"# + "\n")
+        #expect(text(.permission(.init(action: .ask, access: .fullDiskAccess)))
+            == #"{"access":"fullDiskAccess","action":"ask","type":"permission"}"# + "\n")
     }
 
     @Test func anAgentSaysWhereItsSystemAsksToBeAllowed() throws {

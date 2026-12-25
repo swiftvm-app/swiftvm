@@ -36,7 +36,7 @@ struct MacDesktop: AgentDesktop {
     private static func requireAccess() throws {
         // Only asked for by `allow`: a question on the screen for every look would be in everyone's way.
         guard AXIsProcessTrusted() else {
-            throw AgentFailure("macOS hasn't let the guest tools read what is on this Mac's screen yet, or act on it. `swiftvm control <machine> allow --password <password>`, on the Mac that runs this virtual machine, has it allowed. Or turn on swiftvm-agent in the guest, under System Settings › Privacy & Security › Device Control and Data Access, which earlier versions of macOS call Accessibility.")
+            throw AgentFailure("macOS hasn't let the guest tools read what is on this Mac's screen yet, or act on it. `swiftvm control <machine> allow --password <password>`, on the Mac that runs this virtual machine, has it allowed. Or turn on swiftvm-agent in the guest, under System Settings › Privacy & Security › System & App Protection Override, which earlier versions of macOS call Accessibility.")
         }
     }
 
@@ -83,32 +83,39 @@ struct MacDesktop: AgentDesktop {
     private static let settingsIdentifier = "com.apple.systempreferences"
     /// The question the system puts on the screen by itself when it is asked.
     private static let questionIdentifier = "com.apple.accessibility.universalAccessAuthWarn"
-    /// The page of the settings that lists who may read the screen and type to it.
-    private static let settingsPage = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+    /// The page of the settings that lists who has `access`.
+    private static func settingsPage(for access: GuestJob.Permission.Access) -> String {
+        let anchor = switch access {
+        case .accessibility: "Privacy_Accessibility"
+        case .screenRecording: "Privacy_ScreenCapture"
+        case .fullDiskAccess: "Privacy_AllFiles"
+        }
+        return "x-apple.systempreferences:com.apple.preference.security?\(anchor)"
+    }
     /// The settings were opened by this half, and are its to close again.
     private static let hasOpenedSettings = Flag()
 
     func permission(_ request: GuestJob.Permission) throws -> Data {
         // The system's question leads to the settings and nowhere else, and lies over them.
+        let access = request.access ?? .accessibility
         Self.dismissQuestion()
         switch request.action {
         case .check:
             break
         case .ask:
-            try Self.ask()
+            try Self.ask(access)
         case .finish:
             Self.putAway()
         }
-        return try JSONEncoder().encode(Self.permissionState())
+        return try JSONEncoder().encode(Self.permissionState(access))
     }
 
-    private static func ask() throws {
-        guard !AXIsProcessTrusted() else { return }
-        // Asking is what puts this program on the settings' list.
-        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    private static func ask(_ access: GuestJob.Permission.Access) throws {
+        guard !MacAccess.isAllowed(access) else { return }
+        MacAccess.ask(access)
         dismissQuestion(patience: 3)
         let wasOpen = !NSRunningApplication.runningApplications(withBundleIdentifier: settingsIdentifier).isEmpty
-        guard let page = URL(string: settingsPage), NSWorkspace.shared.open(page) else {
+        guard let page = URL(string: settingsPage(for: access)), NSWorkspace.shared.open(page) else {
             throw AgentFailure("System Settings couldn't be opened in the guest.")
         }
         if !wasOpen {
@@ -149,9 +156,9 @@ struct MacDesktop: AgentDesktop {
         }
     }
 
-    private static func permissionState() -> GuestPermissionState {
+    private static func permissionState(_ access: GuestJob.Permission.Access) -> GuestPermissionState {
         let scale = (try? screen().scale) ?? 1
-        var state = GuestPermissionState(isAllowed: AXIsProcessTrusted(), scale: scale)
+        var state = GuestPermissionState(isAllowed: MacAccess.isAllowed(access), scale: scale)
         let windows = settingsWindows()
         func pixels(_ window: CGRect) -> [Int] {
             [window.minX, window.minY, window.width, window.height].map { Int(($0 * scale).rounded()) }

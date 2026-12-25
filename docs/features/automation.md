@@ -252,19 +252,29 @@ swiftvm cp --root nginx.conf desk:/etc/nginx/nginx.conf
 
 ## macOS guests
 
-The screen, the mouse, and the keyboard need nothing in the guest. Knowing what is
-on the screen by its parts needs permission for **swiftvm-agent**. Quick Create,
-and `swiftvm install-tools <machine> --password <password>`, grant it by themselves.
-For a guest set up another way, grant it once:
+The screen, the mouse, and the keyboard need nothing in the guest. The guest
+tools need permission in the guest for the rest, because macOS holds
+**swiftvm-agent** answerable for every command it runs:
+
+| Permission in the guest | What it is for |
+| --- | --- |
+| System & App Protection Override (Accessibility before macOS 27) | Knowing what is on the screen by its parts, typing, and controlling apps |
+| Screen & System Audio Recording | Commands and apps started by `exec` that record the screen |
+| Full Disk Access | Commands that open protected folders, such as Documents |
+
+Quick Create, and `swiftvm install-tools <machine> --password <password>`,
+grant all three by themselves. For a guest set up another way, or one whose
+guest tools were installed by an older SwiftVM, grant them once:
 
 ```bash
 swiftvm control desk allow --password 'the account password'
 ```
 
-The command opens System Settings in the guest and turns on **swiftvm-agent** under
-Accessibility, using the supplied administrator password. With SwiftVM's releases
-the grant stays when the guest tools are updated, and machines made from a template
-keep it. Without it, `control` still works, from the screen's pixels.
+The command opens System Settings in the guest and turns on **swiftvm-agent** on
+each list, using the supplied administrator password. Screen recording and Full
+Disk Access need guest tools 1.12 or newer. With SwiftVM's releases the grants
+stay when the guest tools are updated, and machines made from a template keep
+them. Without them, `control` still works, from the screen's pixels.
 
 - Log in to an administrator account at the guest's screen first. Accounts
   created by SwiftVM are administrators.
@@ -272,12 +282,18 @@ keep it. Without it, `control` still works, from the screen's pixels.
 - The password is typed on the machine's keyboard, so it has to be made of
   what a US keyboard has keys for.
 
-To do it by hand instead, open **System Settings › Privacy & Security › Device
-Control and Data Access** in the guest, which earlier versions call
-**Accessibility**, and turn on **swiftvm-agent**.
+To do it by hand instead, open **System Settings › Privacy & Security** in the
+guest and turn on **swiftvm-agent** under **System & App Protection Override**
+(**Accessibility** in earlier versions), **Screen & System Audio Recording**,
+and **Full Disk Access**. The agent is at `/usr/local/lib/swiftvm/swiftvm-agent`;
+press ⇧⌘G in the panel that adds it.
 
-macOS may ask, in a window of its own, when a command first reads a protected folder
-such as Documents. `look` shows the question, and `click Allow` answers it.
+macOS may still ask, in a window of its own, when a command first uses
+something these don't cover, such as the camera or the microphone. `look` shows
+the question, and `click Allow` answers it. About once a month macOS also asks
+again whether **swiftvm-agent** may record the screen without the window picker;
+running `swiftvm control desk allow --password 'the account password'` again
+answers that one.
 
 ## Turning it off
 

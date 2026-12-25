@@ -204,7 +204,7 @@ final class AgentDaemon: @unchecked Sendable {
             agent: version, system: system.describe(), hostName: system.hostName(),
             features: [
                 GuestFeature.clipboard, GuestFeature.timeZone, GuestFeature.exec, GuestFeature.input,
-                GuestFeature.accessibility, GuestFeature.permission, GuestFeature.lock, GuestFeature.fileDrop,
+                GuestFeature.accessibility, GuestFeature.permission, GuestFeature.fullAccess, GuestFeature.lock, GuestFeature.fileDrop,
                 GuestFeature.clipboardFiles, GuestFeature.fileDragOut,
             ],
             locked: system.isLocked()

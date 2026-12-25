@@ -109,7 +109,8 @@ public struct MacInstallRequest {
     /// Add the host's SSH key to the account once the guest is up.
     let installsSSHKey: Bool
     let selectedSSHKey: SSHKeyManager.KeyPair?
-    /// Have macOS let the guest tools read the desktop, for `swiftvm control`.
+    /// Have macOS let the guest tools read the desktop, for `swiftvm control`, record the screen and have
+    /// Full Disk Access, so that nothing a command does stops to ask.
     let allowsReadingDesktop: Bool
     /// The folder to keep the machine in. `nil` is the folder for new machines.
     let location: URL?

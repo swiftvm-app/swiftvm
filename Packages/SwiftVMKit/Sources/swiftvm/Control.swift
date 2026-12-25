@@ -41,8 +41,8 @@ enum Control {
       clipboard [<text>]          Say what is on the clipboard, or put text there
 
     Other
-      allow --password <password>  Have macOS let the guest tools read its screen. Quick Create and
-                                   install-tools --password do this already. No other system asks
+      allow --password <password>  Have macOS give the guest tools and their commands the screen and Full
+                                   Disk Access. Quick Create and install-tools --password do. Only macOS asks
 
     Text in a target goes by what the element says, ignoring case; when several say it, nothing is done
     and the numbers are listed. A number is checked before it is used: one whose element has gone, or that

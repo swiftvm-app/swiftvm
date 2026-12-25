@@ -104,7 +104,7 @@ public enum GuestJob: Sendable, Hashable {
     }
 
     /// macOS asks whoever sits at the screen before a program may read what others show there and act
-    /// on it, in its settings and for a password. The app answers for them, with the machine's own
+    /// on it, record the screen or open their files, in its settings and for a password. The app answers for them, with the machine's own
     /// mouse and keyboard. The agent can't see the screen before it is let, but it knows where the
     /// windows are, and says so in a ``GuestPermissionState``.
     public struct Permission: Codable, Sendable, Hashable {
@@ -117,10 +117,18 @@ public enum GuestJob: Sendable, Hashable {
             case finish
         }
 
-        public var action: Action
+        /// What the system keeps a list of its own for.
+        public enum Access: String, Codable, Sendable, Hashable, CaseIterable {
+            case accessibility, screenRecording, fullDiskAccess
+        }
 
-        public init(action: Action) {
+        public var action: Action
+        /// Without one, accessibility. Another is only for an agent that offers ``GuestFeature/fullAccess``.
+        public var access: Access?
+
+        public init(action: Action, access: Access? = nil) {
             self.action = action
+            self.access = access
         }
     }
 
@@ -185,7 +193,7 @@ public struct GuestPointer: Codable, Sendable, Hashable {
 /// What an agent puts out for a ``GuestJob/permission(_:)``, in JSON: how things stand, and where on
 /// the screen the answer is given. Places are in the display's pixels: left, top, width, height.
 public struct GuestPermissionState: Codable, Sendable, Hashable {
-    /// The system lets the agent read the screen as a tree and act on its parts.
+    /// The system lets the agent have the access that was asked about.
     public var isAllowed: Bool
     /// How many pixels of a screenshot make one of the points the system lays its windows out in.
     public var scale: Double
