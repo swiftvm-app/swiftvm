@@ -10,6 +10,8 @@ public enum AgentCommand {
                                          (started by launchd)
                swiftvm-agent run-as <account> [--in-session] -- <command> [arguments]
                                          run a command as an account of this system (started by the daemon)
+               swiftvm-agent access <check|ask> <access>
+                                         say whether macOS allows an access (started by the session)
                swiftvm-agent dismiss-setup-notifications
                                          dismiss background-activity and extension notices after setup
                swiftvm-agent --version
@@ -43,6 +45,8 @@ public enum AgentCommand {
             return 0
         case _ where arguments.first == RunAs.mode:
             return RunAs.run(Array(arguments.dropFirst()))
+        case _ where arguments.first == MacAccess.mode:
+            return MacAccess.answer(Array(arguments.dropFirst()))
         default:
             FileHandle.standardError.write(Data((usage + "\n").utf8))
             return 64
