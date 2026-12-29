@@ -25,7 +25,8 @@ public final class VMLibrary {
     @ObservationIgnored public var onChange: (@MainActor () -> Void)?
     /// Called with machines that have come into the library with a configuration of their own, in its
     /// order: added, found in the machines folder or on a disk that is back, or read as the app starts.
-    @ObservationIgnored public var onMachinesJoin: (@MainActor ([VirtualMachine]) -> Void)?
+    /// The identifiers are of those that were in the library already when the app last ran.
+    @ObservationIgnored public var onMachinesJoin: (@MainActor ([VirtualMachine], Set<UUID>) -> Void)?
     /// Called when a machine's guest has been resumed from saved memory.
     @ObservationIgnored public var onMachineResume: (@MainActor (VirtualMachine) -> Void)?
     /// Called when a machine's guest has come up, booted or resumed.
@@ -124,6 +125,7 @@ public final class VMLibrary {
         var kept: [Entry] = []
         var unavailable: [UnavailableMachine] = []
         var failures: [URL: String] = [:]
+        var listed: Set<UUID> = []
 
         for var entry in entries {
             let known = entry
@@ -173,6 +175,7 @@ public final class VMLibrary {
                 if !isInItsPlace { try Self.keep(machine) }
                 if existing == nil {
                     adopt(machine)
+                    if !unavailableMachines.contains(where: { $0.url.path == known.url.path }) { listed.insert(machine.id) }
                 }
                 loaded.append(machine)
                 entry.refresh(from: machine)
@@ -217,7 +220,7 @@ public final class VMLibrary {
         unreadableBundles = failures
         watchMachineFolders()
         saveIndex()
-        if !joined.isEmpty { onMachinesJoin?(joined) }
+        if !joined.isEmpty { onMachinesJoin?(joined, listed) }
         onChange?()
     }
 
@@ -364,7 +367,7 @@ public final class VMLibrary {
         entries.append(entry)
         watchMachineFolders()
         saveIndex()
-        if isFromElsewhere { onMachinesJoin?([machine]) }
+        if isFromElsewhere { onMachinesJoin?([machine], []) }
         onChange?()
         return machine
     }

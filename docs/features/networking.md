@@ -24,10 +24,10 @@ flowchart LR
 - SwiftVM picks an address range that doesn't collide with the networks your
   Mac is on. **Settings → Network** shows it.
 - A machine created or copied while others are running has its own address
-  right away. There is room for 64 more machines than there were when the first
-  one started. Deleting one makes room again. Beyond that a machine gets a
-  temporary address, until every machine has been stopped and one is started
-  again.
+  right away. There is room for up to 64 more machines than there were when the
+  first one started, and for fewer if you have well over a hundred. Deleting one
+  makes room again. Beyond that a machine gets a temporary address, until every
+  machine has been stopped and one is started again.
 - A machine that could get the address of one that is running doesn't start,
   and says which machine to shut down first.
 - A machine that you add, put back from the Trash or revert to a snapshot gets a
@@ -105,8 +105,8 @@ rerunning first-boot setup. A guest that has already been configured may need
 its network settings updated inside the guest to recognize the new card address.
 Update any MAC-based reservations on your LAN's DHCP server too. On the shared
 network, a changed card may use a temporary IP until all machines are stopped
-and the network is created again. If macOS has no unused address left for it, the
-machine doesn't start until then.
+and the network is created again. If macOS has hardly any unused addresses left
+and none on record for the card, the machine doesn't start while others run.
 
 The persisted field is `networkInterfaces[0].macAddress` in the bundle's
 `config.json`. Prefer the app or command above: they validate the address and

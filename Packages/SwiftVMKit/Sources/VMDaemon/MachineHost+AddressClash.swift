@@ -56,7 +56,6 @@ extension MachineHost {
         let others = library.machines.filter { other in
             other !== machine && other.state.isActive && other.configuration.networkInterfaces.first?.usesSharedNetwork == true
         }
-        guard !others.isEmpty else { return }
 
         // Only needed when a machine without a reservation is involved, or saved memory.
         var known: [DHCPLeases.Lease]?
@@ -76,19 +75,26 @@ extension MachineHost {
                 .prefix(Self.requiredUnusedAddresses).count == Self.requiredUnusedAddresses
         }
 
+        var resumed: Set<IPv4Address>?
+        if machine.state == .restoring {
+            // The guest carries on with the address it had, whatever is reserved for it by now.
+            let suspended = try? FileManager.default.attributesOfItem(atPath: machine.bundle.savedStateURL.path)[.modificationDate] as? Date
+            let then = UInt64(max((suspended ?? .distantPast).timeIntervalSince1970, 0))
+            // Leases that can't be read are no reason to keep a guest from resuming on its own.
+            let leased = others.isEmpty ? (try? leases()) ?? [] : try leases()
+            resumed = Set(leased.filter { $0.belongs(to: macAddress) && $0.expiry > then }.map(\.address))
+                .union([interface.ipv4Address.flatMap(IPv4Address.init)].compactMap(\.self))
+        }
+        resumedAddresses[machine.id] = resumed
+        guard !others.isEmpty else { return }
+
         let reserved = network.reservations[macAddress]
         var addresses = Set([reserved].compactMap(\.self))
         if reserved == nil {
             addresses.formUnion(try leases().filter { $0.belongs(to: macAddress) }.map(\.address))
         }
         let canGetAnyAddress = addresses.isEmpty
-        if machine.state == .restoring {
-            // The guest carries on with the address it had, whatever is reserved for it by now.
-            if let address = interface.ipv4Address.flatMap(IPv4Address.init) { addresses.insert(address) }
-            let suspended = try? FileManager.default.attributesOfItem(atPath: machine.bundle.savedStateURL.path)[.modificationDate] as? Date
-            let then = UInt64(max((suspended ?? .distantPast).timeIntervalSince1970, 0))
-            addresses.formUnion(try leases().filter { $0.belongs(to: macAddress) && $0.expiry > then }.map(\.address))
-        }
+        addresses.formUnion(resumed ?? [])
 
         for other in others {
             let held = try addressesHeld(by: other, on: network, leases: leases)
@@ -105,22 +111,33 @@ extension MachineHost {
     private func addressesHeld(
         by machine: VirtualMachine, on network: VmnetNetwork, leases: () throws -> [DHCPLeases.Lease]
     ) rethrows -> Set<IPv4Address> {
-        var held = Set([observedAddresses[machine.id].flatMap(IPv4Address.init)].compactMap(\.self))
+        let observed = observedAddresses[machine.id].flatMap(IPv4Address.init)
+        var held = Set([observed].compactMap(\.self))
         guard let macAddress = machine.configuration.networkInterfaces.first.flatMap({ MACAddress($0.macAddress) }) else { return held }
         if let reserved = network.reservations[macAddress] {
+            // Until the guest answers, what was observed can be the lease of a deleted machine that had the
+            // same host name. One of its own counts: a guest that was resumed carries on with that address.
+            if let observed, observed != reserved, observed.description != lastSeenAddresses[machine.id],
+               try !leases().contains(where: { $0.address == observed && $0.belongs(to: macAddress) }) {
+                held = []
+            }
             held.insert(reserved)
         } else {
             held.formUnion(try leases().filter { $0.belongs(to: macAddress) }.map(\.address))
         }
+        if observed == nil { held.formUnion(resumedAddresses[machine.id] ?? []) }
         return held
     }
 
-    /// The addresses on the live network that running machines have, whether they are reserved for them or not.
+    /// The addresses on the live network that running machines have or may have, whether they are reserved
+    /// for them or not.
     func addressesHeldByRunningMachines(on network: VmnetNetwork) -> Set<IPv4Address> {
         // Left out if they can't be read: a machine that is given one of these is checked again as it starts.
         let leases = ((try? DHCPLeases.read(from: leasesURL)) ?? []).filter { network.subnet.contains($0.address) }
         return library.machines.filter(\.state.isActive).reduce(into: []) { held, machine in
             held.formUnion(addressesHeld(by: machine, on: network) { leases })
+            // One that the guest only may have is left out as well: there are others to give away.
+            if let observed = observedAddresses[machine.id].flatMap(IPv4Address.init) { held.insert(observed) }
         }
     }
 }

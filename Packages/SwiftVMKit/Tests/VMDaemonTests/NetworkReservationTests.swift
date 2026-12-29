@@ -113,28 +113,28 @@ private final class NetworkedBackends: VMBackendProvider {
         _ = try await #require(host.networkManager).acquireDefaultNetwork(for: running.id)
         let kept = running.configuration.networkInterfaces
 
-        var trashed: [(url: URL, interface: NetworkInterfaceConfiguration)] = []
-        for number in 0..<100 {
-            let machine = try create("job-\(number)", on: host)
-            let address = try #require(try reservedAddress(of: machine, on: host))
-            #expect(address != kept[0].ipv4Address)
-            let url = try move(machine.bundle.url, to: ".Trash", on: host)
-            #expect(host.library.machine(id: machine.id) == nil)
-            trashed.append((url, machine.configuration.networkInterfaces[0]))
-        }
-
+        let first = try create("first", on: host)
+        let old = first.configuration.networkInterfaces[0]
+        let trashed = try move(first.bundle.url, to: ".Trash", on: host)
+        #expect(host.library.machine(id: first.id) == nil)
         // What is in the Trash can come back, so its addresses are used again only when no others are left.
-        #expect(Set(trashed.prefix(64).map(\.interface.macAddress)).count == 64)
+        // The other 63 are taken without a machine each, which would keep the main actor from other tests.
+        var taken: Set = [old.macAddress]
+        for _ in 1..<64 {
+            let reservation = try #require(host.takeReservation())
+            #expect(taken.insert(reservation.macAddress.description).inserted)
+            #expect(reservation.address.description != kept[0].ipv4Address)
+        }
 
         // One in the Trash had what the newest machine has now.
         let newest = try create("newest", on: host)
         let before = newest.configuration.networkInterfaces
-        let old = try #require(trashed.first { $0.interface.macAddress == before[0].macAddress })
-        _ = try move(old.url, to: "Machines", on: host)
+        #expect(before[0].macAddress == old.macAddress)
+        _ = try move(trashed, to: "Machines", on: host)
         let back = try #require(host.library.machines.first { $0.id != running.id && $0.id != newest.id })
         let interface = back.configuration.networkInterfaces[0]
-        #expect(interface.macAddress != old.interface.macAddress)
-        #expect(interface.ipv4Address != old.interface.ipv4Address)
+        #expect(interface.macAddress != old.macAddress)
+        #expect(interface.ipv4Address != old.ipv4Address)
         #expect(try reservedAddress(of: back, on: host) != nil)
         #expect(back.notice?.message.contains(interface.macAddress) == true)
         #expect(try ISOImageBuilder.text(of: "network-config", in: back.bundle.seedImageURL).contains(interface.macAddress))
@@ -142,10 +142,11 @@ private final class NetworkedBackends: VMBackendProvider {
         #expect(running.configuration.networkInterfaces == kept)
 
         // One whose addresses are still its own keeps them.
-        try host.library.remove(newest, movingToTrash: false)
-        let latest = try #require(trashed.last)
-        _ = try move(latest.url, to: "Machines", on: host)
-        #expect(host.library.machines.contains { $0.configuration.networkInterfaces[0] == latest.interface })
+        let latest = try create("latest", on: host)
+        let url = try move(latest.bundle.url, to: ".Trash", on: host)
+        #expect(host.library.machine(id: latest.id) == nil)
+        _ = try move(url, to: "Machines", on: host)
+        #expect(host.library.machine(id: latest.id)?.configuration.networkInterfaces == latest.configuration.networkInterfaces)
     }
 
     @Test func aGuestWithoutAReservationKeepsTheAddressItWasHanded() async throws {
@@ -187,6 +188,55 @@ private final class NetworkedBackends: VMBackendProvider {
         #expect(back.configuration.networkInterfaces[0].macAddress != interface.macAddress)
         #expect(back.configuration.networkInterfaces[0].ipv4Address != interface.ipv4Address)
         #expect(existing.configuration.networkInterfaces[0] == interface)
+    }
+
+    @Test func machinesThatWereInTheLibraryKeepTheirMACAddressesAsTheAppStarts() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let interface = NetworkInterfaceConfiguration(ipv4Address: "192.168.230.10")
+        func write(_ name: String, _ interface: NetworkInterfaceConfiguration) throws {
+            _ = try VMBundle.create(
+                at: directory.appending(path: "Machines/\(name).swiftvm", directoryHint: .isDirectory),
+                configuration: configuration(named: name, interface: interface)
+            )
+        }
+        try write("a", interface)
+        try write("b", .init(macAddress: interface.macAddress, ipv4Address: interface.ipv4Address))
+        // Lists both, as a version that let them share a MAC address did.
+        VMLibrary(rootDirectory: directory).load()
+        try write("c", .init(macAddress: interface.macAddress, ipv4Address: interface.ipv4Address))
+
+        let host = try makeHost()
+        let interfaces = host.library.machines.sorted { $0.name < $1.name }.map { $0.configuration.networkInterfaces[0] }
+        try #require(interfaces.count == 3)
+        #expect(interfaces[0].macAddress == interface.macAddress)
+        #expect(interfaces[1].macAddress == interface.macAddress)
+        // One that was put into the machines folder since is new to the library.
+        #expect(interfaces[2].macAddress != interface.macAddress)
+    }
+
+    @Test func aMachineKeepsItsAddressWhileTheSuspendedOneThatSharesItWaits() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for name in ["a", "b"] {
+            let bundle = try VMBundle.create(
+                at: directory.appending(path: "Machines/\(name).swiftvm", directoryHint: .isDirectory),
+                configuration: configuration(named: name, interface: .init(ipv4Address: "192.168.230.10"))
+            )
+            if name == "b" { try Data().write(to: bundle.savedStateURL) }
+        }
+        let host = try makeHost()
+        let first = try #require(host.library.machines.first { $0.name == "a" }).configuration.networkInterfaces[0]
+        let suspended = try #require(host.library.machines.first { $0.name == "b" })
+        let shared = suspended.configuration.networkInterfaces[0].ipv4Address
+        #expect(first.ipv4Address == shared)
+        #expect(suspended.notice != nil)
+
+        suspended.discardSavedState()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while suspended.configuration.networkInterfaces[0].ipv4Address == shared, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(suspended.configuration.networkInterfaces[0].ipv4Address != shared)
+        #expect(suspended.notice == nil)
     }
 
     @Test func aRevertedMachineGivesUpAMACAddressThatBelongsToAnother() async throws {
@@ -344,11 +394,55 @@ private final class NetworkedBackends: VMBackendProvider {
         let running = try create("running", on: host)
         let reserved = try create("reserved", on: host)
         await running.start()
-        // A guest that doesn't identify itself by MAC address can be anywhere.
-        host.observedAddresses[running.id] = reserved.configuration.networkInterfaces[0].ipv4Address
+        // The lease of a deleted machine with the same host name can look like the running one's.
+        let address = reserved.configuration.networkInterfaces[0].ipv4Address
+        host.observedAddresses[running.id] = address
+        await reserved.start()
+        #expect(reserved.state == .running, "\(reserved.lastError?.message ?? "")")
+        await reserved.forceStop()
+
+        // One that was resumed can have an address that it was leased before it had a reservation.
+        let taken = try #require(address.flatMap(IPv4Address.init))
+        try writeLeases(2...30, own: [(running, Int(taken.rawValue & 0xFF))], on: host)
+        host.observedAddresses[running.id] = address
+        await reserved.start()
+        #expect(reserved.state == .stopped)
+        try FileManager.default.removeItem(at: host.leasesURL)
+
+        // A guest that doesn't identify itself by MAC address can be anywhere, and says so once it answers.
+        host.observedAddresses[running.id] = address
+        host.lastSeenAddresses[running.id] = address
         await reserved.start()
         #expect(reserved.state == .stopped)
         #expect(reserved.lastError?.message.contains("“running”") == true)
+        withExtendedLifetime(backends) {}
+    }
+
+    @Test func aMachineWaitsForTheOneThatWasResumedWithItsAddress() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let host = try makeHost()
+        let backends = NetworkedBackends(host: host)
+        host.library.backendProvider = backends
+        let machine = try create("machine", on: host)
+        let bundle = try VMBundle.create(
+            at: host.library.machinesDirectory.appending(path: "resumed.swiftvm", directoryHint: .isDirectory),
+            configuration: configuration(named: "resumed", interface: .init(ipv4Address: host.allocateAddress()?.description))
+        )
+        try Data("memory".utf8).write(to: bundle.savedStateURL)
+        try Data("variables".utf8).write(to: bundle.efiVariableStoreURL)
+        host.library.load()
+        let resumed = try #require(host.library.machines.first { $0.name == "resumed" })
+        // It was suspended with an address that is reserved for the other one by now.
+        let address = try #require(machine.configuration.networkInterfaces[0].ipv4Address)
+        let macAddress = resumed.configuration.networkInterfaces[0].macAddress
+        try "{\n\tip_address=\(address)\n\thw_address=1,\(macAddress)\n\tidentifier=1,\(macAddress)\n\tlease=0x7fffffff\n}\n"
+            .write(to: host.leasesURL, atomically: true, encoding: .utf8)
+
+        await resumed.start()
+        try #require(resumed.state == .running, "\(resumed.lastError?.message ?? "")")
+        host.observedAddresses[resumed.id] = nil
+        let network = try #require(host.networkManager?.liveDefaultNetwork)
+        #expect(throws: AddressClash.self) { try host.checkAddress(of: machine, on: network) }
         withExtendedLifetime(backends) {}
     }
 

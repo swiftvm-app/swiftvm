@@ -59,8 +59,8 @@ public enum DHCPLeases {
     }
 
     public static func leases(in url: URL = systemLeasesURL) -> [Lease] {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return parse(text)
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return parse(text(of: data))
     }
 
     /// Every record of the lease database, for whoever has to know that none is missing. The file isn't
@@ -72,13 +72,15 @@ public enum DHCPLeases {
         } catch CocoaError.fileReadNoSuchFile {
             return []
         }
-        // A guest chooses its host name, which doesn't have to be valid text.
-        let text = String(decoding: data, as: UTF8.self)
+        let text = text(of: data)
         let leases = parse(text)
         let records = text.split(whereSeparator: \.isNewline).count { $0.trimmingCharacters(in: .whitespaces) == "{" }
         guard leases.count == records, records > 0 || text.allSatisfy(\.isWhitespace) else { throw ReadError.unknownFormat(url) }
         return leases
     }
+
+    /// A guest chooses its host name, which doesn't have to be valid text.
+    private static func text(of data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
     /// Parses the brace-delimited `key=value` records of `dhcpd_leases`.
     public static func parse(_ text: String) -> [Lease] {

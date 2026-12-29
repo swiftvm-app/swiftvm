@@ -40,17 +40,25 @@ extension MachineHost {
     /// another machine has its MAC address or its IP address by now. A reservation is for one machine only.
     ///
     /// A guest that is suspended keeps the card it was saved with, so its turn comes once it has shut down.
-    func settleNetwork(of machine: VirtualMachine) {
+    ///
+    /// - Parameter keepingMACAddress: Leave a machine alone that shares its MAC address. Its guest may be set
+    ///   up for that one, and works as long as the other machine doesn't run, which `checkCard` sees to.
+    func settleNetwork(of machine: VirtualMachine, keepingMACAddress: Bool = false) {
         guard library.machine(id: machine.id) === machine,
               let interface = reservedInterfaces(of: machine).first else { return }
-        let sharesMACAddress = MACAddress(interface.macAddress).map(macAddressesInUse(except: machine).contains) == true
+        let clash = "“\(machine.name)” has the network address of another virtual machine"
+        // Said again below while it is so.
+        if machine.notice?.title == clash { machine.notice = nil }
+        // One that has yet to give up what it shares doesn't take it from the machine it shares it with.
+        let others = library.machines.filter { $0 !== machine && !machinesToSettle.contains($0.id) }
+        let sharesMACAddress = MACAddress(interface.macAddress).map(macAddressesInUse(by: others).contains) == true
         let sharesAddress = interface.usesSharedNetwork
-            && interface.ipv4Address.flatMap(IPv4Address.init).map(addressesInUse(except: machine).contains) == true
-        guard sharesMACAddress || sharesAddress else { return }
+            && interface.ipv4Address.flatMap(IPv4Address.init).map(addressesInUse(by: others).contains) == true
+        guard sharesMACAddress ? !keepingMACAddress : sharesAddress else { return }
         guard machine.state == .stopped, machine.activity == nil else {
             if machine.state == .suspended {
                 machine.notice = VMErrorInfo(
-                    title: "“\(machine.name)” has the network address of another virtual machine",
+                    title: clash,
                     message: "It can't be resumed while the other one runs. “\(machine.name)” gets an address of its own when it has been shut down."
                 )
             }
@@ -213,13 +221,13 @@ extension MachineHost {
         networkManager?.defaultSubnet.firstAvailableAddress(excluding: addressesInUse())
     }
 
-    private func macAddressesInUse(except excluded: VirtualMachine? = nil) -> Set<MACAddress> {
-        Set(library.machines.filter { $0 !== excluded }.flatMap(\.configuration.networkInterfaces).compactMap { MACAddress($0.macAddress) })
+    private func macAddressesInUse(by machines: [VirtualMachine]? = nil) -> Set<MACAddress> {
+        Set((machines ?? library.machines).flatMap(\.configuration.networkInterfaces).compactMap { MACAddress($0.macAddress) })
     }
 
     /// The addresses on the default network that belong to machines, running or not.
-    private func addressesInUse(except excluded: VirtualMachine? = nil) -> Set<IPv4Address> {
-        let used = library.machines.filter { $0 !== excluded }.flatMap { machine in
+    private func addressesInUse(by machines: [VirtualMachine]? = nil) -> Set<IPv4Address> {
+        let used = (machines ?? library.machines).flatMap { machine in
             reservedInterfaces(of: machine).filter(\.usesSharedNetwork).compactMap { $0.ipv4Address.flatMap(IPv4Address.init) }
         }
         // A machine whose disk isn't connected comes back with the address it had.

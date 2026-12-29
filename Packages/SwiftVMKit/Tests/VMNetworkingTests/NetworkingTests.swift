@@ -164,6 +164,11 @@ import Testing
         // bootpd takes the identifier off a record that its client declined.
         #expect(!leases[2].belongs(to: try #require(MACAddress("aa:bb:cc:dd:ee:ff"))))
 
+        // The name of one guest that isn't valid text doesn't hide the leases of the others.
+        try (Data(Self.sample.utf8) + Data("\n{\n\tname=".utf8) + Data([0xFF]) + Data("\n\tip_address=192.168.64.9\n}\n".utf8)).write(to: url)
+        #expect(DHCPLeases.leases(in: url).count == 5)
+        #expect(try DHCPLeases.read(from: url).count == 5)
+
         for unknown in [Self.sample + "\n{\n\taddress=192.168.64.8\n}\n", "<plist/>"] {
             try unknown.write(to: url, atomically: true, encoding: .utf8)
             #expect(throws: DHCPLeases.ReadError.self) { try DHCPLeases.read(from: url) }

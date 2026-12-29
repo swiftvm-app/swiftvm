@@ -21,13 +21,14 @@ inside an ARM64 guest.
 SwiftVM provides one shared NAT network and one network card per machine.
 Bridged, host-only, and isolated networks are unavailable.
 
-Address reservations apply when the network starts, with 64 to spare for
+Address reservations apply when the network starts, with up to 64 to spare for
 machines that are added while others are running. Deleted machines free theirs.
 A machine without one, such as one whose MAC address changed since, may use a
 temporary address until all machines stop and the network is recreated. macOS
-remembers every address it hands out. Once it has no unused ones left, a machine
-without a reservation doesn't start while others run. Force-quitting the daemon
-with machines running can leave the address range temporarily unavailable.
+remembers every address it hands out. Once it has hardly any unused ones left, a
+machine without a reservation starts while others run only if macOS has an
+address on record for it that none of them has. Force-quitting the daemon with
+machines running can leave the address range temporarily unavailable.
 
 See [Networking](../features/networking.md) for addresses and port forwarding.
 
