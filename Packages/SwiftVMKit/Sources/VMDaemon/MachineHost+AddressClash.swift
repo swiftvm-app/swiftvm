@@ -125,7 +125,10 @@ extension MachineHost {
         } else {
             held.formUnion(try leases().filter { $0.belongs(to: macAddress) }.map(\.address))
         }
-        if observed == nil { held.formUnion(resumedAddresses[machine.id] ?? []) }
+        // What was observed can be a guess, for instance the reserved address before the guest has moved to it.
+        if observed == nil || observed?.description != lastSeenAddresses[machine.id] {
+            held.formUnion(resumedAddresses[machine.id] ?? [])
+        }
         return held
     }
 

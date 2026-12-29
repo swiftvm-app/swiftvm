@@ -50,10 +50,12 @@ extension MachineHost {
         // Said again below while it is so.
         if machine.notice?.title == clash { machine.notice = nil }
         // One that has yet to give up what it shares doesn't take it from the machine it shares it with.
-        let others = library.machines.filter { $0 !== machine && !machinesToSettle.contains($0.id) }
-        let sharesMACAddress = MACAddress(interface.macAddress).map(macAddressesInUse(by: others).contains) == true
+        let others = library.machines.filter { $0 !== machine }
+        let cardOwners = others.filter { machinesToSettle[$0.id]?.macAddress != true }
+        let addressOwners = others.filter { machinesToSettle[$0.id]?.address != true }
+        let sharesMACAddress = MACAddress(interface.macAddress).map(macAddressesInUse(by: cardOwners).contains) == true
         let sharesAddress = interface.usesSharedNetwork
-            && interface.ipv4Address.flatMap(IPv4Address.init).map(addressesInUse(by: others).contains) == true
+            && interface.ipv4Address.flatMap(IPv4Address.init).map(addressesInUse(by: addressOwners).contains) == true
         guard sharesMACAddress ? !keepingMACAddress : sharesAddress else { return }
         guard machine.state == .stopped, machine.activity == nil else {
             if machine.state == .suspended {
@@ -62,7 +64,7 @@ extension MachineHost {
                     message: "It can't be resumed while the other one runs. “\(machine.name)” gets an address of its own when it has been shut down."
                 )
             }
-            settleNetworkOnceStopped(machine)
+            settleNetworkOnceStopped(machine, sharing: (sharesMACAddress, sharesAddress))
             return
         }
 
@@ -92,14 +94,14 @@ extension MachineHost {
         }
     }
 
-    private func settleNetworkOnceStopped(_ machine: VirtualMachine) {
-        guard machinesToSettle.insert(machine.id).inserted else { return }
+    private func settleNetworkOnceStopped(_ machine: VirtualMachine, sharing shared: (macAddress: Bool, address: Bool)) {
+        guard machinesToSettle.updateValue(shared, forKey: machine.id) == nil else { return }
         withObservationTracking {
             _ = machine.state
             _ = machine.activity
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.machinesToSettle.remove(machine.id)
+                self?.machinesToSettle[machine.id] = nil
                 self?.settleNetwork(of: machine)
             }
         }

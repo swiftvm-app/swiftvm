@@ -58,13 +58,14 @@ public final class MachineHost {
     /// The address each machine was last known to hold for certain: its agent said so, or it answered
     /// there. It outlives a stop, so that a machine that comes back is first looked for where it was.
     @ObservationIgnored var lastSeenAddresses: [UUID: String] = [:]
-    /// The addresses a guest that was resumed can have carried on with, which count until the monitor has
-    /// looked at it.
+    /// The addresses a guest that was resumed can have carried on with, which count until it is known for
+    /// certain where it is.
     @ObservationIgnored var resumedAddresses: [UUID: Set<IPv4Address>] = [:]
     /// Where macOS keeps the addresses it has leased. Tests have a file of their own.
     @ObservationIgnored var leasesURL = DHCPLeases.systemLeasesURL
-    /// Machines that have another machine's network address, and get one of their own once they have stopped.
-    @ObservationIgnored var machinesToSettle: Set<UUID> = []
+    /// Machines that have another machine's network address, and get one of their own once they have stopped,
+    /// with which of the two they share.
+    @ObservationIgnored var machinesToSettle: [UUID: (macAddress: Bool, address: Bool)] = [:]
     /// What the address monitor is waiting on between two rounds. Resuming it starts the next round early.
     @ObservationIgnored var addressMonitorPause: CheckedContinuation<Void, Never>?
     /// Someone asked for another round while one was under way.

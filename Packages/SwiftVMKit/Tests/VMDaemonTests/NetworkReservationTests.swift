@@ -230,12 +230,21 @@ private final class NetworkedBackends: VMBackendProvider {
         #expect(first.ipv4Address == shared)
         #expect(suspended.notice != nil)
 
+        // Only the address is another's. The MAC address stays its own, also when a machine is added with it.
+        let macAddress = suspended.configuration.networkInterfaces[0].macAddress
+        let added = try host.library.add(VMBundle.create(
+            at: directory.appending(path: "Elsewhere/c.swiftvm", directoryHint: .isDirectory),
+            configuration: configuration(named: "c", interface: .init(macAddress: macAddress))
+        ))
+        #expect(added.configuration.networkInterfaces[0].macAddress != macAddress)
+
         suspended.discardSavedState()
         let deadline = ContinuousClock.now + .seconds(5)
         while suspended.configuration.networkInterfaces[0].ipv4Address == shared, ContinuousClock.now < deadline {
             await Task.yield()
         }
         #expect(suspended.configuration.networkInterfaces[0].ipv4Address != shared)
+        #expect(suspended.configuration.networkInterfaces[0].macAddress == macAddress)
         #expect(suspended.notice == nil)
     }
 
@@ -394,27 +403,23 @@ private final class NetworkedBackends: VMBackendProvider {
         let running = try create("running", on: host)
         let reserved = try create("reserved", on: host)
         await running.start()
+        let network = try #require(host.networkManager?.liveDefaultNetwork)
+        // Nothing is awaited from here on: the address monitor would replace what was observed.
+
         // The lease of a deleted machine with the same host name can look like the running one's.
-        let address = reserved.configuration.networkInterfaces[0].ipv4Address
+        let address = try #require(reserved.configuration.networkInterfaces[0].ipv4Address)
         host.observedAddresses[running.id] = address
-        await reserved.start()
-        #expect(reserved.state == .running, "\(reserved.lastError?.message ?? "")")
-        await reserved.forceStop()
+        try host.checkAddress(of: reserved, on: network)
 
         // One that was resumed can have an address that it was leased before it had a reservation.
-        let taken = try #require(address.flatMap(IPv4Address.init))
+        let taken = try #require(IPv4Address(address))
         try writeLeases(2...30, own: [(running, Int(taken.rawValue & 0xFF))], on: host)
-        host.observedAddresses[running.id] = address
-        await reserved.start()
-        #expect(reserved.state == .stopped)
+        #expect(throws: AddressClash.self) { try host.checkAddress(of: reserved, on: network) }
         try FileManager.default.removeItem(at: host.leasesURL)
 
         // A guest that doesn't identify itself by MAC address can be anywhere, and says so once it answers.
-        host.observedAddresses[running.id] = address
         host.lastSeenAddresses[running.id] = address
-        await reserved.start()
-        #expect(reserved.state == .stopped)
-        #expect(reserved.lastError?.message.contains("“running”") == true)
+        #expect(throws: AddressClash.self) { try host.checkAddress(of: reserved, on: network) }
         withExtendedLifetime(backends) {}
     }
 
@@ -440,9 +445,16 @@ private final class NetworkedBackends: VMBackendProvider {
 
         await resumed.start()
         try #require(resumed.state == .running, "\(resumed.lastError?.message ?? "")")
-        host.observedAddresses[resumed.id] = nil
         let network = try #require(host.networkManager?.liveDefaultNetwork)
-        #expect(throws: AddressClash.self) { try host.checkAddress(of: machine, on: network) }
+        try FileManager.default.removeItem(at: host.leasesURL)
+        let reserved = resumed.configuration.networkInterfaces[0].ipv4Address
+        // Nothing is known of it yet, and then only what is reserved for it.
+        for observed in [nil, reserved] {
+            host.observedAddresses[resumed.id] = observed
+            #expect(throws: AddressClash.self) { try host.checkAddress(of: machine, on: network) }
+        }
+        host.lastSeenAddresses[resumed.id] = reserved
+        try host.checkAddress(of: machine, on: network)
         withExtendedLifetime(backends) {}
     }
 
