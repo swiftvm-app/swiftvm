@@ -58,8 +58,8 @@ public final class MachineHost {
     /// The address each machine was last known to hold for certain: its agent said so, or it answered
     /// there. It outlives a stop, so that a machine that comes back is first looked for where it was.
     @ObservationIgnored var lastSeenAddresses: [UUID: String] = [:]
-    /// The addresses a guest that was resumed can have carried on with, which count until it is known for
-    /// certain where it is.
+    /// The addresses a guest that was resumed can have carried on with, until it is known for certain where
+    /// it is. What is observed before that can be a guess.
     @ObservationIgnored var resumedAddresses: [UUID: Set<IPv4Address>] = [:]
     /// Where macOS keeps the addresses it has leased. Tests have a file of their own.
     @ObservationIgnored var leasesURL = DHCPLeases.systemLeasesURL

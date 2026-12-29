@@ -125,11 +125,7 @@ extension MachineHost {
         } else {
             held.formUnion(try leases().filter { $0.belongs(to: macAddress) }.map(\.address))
         }
-        // What was observed can be a guess, for instance the reserved address before the guest has moved to it.
-        if observed == nil || observed?.description != lastSeenAddresses[machine.id] {
-            held.formUnion(resumedAddresses[machine.id] ?? [])
-        }
-        return held
+        return held.union(resumedAddresses[machine.id] ?? [])
     }
 
     /// The addresses on the live network that running machines have or may have, whether they are reserved

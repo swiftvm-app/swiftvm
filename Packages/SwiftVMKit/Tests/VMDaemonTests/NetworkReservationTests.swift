@@ -453,8 +453,6 @@ private final class NetworkedBackends: VMBackendProvider {
             host.observedAddresses[resumed.id] = observed
             #expect(throws: AddressClash.self) { try host.checkAddress(of: machine, on: network) }
         }
-        host.lastSeenAddresses[resumed.id] = reserved
-        try host.checkAddress(of: machine, on: network)
         withExtendedLifetime(backends) {}
     }
 
