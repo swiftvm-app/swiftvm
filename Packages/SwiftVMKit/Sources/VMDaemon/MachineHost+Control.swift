@@ -540,6 +540,8 @@ extension MachineHost {
             do {
                 if request.command == .revert {
                     try await machine.revert(to: snapshot)
+                    // It has the MAC address of back then, which another machine can have by now.
+                    settleNetwork(of: machine)
                 } else if request.command == .renameSnapshot {
                     try machine.renameSnapshot(snapshot, to: newName)
                     return snapshots(of: machine)

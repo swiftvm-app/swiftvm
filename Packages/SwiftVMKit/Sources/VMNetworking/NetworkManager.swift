@@ -82,13 +82,20 @@ public final class NetworkManager {
     /// Supplies the reservations to apply the next time the network is created.
     public var planProvider: (@MainActor () -> NetworkPlan)?
 
+    /// Has the last word on whether a machine joins the network, which it is called with. Throws if not.
+    public var willJoin: (@MainActor (UUID, VmnetNetwork) throws -> Void)?
+
     /// Called when the default network moves to another subnet, with the old and new subnets.
     public var onDefaultSubnetChange: (@MainActor (IPv4Subnet, IPv4Subnet) -> Void)?
 
     private var network: VmnetNetwork?
-    private var pendingCreation: Task<VmnetNetwork, any Error>?
+    private var pendingCreation: Task<Void, any Error>?
     private var users: Set<UUID> = []
+    /// The reservations of the live network that were taken since it came up, the latest last.
+    private var takenReservations: [MACAddress] = []
     private let settingsURL: URL
+    /// Tests put a network here that vmnet knows nothing of.
+    @ObservationIgnored var makeNetwork: @MainActor (IPv4Subnet, NetworkPlan) throws -> VmnetNetwork = NetworkManager.makeSharedNetwork
 
     public init(rootDirectory: URL) throws {
         settingsURL = rootDirectory.appending(path: "network.json")
@@ -116,30 +123,61 @@ public final class NetworkManager {
         network?.reservations[macAddress]
     }
 
+    /// Takes a reservation of the live network for a machine that joins while it is up, leaving out those
+    /// of the machines there are. `nil` when the network isn't up, or has none left.
+    ///
+    /// Those of deleted machines are used again, however many come and go. A deleted machine can be put
+    /// back from the Trash though, so one that no machine has had yet goes first, and then the one that
+    /// was taken the longest ago.
+    public func takeReservation(
+        excluding macAddresses: Set<MACAddress>, _ addresses: Set<IPv4Address>
+    ) -> NetworkPlan.Reservation? {
+        let next = network?.reservations
+            .filter { !macAddresses.contains($0.key) && !addresses.contains($0.value) }
+            .map { (turn: takenReservations.firstIndex(of: $0.key) ?? -1, macAddress: $0.key, address: $0.value) }
+            // The spare ones are the highest, above those that machines had as the network came up.
+            .min { ($0.turn, $1.address) < ($1.turn, $0.address) }
+        guard let next else { return nil }
+        takenReservations.removeAll { $0 == next.macAddress }
+        takenReservations.append(next.macAddress)
+        return .init(macAddress: next.macAddress, address: next.address)
+    }
+
     /// Returns the default network, creating it if no machine is attached yet, and registers `user`.
     ///
     /// If the persisted subnet can't be used (another app holds it, or the system still holds it for a
     /// process that exited without detaching), the network moves to the next free subnet and
     /// ``onDefaultSubnetChange`` is called so reserved addresses can follow.
     public func acquireDefaultNetwork(for user: UUID) async throws -> VmnetNetwork {
-        if let pendingCreation {
-            let created = try await pendingCreation.value
-            users.insert(user)
-            return created
+        let network = try await defaultNetwork()
+        do {
+            // A live network can't take new reservations. A machine added since has one of its spares. One
+            // without, such as a machine whose MAC address was changed since, gets a dynamic address until
+            // the network is next rebuilt, and can't join if that may be one that is in use.
+            try willJoin?(user, network)
+        } catch {
+            // The network may have been created for this machine alone.
+            release(user: user)
+            throw error
         }
-        if let network {
-            // A live network can't take new reservations; a machine added since gets a dynamic address
-            // until the network is next rebuilt.
-            users.insert(user)
-            return network
-        }
-        let task = Task { try await createDefaultNetwork() }
-        pendingCreation = task
-        defer { pendingCreation = nil }
-        let created = try await task.value
-        network = created
         users.insert(user)
-        return created
+        return network
+    }
+
+    private func defaultNetwork() async throws -> VmnetNetwork {
+        while true {
+            if let network { return network }
+            let creation = pendingCreation ?? Task {
+                defer { pendingCreation = nil }
+                // Set before anything else runs on the main actor. A machine added from here on isn't in
+                // the plan, and has to find the network's spare reservations.
+                network = try await createDefaultNetwork()
+                takenReservations = []
+            }
+            pendingCreation = creation
+            // By the time this resumes, another machine may have joined, been refused, and left no network.
+            try await creation.value
+        }
     }
 
     /// Unregisters `user`. The network is released when nobody is attached any more.
@@ -163,7 +201,7 @@ public final class NetworkManager {
             for retry in 0..<retries {
                 do {
                     let plan = planProvider?() ?? NetworkPlan()
-                    let created = try Self.makeSharedNetwork(subnet: defaultSubnet, plan: plan)
+                    let created = try makeNetwork(defaultSubnet, plan)
                     if defaultSubnet != original {
                         saveSettings()
                     }
@@ -223,7 +261,7 @@ public final class NetworkManager {
 
     // MARK: vmnet
 
-    private static func makeSharedNetwork(subnet: IPv4Subnet, plan: NetworkPlan) throws -> VmnetNetwork {
+    private static func makeSharedNetwork(_ subnet: IPv4Subnet, plan: NetworkPlan) throws -> VmnetNetwork {
         var status: vmnet_return_t = .VMNET_FAILURE
         guard let configuration = vmnet_network_configuration_create(.VMNET_SHARED_MODE, &status) else {
             throw NetworkError.creationFailed(code: Int(status.rawValue), subnet: subnet)

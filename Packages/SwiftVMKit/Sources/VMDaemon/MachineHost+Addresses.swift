@@ -49,6 +49,7 @@ extension MachineHost {
                 if let reported {
                     updated[machine.id] = reported.description
                     lastSeenAddresses[machine.id] = reported.description
+                    resumedAddresses[machine.id] = nil
                     continue
                 }
                 // It reports none: its cable is out, it is still asking for an address, or its agent
@@ -78,6 +79,7 @@ extension MachineHost {
                 chosen = answering ?? previous.flatMap { candidates.contains($0) ? $0 : nil } ?? expected ?? chosen
                 if let answering {
                     lastSeenAddresses[machine.id] = answering.description
+                    resumedAddresses[machine.id] = nil
                 }
             }
             updated[machine.id] = chosen.description

@@ -65,7 +65,7 @@ let package = Package(
             name: "VMDaemonTests",
             dependencies: [
                 "VMDaemon", "VMCore", "VMControl", "SSHIntegration", "VZEngine", "AgentControl",
-                "DiskTools", "Installers", "SwiftVMProtocol",
+                "DiskTools", "Installers", "SwiftVMProtocol", "VMNetworking",
             ]
         ),
         .testTarget(name: "DiskToolsTests", dependencies: ["DiskTools", "SwiftVMProtocol"]),

@@ -13,6 +13,23 @@ public enum DHCPLeases {
         public var macAddress: MACAddress?
         /// Lease expiry as a Unix timestamp; newer leases win.
         public var expiry: UInt64
+        /// The client turned the address down, so bootpd keeps the record but gives the client another.
+        public var isDeclined: Bool
+
+        /// Whether bootpd gives this address to the client with `macAddress` again, expired or not.
+        public func belongs(to macAddress: MACAddress) -> Bool {
+            self.macAddress == macAddress && !isDeclined
+        }
+    }
+
+    public enum ReadError: Error, LocalizedError {
+        case unknownFormat(URL)
+
+        public var errorDescription: String? {
+            switch self {
+            case .unknownFormat(let url): "\(url.path) has records that SwiftVM doesn't understand."
+            }
+        }
     }
 
     /// Addresses of unexpired leases inside `subnet` that belong to the given MAC address or to a client that
@@ -42,9 +59,28 @@ public enum DHCPLeases {
     }
 
     public static func leases(in url: URL = systemLeasesURL) -> [Lease] {
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-        return parse(text)
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return parse(text(of: data))
     }
+
+    /// Every record of the lease database, for whoever has to know that none is missing. The file isn't
+    /// there until macOS has leased its first address.
+    public static func read(from url: URL = systemLeasesURL) throws -> [Lease] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch CocoaError.fileReadNoSuchFile {
+            return []
+        }
+        let text = text(of: data)
+        let leases = parse(text)
+        let records = text.split(whereSeparator: \.isNewline).count { $0.trimmingCharacters(in: .whitespaces) == "{" }
+        guard leases.count == records, records > 0 || text.allSatisfy(\.isWhitespace) else { throw ReadError.unknownFormat(url) }
+        return leases
+    }
+
+    /// A guest chooses its host name, which doesn't have to be valid text.
+    private static func text(of data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
     /// Parses the brace-delimited `key=value` records of `dhcpd_leases`.
     public static func parse(_ text: String) -> [Lease] {
@@ -78,6 +114,6 @@ public enum DHCPLeases {
             }
         }
         let expiry = fields["lease"].flatMap { UInt64($0.dropFirst(2), radix: 16) } ?? 0
-        return Lease(name: fields["name"], address: address, macAddress: macAddress, expiry: expiry)
+        return Lease(name: fields["name"], address: address, macAddress: macAddress, expiry: expiry, isDeclined: fields["identifier"] == nil)
     }
 }
