@@ -93,6 +93,10 @@ public struct IPv4Subnet: Sendable, Hashable, Codable, CustomStringConvertible {
         return first...max(first, last)
     }
 
+    /// The addresses macOS hands out to guests that have none reserved: all but the network, host and
+    /// broadcast addresses.
+    public var dynamicAddresses: ClosedRange<UInt32> { hostAddress.rawValue + 1...broadcast.rawValue - 1 }
+
     /// The lowest assignable address that isn't in `used`.
     public func firstAvailableAddress(excluding used: Set<IPv4Address>) -> IPv4Address? {
         for raw in assignableAddresses {
@@ -102,6 +106,11 @@ public struct IPv4Subnet: Sendable, Hashable, Codable, CustomStringConvertible {
             }
         }
         return nil
+    }
+
+    /// Every assignable address that isn't in `used`, from the highest down.
+    public func availableAddressesFromLast(excluding used: Set<IPv4Address>) -> [IPv4Address] {
+        assignableAddresses.reversed().map(IPv4Address.init(rawValue:)).filter { !used.contains($0) }
     }
 
     private static func maskValue(_ prefixLength: Int) -> UInt32 {

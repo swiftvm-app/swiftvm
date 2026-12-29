@@ -58,6 +58,10 @@ public final class MachineHost {
     /// The address each machine was last known to hold for certain: its agent said so, or it answered
     /// there. It outlives a stop, so that a machine that comes back is first looked for where it was.
     @ObservationIgnored var lastSeenAddresses: [UUID: String] = [:]
+    /// Where macOS keeps the addresses it has leased. Tests have a file of their own.
+    @ObservationIgnored var leasesURL = DHCPLeases.systemLeasesURL
+    /// Machines that have another machine's network address, and get one of their own once they have stopped.
+    @ObservationIgnored var machinesToSettle: Set<UUID> = []
     /// What the address monitor is waiting on between two rounds. Resuming it starts the next round early.
     @ObservationIgnored var addressMonitorPause: CheckedContinuation<Void, Never>?
     /// Someone asked for another round while one was under way.
@@ -125,6 +129,10 @@ public final class MachineHost {
         do {
             let networkManager = try NetworkManager(rootDirectory: library.rootDirectory)
             networkManager.planProvider = { [weak self] in self?.networkPlan() ?? NetworkPlan() }
+            networkManager.willJoin = { [weak self] id, network in
+                guard let self, let machine = library.machine(id: id) else { return }
+                try checkAddress(of: machine, on: network)
+            }
             networkManager.onDefaultSubnetChange = { [weak self] previous, _ in
                 self?.remapReservedAddresses(from: previous)
             }
@@ -140,6 +148,7 @@ public final class MachineHost {
                 .qemu: qemu,
             ])
             router.prepareMachine = { [weak self] machine in
+                try self?.checkCard(of: machine)
                 try self?.updateReservation(of: machine)
                 let configuration = machine.configuration
                 guard configuration.os.family == .linux, configuration.installation.attachesSeedImage,
@@ -165,6 +174,11 @@ public final class MachineHost {
             self?.syncSharedFolderServer()
             // Clipboard sharing may have been turned on or off for one of them.
             self?.syncClipboardSharing()
+        }
+        library.onMachinesJoin = { [weak self] machines in
+            // Of two that have the same address, the one that was in the library first keeps it. Those that
+            // are found in the machines folder come last.
+            for machine in machines.reversed() { self?.settleNetwork(of: machine) }
         }
         observeGuestClipboards()
         library.sharedFoldersPlace = { [weak self] machine in self?.sharedFoldersPlace(for: machine) }

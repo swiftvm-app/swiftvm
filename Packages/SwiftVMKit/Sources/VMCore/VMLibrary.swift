@@ -23,6 +23,9 @@ public final class VMLibrary {
     }
     /// Called whenever the set of machines or one of their configurations changes.
     @ObservationIgnored public var onChange: (@MainActor () -> Void)?
+    /// Called with machines that have come into the library with a configuration of their own, in its
+    /// order: added, found in the machines folder or on a disk that is back, or read as the app starts.
+    @ObservationIgnored public var onMachinesJoin: (@MainActor ([VirtualMachine]) -> Void)?
     /// Called when a machine's guest has been resumed from saved memory.
     @ObservationIgnored public var onMachineResume: (@MainActor (VirtualMachine) -> Void)?
     /// Called when a machine's guest has come up, booted or resumed.
@@ -207,12 +210,14 @@ public final class VMLibrary {
             }
         }
 
+        let joined = loaded.filter { machine in !machines.contains { $0 === machine } }
         machines = loaded
         entries = kept
         unavailableMachines = unavailable
         unreadableBundles = failures
         watchMachineFolders()
         saveIndex()
+        if !joined.isEmpty { onMachinesJoin?(joined) }
         onChange?()
     }
 
@@ -359,6 +364,7 @@ public final class VMLibrary {
         entries.append(entry)
         watchMachineFolders()
         saveIndex()
+        if isFromElsewhere { onMachinesJoin?([machine]) }
         onChange?()
         return machine
     }

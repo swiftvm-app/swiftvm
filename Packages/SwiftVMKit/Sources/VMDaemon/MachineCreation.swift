@@ -416,11 +416,18 @@ extension MachineHost {
     /// Moves a finished bundle into the library and gives its network interface a free address.
     ///
     /// The address is picked here rather than when creation starts: creations run side by side, and two of
-    /// them must not end up with the same one.
+    /// them must not end up with the same one. While the network is up, the address comes with the MAC
+    /// address it is reserved for. The machine has never started, and a Linux machine's setup disc is
+    /// brought in step before it does.
     public func addToLibrary(staged bundle: VMBundle) throws -> VirtualMachine {
         var configuration = try bundle.loadConfiguration()
         if let index = configuration.networkInterfaces.firstIndex(where: { $0.usesSharedNetwork && $0.ipv4Address == nil }) {
-            configuration.networkInterfaces[index].ipv4Address = allocateAddress()?.description
+            if let reservation = takeReservation() {
+                configuration.networkInterfaces[index].macAddress = reservation.macAddress.description
+                configuration.networkInterfaces[index].ipv4Address = reservation.address.description
+            } else {
+                configuration.networkInterfaces[index].ipv4Address = allocateAddress()?.description
+            }
             try bundle.save(configuration)
         }
         return try library.add(staged: bundle)

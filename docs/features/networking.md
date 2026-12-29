@@ -23,8 +23,17 @@ flowchart LR
   machines get new addresses.
 - SwiftVM picks an address range that doesn't collide with the networks your
   Mac is on. **Settings → Network** shows it.
-- A machine created while others are running gets a temporary address. It
-  takes its own once every machine has been stopped and one is started again.
+- A machine created or copied while others are running has its own address
+  right away. There is room for 64 more machines than there were when the first
+  one started. Deleting one makes room again. Beyond that a machine gets a
+  temporary address, until every machine has been stopped and one is started
+  again.
+- A machine that could get the address of one that is running doesn't start,
+  and says which machine to shut down first.
+- A machine that you add, put back from the Trash or revert to a snapshot gets a
+  new IP address if another machine has its address by then. If another machine
+  has its MAC address, it gets a new one of those too. A Linux guest made from a
+  cloud image may then need the new MAC address in its network settings.
 
 Find a machine's address in the panel, with **Copy IP Address** in its menu,
 or with `swiftvm ip <machine>`.
@@ -96,7 +105,8 @@ rerunning first-boot setup. A guest that has already been configured may need
 its network settings updated inside the guest to recognize the new card address.
 Update any MAC-based reservations on your LAN's DHCP server too. On the shared
 network, a changed card may use a temporary IP until all machines are stopped
-and the network is created again.
+and the network is created again. If macOS has no unused address left for it, the
+machine doesn't start until then.
 
 The persisted field is `networkInterfaces[0].macAddress` in the bundle's
 `config.json`. Prefer the app or command above: they validate the address and

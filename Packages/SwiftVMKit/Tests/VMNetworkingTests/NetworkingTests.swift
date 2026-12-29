@@ -72,6 +72,46 @@ import Testing
     }
 }
 
+@MainActor
+@Suite struct NetworkManagerTests {
+    @Test func aMachineAddedAsTheNetworkComesUpFindsItsReservations() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "network-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = try NetworkManager(rootDirectory: directory)
+        var added: Task<Bool, Never>?
+        manager.makeNetwork = { subnet, _ in
+            // Its turn on the main actor comes before that of whoever asked for the network.
+            added = Task { manager.liveDefaultNetwork != nil }
+            return VmnetNetwork(reference: OpaquePointer(Unmanaged.passRetained(NSObject()).toOpaque()), subnet: subnet, reservations: [:])
+        }
+        _ = try await manager.acquireDefaultNetwork(for: UUID())
+        #expect(await added?.value == true)
+    }
+
+    @Test func aMachineThatIsRefusedLeavesNoNetworkBehind() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "network-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let manager = try NetworkManager(rootDirectory: directory)
+        manager.makeNetwork = { subnet, _ in
+            VmnetNetwork(reference: OpaquePointer(Unmanaged.passRetained(NSObject()).toOpaque()), subnet: subnet, reservations: [:])
+        }
+        let refused = UUID()
+        manager.willJoin = { user, _ in if user == refused { throw CancellationError() } }
+        await #expect(throws: CancellationError.self) { _ = try await manager.acquireDefaultNetwork(for: refused) }
+        #expect(!manager.isActive)
+
+        // The second asks while the network of the first is still being made.
+        let first = Task { try await manager.acquireDefaultNetwork(for: refused) }
+        let second = Task { try await manager.acquireDefaultNetwork(for: UUID()) }
+        await #expect(throws: CancellationError.self) { _ = try await first.value }
+        let network = try await second.value
+        #expect(manager.liveDefaultNetwork === network)
+
+        manager.release(user: refused)
+        #expect(manager.isActive)
+    }
+}
+
 @Suite struct DHCPLeaseTests {
     static let sample = """
     {
@@ -111,6 +151,23 @@ import Testing
         // A client that sends a generated identifier has no MAC in its record.
         #expect(leases[3].macAddress == nil)
         #expect(leases[3].address.description == "192.168.64.12")
+    }
+
+    @Test func readingEveryRecordTellsWhenOneIsMissing() throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "leases-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(try DHCPLeases.read(from: url).isEmpty)
+        try Self.sample.write(to: url, atomically: true, encoding: .utf8)
+        let leases = try DHCPLeases.read(from: url)
+        #expect(leases.count == 4)
+        #expect(leases[0].belongs(to: try #require(MACAddress("02:1a:2b:03:4d:5e"))))
+        // bootpd takes the identifier off a record that its client declined.
+        #expect(!leases[2].belongs(to: try #require(MACAddress("aa:bb:cc:dd:ee:ff"))))
+
+        for unknown in [Self.sample + "\n{\n\taddress=192.168.64.8\n}\n", "<plist/>"] {
+            try unknown.write(to: url, atomically: true, encoding: .utf8)
+            #expect(throws: DHCPLeases.ReadError.self) { try DHCPLeases.read(from: url) }
+        }
     }
 
     @Test func listsCurrentLeasesNewestFirst() throws {

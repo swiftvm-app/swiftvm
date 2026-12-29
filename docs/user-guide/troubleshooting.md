@@ -85,9 +85,20 @@ SwiftVM shows the script and step that failed, often during a download.
 
 ## A machine has an unexpected address
 
-A machine created while others were running gets a temporary address. It takes
-its own fixed address once every machine has been stopped and one is started
-again.
+A machine that was added, or whose network settings changed, while others were
+running can get a temporary address. It takes its own fixed address once every
+machine has been stopped and one is started again.
+
+## A machine doesn't start because of its network address
+
+Two running machines must not have the same address, so SwiftVM doesn't start or
+resume one that could get the address of another:
+
+- If the message names a machine, shut that one down first. A suspended machine
+  gets an address of its own once you discard its saved state or resume it and
+  shut it down.
+- If macOS has no unused addresses left, or SwiftVM can't tell, shut down every
+  machine and start them again. Each has its own address from then on.
 
 ## The virtual network couldn't be created
 
