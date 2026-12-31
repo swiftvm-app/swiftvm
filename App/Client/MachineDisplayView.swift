@@ -126,6 +126,13 @@ final class MachineDisplayView: NSView {
     @objc func show() {
         updateMapping()
         guard window?.occlusionState.contains(.visible) == true, let mapping, !requestingDrawable else { return }
+        guard let format = client.renderer?.outputFormat else { return }
+        if output.pixelFormat != format {
+            let hdr = format == .rgba16Float
+            output.pixelFormat = format
+            output.colorspace = CGColorSpace(name: hdr ? CGColorSpace.extendedLinearSRGB : CGColorSpace.sRGB)
+            output.wantsExtendedDynamicRangeContent = hdr
+        }
         requestingDrawable = true
         // The compositor can hold all drawables, particularly in a hidden window. Ask
         // off the main queue and always present the newest picture when one is free.
@@ -138,7 +145,7 @@ final class MachineDisplayView: NSView {
                 guard let self else { return }
                 self.requestingDrawable = false
                 guard let current = self.mapping, self.window != nil else { return }
-                guard current.pixels.size == mapping.pixels.size else { self.show(); return }
+                guard current.pixels.size == mapping.pixels.size, self.client.renderer?.outputFormat == format else { self.show(); return }
                 if let drawable { self.client.renderer?.present(current.pixels, on: drawable) }
             }
         }

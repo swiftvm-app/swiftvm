@@ -536,7 +536,7 @@ XPC binary data. Objects are dictionaries and lists are XPC arrays.
 | --- | --- | --- |
 | `attach` | Client | `machineID uuid`, `protocolVersion int`. Send first, using the client's control version. An unsupported version returns `detach` with a reason. |
 | `detach` | Either | The daemon can supply `reason string?`. Ends this attachment. |
-| `surface` | Daemon | `slot int`, `surface` (IOSurface XPC object), `width int`, `height int`, `scale double`, `format string` (`bgra8` or `rgba8`), `orientation string` (`topDown` or `bottomUp`), `alpha string` (`opaque`, `premultiplied` or `backdropKey`), `visibleRect Rect?` |
+| `surface` | Daemon | `slot int`, `surface` (IOSurface XPC object), `width int`, `height int`, `scale double`, `format string` (`bgra8`, `rgba8` or `rgba16Float`), `orientation string` (`topDown` or `bottomUp`), `alpha string` (`opaque`, `premultiplied` or `backdropKey`), `visibleRect Rect?` |
 | `frame-ready` | Daemon | `slot int`, `sequence int`, `damage Rect?`. Present the named surface. |
 | `release` | Client | `sequence int`. Return that frame after the last GPU read. |
 | `cursor` | Daemon | `visible bool`, `mode string` (`absolute` or `relative`). A shape supplies `image data?`, `width int?`, `height int?`, `hotspotX double?`, `hotspotY double?`. Pixels are tightly packed premultiplied BGRA, with hotspot in image pixels. |
@@ -551,6 +551,10 @@ A `Rect` contains `x double`, `y double`, `width int` and `height int` in
 pixels. Missing visible or damage rectangles mean the full surface.
 `scale` is backing pixels per point. For `opaque`, ignore stored alpha.
 For `backdropKey`, make RGB (1, 0, 1) transparent.
+
+For HDR displays, `rgba16Float` carries four half-float components in
+extended linear sRGB, eight bytes per pixel. Values above 1 represent
+highlights above reference white. Screenshots still use sRGB PNG.
 
 The daemon declares a slot before using it. Import the `surface` with
 `IOSurfaceLookupFromXPCObject`. Cache it by connection and slot (0–2)

@@ -18,11 +18,11 @@ package final class VZDisplay {
     private var remainder = CGPoint.zero
     private var inside = false
 
-    init(desk: MachineDesk, onFrame: @escaping (IOSurface, Double) -> Void, onDetach: @escaping () -> Void) {
+    init(desk: MachineDesk, onFrame: @escaping (IOSurface, Double) -> Void, onError: @escaping (Error) -> Void, onDetach: @escaping () -> Void) {
         self.desk = desk
         self.onDetach = onDetach
         if desk.display == nil { desk.display = DeskDisplay(desk: desk) }
-        desk.display?.add(id, onFrame: onFrame)
+        desk.display?.add(id, onFrame: onFrame, onError: onError)
     }
 
     package func detach() {

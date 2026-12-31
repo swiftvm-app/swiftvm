@@ -58,11 +58,13 @@ struct DisplayFrames<Picture> {
 /// A slot may outlive many frames. Only a queued or in-flight picture holds a use count.
 private final class DisplayPicture {
     let surface: IOSurface
+    let format: DisplayPixelFormat
     let scale: Double
     let alpha: String
 
-    init(_ surface: IOSurface, scale: Double, alpha: String) {
+    init(_ surface: IOSurface, format: DisplayPixelFormat, scale: Double, alpha: String) {
         self.surface = surface
+        self.format = format
         self.scale = scale
         self.alpha = alpha
         surface.incrementUseCount()
@@ -77,8 +79,8 @@ struct DisplaySurfaces {
     private var slots: [(surface: IOSurface, scale: Double, alpha: String)] = []
     private var next = 0
 
-    mutating func offer(_ surface: IOSurface, scale: Double, damage: CGRect? = nil, alpha: String = "opaque", to peer: xpc_connection_t) {
-        if let frame = frames.offer(DisplayPicture(surface, scale: scale, alpha: alpha), damage: damage) {
+    mutating func offer(_ surface: IOSurface, format: DisplayPixelFormat, scale: Double, damage: CGRect? = nil, alpha: String = "opaque", to peer: xpc_connection_t) {
+        if let frame = frames.offer(DisplayPicture(surface, format: format, scale: scale, alpha: alpha), damage: damage) {
             send(frame, to: peer)
         }
     }
@@ -110,7 +112,7 @@ struct DisplaySurfaces {
             xpc_dictionary_set_value(declaration, Key.surface, IOSurfaceCreateXPCObject(surface))
             xpc_dictionary_set_int64(declaration, Key.width, Int64(surface.width))
             xpc_dictionary_set_int64(declaration, Key.height, Int64(surface.height))
-            xpc_dictionary_set_string(declaration, Key.format, surface.pixelFormat == 0x5247_4241 ? "rgba8" : "bgra8")
+            xpc_dictionary_set_string(declaration, Key.format, frame.picture.format.rawValue)
             xpc_dictionary_set_double(declaration, Key.scale, scale)
             xpc_dictionary_set_string(declaration, Key.orientation, "topDown")
             xpc_dictionary_set_string(declaration, Key.alpha, alpha)

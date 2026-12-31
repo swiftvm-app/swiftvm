@@ -1,4 +1,5 @@
 import AppKit
+import CoreVideo
 import GuestChannel
 import IOSurface
 import VMCore
@@ -44,6 +45,8 @@ final class MachineDesk {
         window.isReleasedWhenClosed = false
         window.isExcludedFromWindowsMenu = true
         window.contentView?.addSubview(view)
+        // VZ uses the first responder's screen to determine the available HDR headroom.
+        window.makeFirstResponder(view)
     }
 
     func invalidate() {
@@ -54,52 +57,66 @@ final class MachineDesk {
 
     // MARK: The display
 
-    /// One picture of the display, copied out of the surface that held it.
-    func frame() async throws -> ScreenFrame {
-        guard let surface = await surface(patience: hasSettled ? .milliseconds(300) : .seconds(3)) else { throw MachineDeskError.nothingShown }
-        return try Self.copy(surface)
+    enum Picture {
+        case surface(IOSurface)
+        case metal(CAMetalLayer)
     }
 
-    /// The surface the view shows the display with, once it has one. A view that was only just made
-    /// has none until the framework hands it the guest's picture, and none for as long as the guest
-    /// has turned its display off.
-    private func surface(patience: Duration) async -> IOSurface? {
-        let deadline = ContinuousClock.now + patience
-        while true {
-            if let surface = view.layer.flatMap(Self.surface(in:)) {
-                hasSettled = true
-                return surface
-            }
-            guard ContinuousClock.now < deadline, (try? await Task.sleep(for: .milliseconds(50))) != nil else {
-                hasSettled = true
-                return nil
-            }
-        }
-    }
-
-    /// The same for the mouse and the keyboard, which a display that is off is no reason to keep
-    /// waiting: they are what wakes it. Only a view that was just made is given its moment.
-    private func surfaceForInput() async -> IOSurface? {
-        await surface(patience: hasSettled ? .zero : .seconds(2))
-    }
-
-    /// The view is the framework's own, and how it shows a display is its business. It does so by
-    /// giving one of its layers a surface for its contents, so that is what is looked for.
-    static func surface(in layer: CALayer) -> IOSurface? {
+    static func picture(in layer: CALayer) -> Picture? {
+        if let metal = layer as? CAMetalLayer { return .metal(metal) }
         if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == IOSurfaceGetTypeID() {
-            return unsafeDowncast(contents as AnyObject, to: IOSurface.self)
+            return .surface(unsafeDowncast(contents as AnyObject, to: IOSurface.self))
         }
         for sublayer in layer.sublayers ?? [] {
-            if let surface = surface(in: sublayer) { return surface }
+            if let picture = picture(in: sublayer) { return picture }
         }
         return nil
     }
 
-    /// `BGRA`, the one way the framework lays a display's pixels out.
-    static let pixelFormat: OSType = 0x4247_5241
+    var picture: Picture? { view.layer.flatMap(Self.picture(in:)) }
+
+    /// A Metal drawable follows the view's backing size. Input and screenshots use guest pixels.
+    var guestSize: CGSize? {
+        guard let size = virtualMachine.graphicsDevices.first?.displays.first?.sizeInPixels,
+              size.width >= 1, size.height >= 1 else { return nil }
+        return size
+    }
+
+    func frame() async throws -> ScreenFrame {
+        guard let picture = await waitForPicture(patience: hasSettled ? .milliseconds(300) : .seconds(3)) else {
+            throw MachineDeskError.nothingShown
+        }
+        switch picture {
+        case .surface(let surface): return try Self.copy(surface)
+        case .metal(let layer):
+            guard let size = guestSize else { throw MachineDeskError.nothingShown }
+            let capture = try DeskMetal(source: layer, size: size, output: .screenshot)
+            guard let surface = try await capture.render() else { throw MachineDeskError.nothingShown }
+            return try Self.copy(surface)
+        }
+    }
+
+    private func waitForPicture(patience: Duration) async -> Picture? {
+        let deadline = ContinuousClock.now + patience
+        defer { hasSettled = true }
+        while true {
+            switch picture {
+            case .surface(let surface): return .surface(surface)
+            case .metal(let layer) where layer.contents != nil && layer.drawableSize.width > 0 && layer.drawableSize.height > 0:
+                return .metal(layer)
+            default: break
+            }
+            guard ContinuousClock.now < deadline, (try? await Task.sleep(for: .milliseconds(50))) != nil else { return nil }
+        }
+    }
+
+    private func pictureForInput() async -> Picture? {
+        await waitForPicture(patience: hasSettled ? .zero : .seconds(2))
+    }
 
     private static func copy(_ surface: IOSurface) throws -> ScreenFrame {
-        guard surface.pixelFormat == pixelFormat, surface.width > 0, surface.height > 0 else { throw MachineDeskError.nothingShown }
+        guard surface.pixelFormat == kCVPixelFormatType_32BGRA, surface.bytesPerElement == 4,
+              surface.width > 0, surface.height > 0 else { throw MachineDeskError.nothingShown }
         // The guest draws into it while it is read. A picture it changed meanwhile is read again.
         var pixels = Data()
         for _ in 1...3 {
@@ -114,11 +131,11 @@ final class MachineDesk {
 
     /// How many pixels the display has, which is what places are counted in.
     private func displaySize() async throws -> (width: Int, height: Int) {
-        if let surface = await surfaceForInput() {
+        if case .surface(let surface) = await pictureForInput() {
             return (surface.width, surface.height)
         }
         // A display that is off has no picture, and still has its size.
-        guard let size = virtualMachine.graphicsDevices.first?.displays.first?.sizeInPixels, size.width >= 1, size.height >= 1 else {
+        guard let size = guestSize else {
             throw MachineDeskError.nothingShown
         }
         return (Int(size.width), Int(size.height))
@@ -298,7 +315,7 @@ final class MachineDesk {
         guard !presses.isEmpty else { throw MachineDeskError.invalid("The request has neither text to type nor keys to press.") }
         try await inTurn { [self] in
             // A view that was only just made isn't listened to yet.
-            _ = await surfaceForInput()
+            _ = await pictureForInput()
             for press in presses {
                 try await self.press(press)
             }
