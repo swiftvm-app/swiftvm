@@ -35,7 +35,7 @@ public enum DisplayMessage {
     public static let height = "height"
     /// Double giving backing pixels per point.
     public static let scale = "scale"
-    /// String, bgra8 or rgba8.
+    /// String naming a DisplayPixelFormat.
     public static let format = "format"
     /// String, topDown or bottomUp.
     public static let orientation = "orientation"
@@ -144,5 +144,19 @@ public enum DisplayMessage {
         xpc_dictionary_set_string(message, self.machineID, machineID.uuidString)
         xpc_dictionary_set_int64(message, protocolVersion, Int64(ProtocolHello.currentVersion))
         return message
+    }
+}
+
+/// A surface declaration must agree with both the pixel layout and the size of one pixel.
+public enum DisplayPixelFormat: String {
+    case bgra8, rgba8, rgba16Float
+
+    public init?(pixelFormat: OSType, bytesPerElement: Int) {
+        switch (pixelFormat, bytesPerElement) {
+        case (0x4247_5241, 4): self = .bgra8
+        case (0x5247_4241, 4): self = .rgba8
+        case (0x5247_6841, 8): self = .rgba16Float
+        default: return nil
+        }
     }
 }

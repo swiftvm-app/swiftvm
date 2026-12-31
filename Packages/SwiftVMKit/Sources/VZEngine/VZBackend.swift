@@ -70,8 +70,8 @@ public final class VZBackend: NSObject, VMBackend {
         return desk
     }
 
-    package func attachDisplay(onFrame: @escaping (IOSurface, Double) -> Void) -> VZDisplay {
-        VZDisplay(desk: ownDesk, onFrame: onFrame, onDetach: { [weak self] in self?.releaseDeskIfIdle() })
+    package func attachDisplay(onFrame: @escaping (IOSurface, Double) -> Void, onError: @escaping (Error) -> Void) -> VZDisplay {
+        VZDisplay(desk: ownDesk, onFrame: onFrame, onError: onError, onDetach: { [weak self] in self?.releaseDeskIfIdle() })
     }
 
     /// Keep the automation cache until a viewer detaches. A screenshot or a key sequence

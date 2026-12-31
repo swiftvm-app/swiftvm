@@ -1,11 +1,36 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import IOSurface
+import QuartzCore
 import Testing
 import VMCore
 @testable import VZEngine
 
 @Suite struct MachineDeskTests {
+    @Test @MainActor func theDisplayCanSwitchFromABootSurfaceToAMetalLayer() throws {
+        let root = CALayer()
+        let boot = CALayer()
+        let surface = try #require(IOSurface(properties: [.width: 16, .height: 16, .bytesPerElement: 4]))
+        boot.contents = surface
+        root.addSublayer(boot)
+        guard case .surface(let found) = MachineDesk.picture(in: root) else {
+            Issue.record("The boot surface was missed.")
+            return
+        }
+        #expect(found.surfaceID == surface.surfaceID)
+
+        let display = CAMetalLayer()
+        root.replaceSublayer(boot, with: display)
+        guard case .metal(let layer) = MachineDesk.picture(in: root) else {
+            Issue.record("The display was mistaken for a sleeping guest.")
+            return
+        }
+        #expect(layer === display)
+        display.removeFromSuperlayer()
+        #expect(MachineDesk.picture(in: root) == nil)
+    }
+
     @Test func aPictureOfTheDisplayKeepsItsColors() throws {
         // Two pixels as a display's surface has them: blue first, then green, red, and a byte that
         // says nothing. A red one and a blue one, in a row that is longer than its pixels.

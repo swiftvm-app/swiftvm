@@ -18,12 +18,13 @@ struct DisplaySurface {
               let surface = IOSurfaceLookupFromXPCObject(object) as IOSurface?,
               surface.width == xpc_dictionary_get_int64(message, Key.width),
               surface.height == xpc_dictionary_get_int64(message, Key.height),
-              surface.bytesPerElement == 4 else { return nil }
+              let layout = DisplayPixelFormat(pixelFormat: surface.pixelFormat, bytesPerElement: surface.bytesPerElement),
+              Key.string(message, Key.format) == layout.rawValue else { return nil }
         self.surface = surface
-        switch (surface.pixelFormat, Key.string(message, Key.format)) {
-        case (0x4247_5241, "bgra8"): format = .bgra8Unorm
-        case (0x5247_4241, "rgba8"): format = .rgba8Unorm
-        default: return nil
+        switch layout {
+        case .bgra8: format = .bgra8Unorm
+        case .rgba8: format = .rgba8Unorm
+        case .rgba16Float: format = .rgba16Float
         }
         let bounds = CGRect(x: 0, y: 0, width: surface.width, height: surface.height)
         visible = xpc_dictionary_get_dictionary(message, Key.visibleRect).map(Key.rect) ?? bounds
@@ -43,6 +44,8 @@ final class DisplayRenderer {
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
+    private let hdrPipeline: MTLRenderPipelineState
+    var outputFormat: MTLPixelFormat? { picture?.pixelFormat }
     private var picture: MTLTexture?
 
     @concurrent static func make() async throws -> DisplayRenderer {
@@ -72,13 +75,16 @@ final class DisplayRenderer {
         descriptor.fragmentFunction = library.makeFunction(name: "display")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         let pipeline = try await device.makeRenderPipelineState(descriptor: descriptor)
-        return await DisplayRenderer(device: device, queue: queue, pipeline: pipeline)
+        descriptor.colorAttachments[0].pixelFormat = .rgba16Float
+        let hdrPipeline = try await device.makeRenderPipelineState(descriptor: descriptor)
+        return await DisplayRenderer(device: device, queue: queue, pipeline: pipeline, hdrPipeline: hdrPipeline)
     }
 
-    private init(device: MTLDevice, queue: MTLCommandQueue, pipeline: MTLRenderPipelineState) {
+    private init(device: MTLDevice, queue: MTLCommandQueue, pipeline: MTLRenderPipelineState, hdrPipeline: MTLRenderPipelineState) {
         self.device = device
         self.queue = queue
         self.pipeline = pipeline
+        self.hdrPipeline = hdrPipeline
     }
 
     func draw(_ frame: DisplaySurface, completion: @escaping @MainActor (Bool) -> Void) {
@@ -89,8 +95,9 @@ final class DisplayRenderer {
         input.storageMode = .shared
         input.usage = .shaderRead
         let width = Int(frame.visible.width), height = Int(frame.visible.height)
-        if picture?.width != width || picture?.height != height {
-            let output = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        let target: MTLPixelFormat = frame.format == .rgba16Float ? .rgba16Float : .bgra8Unorm
+        if picture?.width != width || picture?.height != height || outputFormat != target {
+            let output = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: target, width: width, height: height, mipmapped: false)
             output.storageMode = .private
             output.usage = .renderTarget
             picture = device.makeTexture(descriptor: output)
@@ -103,7 +110,7 @@ final class DisplayRenderer {
               let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass)
         else { completion(false); return }
         var source = SIMD4(UInt32(frame.visible.minX), UInt32(frame.visible.minY), frame.bottomUp ? 1 : 0, frame.alpha)
-        encoder.setRenderPipelineState(pipeline)
+        encoder.setRenderPipelineState(target == .rgba16Float ? hdrPipeline : pipeline)
         encoder.setFragmentBytes(&source, length: MemoryLayout.size(ofValue: source), index: 0)
         encoder.setFragmentTexture(texture, index: 0)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
@@ -119,7 +126,8 @@ final class DisplayRenderer {
     }
 
     func present(_ region: CGRect, on drawable: CAMetalDrawable) {
-        guard let picture, drawable.texture.width == Int(region.width), drawable.texture.height == Int(region.height),
+        guard let picture, drawable.texture.pixelFormat == picture.pixelFormat,
+              drawable.texture.width == Int(region.width), drawable.texture.height == Int(region.height),
               CGRect(x: 0, y: 0, width: picture.width, height: picture.height).contains(region),
               let command = queue.makeCommandBuffer(), let encoder = command.makeBlitCommandEncoder() else { return }
         encoder.copy(

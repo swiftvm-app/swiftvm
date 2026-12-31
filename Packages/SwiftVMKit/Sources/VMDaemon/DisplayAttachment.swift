@@ -55,6 +55,8 @@ final class DisplayAttachment {
             if let backend = backend as? VZBackend {
                 display = backend.attachDisplay { [weak self] surface, scale in
                     self?.offer(surface, scale: scale)
+                } onError: { [weak self] error in
+                    self?.detach(reason: error.localizedDescription)
                 }
                 cursor.replay(for: backend, to: peer)
             } else if let source = (backend as? QEMUBackend)?.displays {
@@ -151,7 +153,11 @@ final class DisplayAttachment {
 
     private func offer(_ surface: IOSurface, scale: Double, damage: CGRect? = nil, alpha: String = "opaque") {
         guard let peer, isCurrent else { return }
-        surfaces.offer(surface, scale: scale, damage: damage, alpha: alpha, to: peer)
+        guard let format = DisplayPixelFormat(pixelFormat: surface.pixelFormat, bytesPerElement: surface.bytesPerElement) else {
+            detach(reason: "Unsupported display pixel format.")
+            return
+        }
+        surfaces.offer(surface, format: format, scale: scale, damage: damage, alpha: alpha, to: peer)
         // One sleeper per viewer checks the current frame at the previous deadline.
         // A busy display needs no task per frame and an idle one stops waking.
         guard releaseTimer == nil else { return }
