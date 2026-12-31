@@ -178,13 +178,16 @@ public struct VZConfigurationBuilder {
         vz.bootLoader = VZMacOSBootLoader()
 
         let graphics = VZMacGraphicsDeviceConfiguration()
-        graphics.displays = [
-            VZMacGraphicsDisplayConfiguration(
-                widthInPixels: configuration.display.widthInPixels,
-                heightInPixels: configuration.display.heightInPixels,
-                pixelsPerInch: configuration.display.pixelsPerInch
-            ),
-        ]
+        let display = VZMacGraphicsDisplayConfiguration(
+            widthInPixels: configuration.display.widthInPixels,
+            heightInPixels: configuration.display.heightInPixels,
+            pixelsPerInch: configuration.display.pixelsPerInch
+        )
+        if #available(macOS 27.3, *) {
+            // MachineDesk and DeskDisplay only accept BGRA surfaces.
+            display.enableHDR = false
+        }
+        graphics.displays = [display]
         vz.graphicsDevices = [graphics]
         vz.keyboards = [VZMacKeyboardConfiguration()]
         vz.pointingDevices = [VZMacTrackpadConfiguration(), VZUSBScreenCoordinatePointingDeviceConfiguration()]

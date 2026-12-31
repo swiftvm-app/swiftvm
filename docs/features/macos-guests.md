@@ -67,6 +67,8 @@ macOS Recovery.
 
 - A Mac runs macOS guests up to its own version. On macOS 26, the latest it
   installs is macOS 26, set up in the setup assistant.
+- SwiftVM uses standard dynamic range (SDR) for the virtual display, even
+  on a Mac with an HDR screen.
 - Shared folders appear under **My Shared Files** in the Finder sidebar. See
   [Shared folders and clipboard](sharing.md).
 - The shared clipboard needs the [guest tools](guest-tools.md), which need
